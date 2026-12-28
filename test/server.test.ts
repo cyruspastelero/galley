@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Doc, DocEvent } from "../src/core/types.js";
 import { type RunningServer, startServer } from "../src/server/server.js";
+import { signIn } from "./sign-in.js";
 
 let base: string;
 let root: string;
 let server: RunningServer;
+let cookie: string;
 
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), "galley-"));
@@ -17,21 +19,22 @@ beforeEach(async () => {
   await writeFile(join(root, "plans/a.md"), "# Alpha\n\nFirst\n");
   await writeFile(join(base, "secret.md"), "# Secret");
   server = await startServer(root, 0);
+  cookie = await signIn(server);
 });
 afterEach(async () => {
   await server.close();
   await rm(base, { recursive: true });
 });
 
-const get = (path: string): Promise<Response> => fetch(server.url + path);
+const get = (path: string): Promise<Response> => fetch(server.url + path, { headers: { cookie } });
 const send = (method: string, path: string, body: unknown): Promise<Response> =>
-  fetch(server.url + path, { method, headers: { "x-galley": "1" }, body: JSON.stringify(body) });
+  fetch(server.url + path, { method, headers: { "x-galley": "1", cookie }, body: JSON.stringify(body) });
 const readDoc = async (path: string): Promise<Doc> => (await get(`/api/doc?path=${path}`)).json() as Promise<Doc>;
 
 /** fetch() does not allow setting Host or sending a raw path. */
 function rawStatus(path: string, headers: Record<string, string>, method = "GET"): Promise<number> {
   return new Promise((resolve, reject) => {
-    request({ host: "127.0.0.1", port: new URL(server.url).port, path, headers, method }, (response) => {
+    request({ host: "127.0.0.1", port: new URL(server.url).port, path, headers: { cookie, ...headers }, method }, (response) => {
       response.resume();
       resolve(response.statusCode ?? 0);
     }).on("error", reject).end();

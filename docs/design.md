@@ -49,6 +49,7 @@ Other raw HTML is shown as text, never run.
 ## HTTP contract
 
 The server listens on 127.0.0.1 only. Errors are `{ "error": string }` with a fitting status.
+Every call under `/api` and `/files` needs the cookie that the link from the terminal sets; without it the answer is 401.
 Every write (`POST`, `PUT`) must send the header `x-galley: 1`. Paths are relative to the docs folder, with `/`.
 
 | Call | Result |
@@ -91,6 +92,8 @@ agent could change it. The cost: moving a file outside Galley forgets its page.
 
 ## Safety
 
+- Every account on a computer can reach its localhost ports, so the docs open only for a browser given a link with a key.
+  The key is new each run and never saved. The link Galley opens itself works once, because process lists show it.
 - Rejects any request whose `Host` is not localhost (DNS rebinding) or whose `Origin` is another site.
 - Resolves symlinks and refuses anything outside the docs folder.
 - HTML is built from the parsed tree with every string escaped, so a hostile document cannot run script.

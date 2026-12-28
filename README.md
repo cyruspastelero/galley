@@ -95,6 +95,7 @@ GitHub Markdown works as you expect. These become Confluence blocks:
 - Rename docs inside Galley. Moving a published file any other way makes Galley forget which page it was.
 - Publishing works with Confluence Cloud only, and your company can turn API tokens off.
 - Deleting a doc moves it to `.galley/trash` in the same folder.
+- Open Galley with the link it prints. The plain `localhost` address shows no docs in a browser that never used the link.
 - Galley answers only on localhost. [SECURITY.md](SECURITY.md) lists what it protects against and what it doesn't.
 
 [How it is designed](docs/design.md) · [Contributing](CONTRIBUTING.md)

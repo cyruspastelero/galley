@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCopy, buildDoc } from "../src/core/document.js";
 import { startServer } from "../src/server/server.js";
+import { signIn } from "./sign-in.js";
 import { DocStore } from "../src/server/store.js";
 
 const htmlOf = (markdown: string): string => buildDoc("a.md", markdown, "").blocks.map((block) => block.html).join("");
@@ -143,7 +144,7 @@ it("survives a request address that is not valid", async () => {
     socket.once("error", reject);
   });
   expect(answer).toContain("HTTP/1.1 400");
-  expect((await fetch(`${server.url}/api/state`)).status).toBe(200);
+  expect((await fetch(`${server.url}/api/state`, { headers: { cookie: await signIn(server) } })).status).toBe(200);
   await server.close();
   await rm(root, { recursive: true });
 });

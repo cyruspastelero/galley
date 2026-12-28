@@ -204,7 +204,7 @@ function SaveAlerts({ desk }: { desk: Desk }) {
   return (
     <>
       {" "}
-      {offline && <div role="alert">Server disconnected. Restart Galley if it stopped. Reconnecting…</div>}
+      {offline && <div role="alert">Can’t reach your docs. Start Galley if it stopped, or open the link it shows in the terminal. Reconnecting…</div>}
       {storageError && <div role="alert">{storageError}</div>}
       {loadError && (
         <div role="alert">

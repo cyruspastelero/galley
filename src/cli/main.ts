@@ -52,8 +52,8 @@ async function serve(folder: string, port: number | null, shouldOpen: boolean): 
   for (let offset = 0; offset < attempts; offset += 1) {
     try {
       const server = await startServer(folder, first + offset);
-      print(`Galley is open at ${server.url}\nDocs folder: ${resolve(folder)}\nPress Ctrl+C to stop.`);
-      if (shouldOpen) openBrowser(server.url);
+      print(`Galley is open at ${server.terminalLink}\nDocs folder: ${resolve(folder)}\nPress Ctrl+C to stop.`);
+      if (shouldOpen) openBrowser(server.browserLink());
       for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void server.close().then(() => process.exit(0)));
       return;
     } catch (error: unknown) {

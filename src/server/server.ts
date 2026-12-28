@@ -7,7 +7,8 @@ import type { CopyTarget } from "../core/types.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
-import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
+import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, SECURITY_HEADERS, sendError, sendJson } from "./http.js";
+import { Session } from "./session.js";
 import { DocStore } from "./store.js";
 
 export const VERSION = "0.1.0";
@@ -87,14 +88,27 @@ function decodePath(path: string): string {
   }
 }
 
-async function handle(shared: Omit<Context, "url">): Promise<void> {
+const SIGNED_OUT = "Galley does not know this browser. Open the link shown in the terminal where Galley is running.";
+
+function followLink(session: Session, request: IncomingMessage, response: ServerResponse, key: string): void {
+  const cookie = session.open(request, key);
+  if (cookie === null) throw new HttpError(401, SIGNED_OUT);
+  response.writeHead(303, { ...SECURITY_HEADERS, location: "/", "set-cookie": cookie, "cache-control": "no-store" });
+  response.end();
+}
+
+async function handle(shared: Omit<Context, "url">, session: Session): Promise<void> {
   const { request, response, store } = shared;
-  assertLocalRequest(request);
   const address = `http://localhost${request.url ?? "/"}`;
   if (!request.url?.startsWith("/") || request.url.startsWith("//") || !URL.canParse(address)) {
     throw new HttpError(400, "That address is not valid.");
   }
   const url = new URL(address);
+  assertLocalRequest(request, url.pathname);
+  const key = url.searchParams.get("key");
+  if (request.method === "GET" && url.pathname === "/" && key !== null) return followLink(session, request, response, key);
+  // The app's own files are public. Everything that touches the docs or Confluence is not.
+  if (/^\/(api|files)\//.test(url.pathname) && !session.isOpen(request)) throw new HttpError(401, SIGNED_OUT);
   const context: Context = { ...shared, url };
   const route = routes[`${request.method} ${url.pathname}`];
   if (route) return route(context);
@@ -104,7 +118,12 @@ async function handle(shared: Omit<Context, "url">): Promise<void> {
 }
 
 export interface RunningServer {
+  /** The plain address. A browser needs one of the links below before it can see any docs. */
   url: string;
+  /** For the person at the terminal. Works until the server stops. */
+  terminalLink: string;
+  /** For opening the browser. Each link works once. */
+  browserLink(): string;
   close(): Promise<void>;
 }
 
@@ -123,13 +142,17 @@ export async function startServer(folder: string, port: number): Promise<Running
   const store = await DocStore.open(folder);
   const events = await DocEvents.start(store.root);
   const confluence = new ConfluenceRoutes(store);
+  const session = new Session();
   const server = createServer((request, response) => {
-    handle({ store, events, confluence, request, response }).catch((error: unknown) => sendError(response, error));
+    handle({ store, events, confluence, request, response }, session).catch((error: unknown) => sendError(response, error));
   });
   try {
     const actualPort = await listen(server, port);
+    const url = `http://localhost:${actualPort}`;
     return {
-      url: `http://localhost:${actualPort}`,
+      url,
+      terminalLink: `${url}/?key=${session.key}`,
+      browserLink: () => `${url}/?key=${session.issueTicket()}`,
       close: async () => {
         await events.close();
         server.closeAllConnections();
