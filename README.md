@@ -76,7 +76,15 @@ This is the sample plan after one paste into Atlassian's editor:
 
 ## Get started
 
-You need [Node](https://nodejs.org) 22 or newer and [pnpm](https://pnpm.io/installation).
+You need [Node](https://nodejs.org) 22 or newer.
+
+```sh
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.1.0/galley-docs-0.1.0.tgz
+galley init ~/docs  # sets up a new or existing folder for agents
+galley ~/docs       # opens it
+```
+
+To run it from the source instead, with [pnpm](https://pnpm.io/installation):
 
 ```sh
 git clone https://github.com/cyruspastelero/galley.git
@@ -84,14 +92,6 @@ cd galley
 pnpm install
 pnpm build
 pnpm start          # opens the sample handbook in your browser
-```
-
-To use it with your own docs, put the `galley` command on your PATH:
-
-```sh
-npm link
-galley init ~/docs  # sets up a new or existing folder for agents
-galley ~/docs       # opens it
 ```
 
 Already have a folder of Markdown files? Point Galley at it. Every `.md` file shows up where it is, and nothing is moved or
