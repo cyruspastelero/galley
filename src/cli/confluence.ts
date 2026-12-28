@@ -1,8 +1,9 @@
 import { mkdir } from "node:fs/promises";
+import { relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { ConfluenceClient, type Person } from "../confluence/client.js";
-import { type ImportedPage, Importer } from "../confluence/import.js";
+import { ImportError, type ImportedPage, Importer, parsePageLink } from "../confluence/import.js";
 import { PageLinks } from "../confluence/links.js";
 import { Publisher } from "../confluence/publish.js";
 import { loadCredentials, parseCredentials, saveCredentials } from "../confluence/settings.js";
@@ -56,6 +57,7 @@ async function openSession(): Promise<Session> {
 interface PublishFlags {
   space: string | undefined;
   parent: string | undefined;
+  page: string | undefined;
   overwrite: boolean;
   isJson: boolean;
 }
@@ -69,6 +71,7 @@ export async function publish(file: string, flags: PublishFlags): Promise<void> 
     path,
     spaceId: flags.space === undefined ? null : await findSpace(client, flags.space),
     parentId: flags.parent ?? null,
+    pageId: flags.page === undefined ? null : pageIdOf(flags.page, site),
     baseHash: null,
     pictures: new Map(),
     overwrite: flags.overwrite,
@@ -77,6 +80,12 @@ export async function publish(file: string, flags: PublishFlags): Promise<void> 
   print(`${result.created ? "Created" : "Updated"} "${result.title}" as ${result.personName}: ${result.url}`);
   for (const note of result.notes) print(`${note.level}: ${note.message}`);
   if (result.notes.some((note) => note.message.startsWith("[Diagram"))) print("Diagrams are drawn by the app. Publish from there to include them.");
+}
+
+function pageIdOf(link: string, site: string): string {
+  const target = parsePageLink(link, site);
+  if ("pageId" in target) return target.pageId;
+  throw new ImportError("--page needs the address of a page, not of a space.");
 }
 
 interface ImportFlags {
@@ -99,6 +108,17 @@ export async function importPages(page: string, { into, children, isJson }: Impo
 
 function printPage({ result, path, reason, lost }: ImportedPage): void {
   print(`${result.padEnd(9)} ${path}${reason ? `: ${reason}` : ""}${lost.length ? ` (not included: ${lost.join(", ")})` : ""}`);
+}
+
+/** Keeps the Confluence page, which a plain file move would lose. */
+export async function move(from: string, to: string, isJson: boolean): Promise<void> {
+  const source = locate(from, process.cwd());
+  const store = await DocStore.open(source.root);
+  const target = relative(source.root, resolve(to)).split(sep).join("/");
+  const doc = await store.rename(source.path, target);
+  await new PageLinks(store.root).move(source.path, doc.path);
+  if (isJson) return printJson({ from: source.path, path: doc.path });
+  print(`Moved ${source.path} to ${doc.path}.`);
 }
 
 /** "changed" means the doc was edited after it was last published or imported. */

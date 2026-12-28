@@ -190,10 +190,13 @@ async function publishSaved(
   return result;
 }
 
+/** Publishing would replace something in Confluence, so the reader has to agree first. */
+const NEEDS_CONSENT = new Set(["edited-in-confluence", "would-lose-content", "page-exists"]);
+
 function usePublisher({ proof, root, page, activation }: PanelProps) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<Publication>();
-  const [edited, setEdited] = useState<{ url: string; reason: string }>();
+  const [edited, setEdited] = useState<{ url: string; reason: string; destination?: Destination }>();
   const [error, setError] = useState("");
   const [needsSpace, setNeedsSpace] = useState(false);
   const active = useRef(true);
@@ -207,10 +210,10 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
     setResult(undefined);
   }, [activation]);
 
-  function fail(reason: unknown) {
+  function fail(reason: unknown, destination?: Destination) {
     if (reason instanceof RequestError) {
-      if ((reason.code === "edited-in-confluence" || reason.code === "would-lose-content") && pageUrl(reason.url)) {
-        setEdited({ url: reason.url, reason: reason.message });
+      if (reason.code && NEEDS_CONSENT.has(reason.code) && pageUrl(reason.url)) {
+        setEdited({ url: reason.url, reason: reason.message, destination });
         return;
       }
       if (reason.code === "needs-space") setNeedsSpace(true);
@@ -239,17 +242,17 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
       setResult(published);
       page.reload();
     } catch (reason) {
-      fail(reason);
+      fail(reason, destination);
     } finally {
       setProgress("");
     }
   }
-  return { progress, result, edited, error, needsSpace, publish };
+  return { progress, result, edited, error, needsSpace, publish, goBack: () => setEdited(undefined) };
 }
 
 function PublishActions(props: PanelProps & { disconnect: () => void }) {
   const { page } = props;
-  const { progress, result, edited, error, needsSpace, publish } = usePublisher(props);
+  const { progress, result, edited, error, needsSpace, publish, goBack } = usePublisher(props);
   const update = page.info?.page && !needsSpace;
   return (
     <>
@@ -276,8 +279,11 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
               <a href={edited.url} target="_blank" rel="noreferrer">
                 Open the page <ExternalLink />
               </a>
-              <button className="danger" onClick={() => publish(undefined, true)}>
+              <button className="danger" onClick={() => publish(edited.destination, true)}>
                 Replace it with this version
+              </button>
+              <button className="secondary" onClick={goBack}>
+                Go back
               </button>
             </section>
           )}

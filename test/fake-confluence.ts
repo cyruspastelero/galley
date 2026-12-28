@@ -54,6 +54,12 @@ export async function startFakeConfluence() {
       pages.set(created.id, created);
       return send(200, reply(created));
     }
+    const spaceId = /^\/wiki\/api\/v2\/spaces\/([^/]+)\/pages$/.exec(path)?.[1];
+    if (spaceId) {
+      const title = new URL(request.url ?? "", "http://localhost").searchParams.get("title");
+      const matches = [...pages.values()].filter((item) => item.spaceId === spaceId && (title === null || item.title === title));
+      return send(200, { results: matches.map(reply), _links: {} });
+    }
     if (path.endsWith("/direct-children")) return send(200, { results: childrenOf(path.split("/").at(-2) ?? ""), _links: {} });
     if (path === "/media/file") return void response.writeHead(200).end("picture bytes");
     if (path.endsWith("/download")) return void response.writeHead(302, { location: `http://localhost:${request.socket.localPort}/media/file` }).end();

@@ -98,6 +98,34 @@ test("an edited page requires a second explicit click before overwrite", async (
   button("Close publish panel").click();
 });
 
+test("a page that already exists is updated only after a second click, in the space that was chosen", async () => {
+  await openExistingPage();
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!url.endsWith("/publish")) return transport(url, init);
+    const data = JSON.parse(String(init?.body));
+    sent.push(data);
+    if (data.overwrite) return transport(url, init);
+    const body = { code: "page-exists", url: "https://example.atlassian.net/wiki/pages/9", error: "Already there." };
+    return Response.json(body, { status: 409 });
+  });
+  location.hash = "#/README.md";
+  await waitFor(() => button("Publish"));
+  button("Publish").click();
+  await waitFor(() => panelButton("Create page"));
+  await waitFor(() => expect(panelButton("Create page").disabled).toBe(false));
+  panelButton("Create page").click();
+  await waitFor(() => panelButton("Replace it with this version"));
+  panelButton("Go back").click();
+  await waitFor(() => expect(document.querySelector(".publish [role=alert]")).toBeNull());
+  panelButton("Create page").click();
+  (await waitFor(() => panelButton("Replace it with this version"))).click();
+  await waitFor(() => expect(document.querySelector(".publish [role=status]")?.textContent).toMatch(/Page (created|updated)/));
+  expect(sent.map((data) => data.overwrite === true)).toEqual([false, false, true]);
+  expect(sent[2]?.spaceId).toBe(sent[0]?.spaceId);
+  button("Close publish panel").click();
+});
+
 test("the publishing save waits for an outstanding write and later keystrokes", async () => {
   const proof = new Proof("README.md", "test-pending");
   await proof.refresh();

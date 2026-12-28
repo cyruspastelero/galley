@@ -7,7 +7,7 @@ import { escapeHtml } from "../core/html.js";
 import type { Asset, Doc, Note } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type AdfDoc, assetLink, htmlToAdf, type PlacedFile, placeAssets } from "./adf.js";
-import type { ConfluenceClient, Page, Person } from "./client.js";
+import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "./client.js";
 import { findParent, type PageLink, type PageLinks } from "./links.js";
 
 export interface PublishRequest {
@@ -16,6 +16,8 @@ export interface PublishRequest {
   spaceId: string | null;
   /** Null puts the page under the nearest published parent folder, or the space's home page. */
   parentId: string | null;
+  /** The existing page this doc should become. Null finds it by the doc's own link, then by title. */
+  pageId: string | null;
   /** PNGs the app drew, by asset number: diagrams, and pictures Confluence cannot show. */
   pictures: ReadonlyMap<number, Uint8Array<ArrayBuffer>>;
   /** Hash of the text the reader approved. Null publishes whatever the file holds now. */
@@ -35,7 +37,15 @@ export interface PublishResult {
 
 export class PublishError extends Error {
   constructor(
-    readonly code: "needs-space" | "edited-in-confluence" | "changed-locally" | "would-lose-content" | "busy" | "wrong-site",
+    readonly code:
+      | "needs-space"
+      | "edited-in-confluence"
+      | "changed-locally"
+      | "would-lose-content"
+      | "page-exists"
+      | "page-taken"
+      | "busy"
+      | "wrong-site",
     message: string,
     readonly url = "",
   ) {
@@ -101,7 +111,7 @@ export class Publisher {
       throw new PublishError("changed-locally", "This doc changed after you opened it. Read the new version, then publish.");
     }
     const all = await this.links.all();
-    const existing = await this.findPage(all[request.path], request.overwrite);
+    const existing = await this.findPage(request, doc, all);
     const { adf, assets, notes } = toPageBody(doc, (path) => (all[path]?.site === this.site ? all[path].url : null));
     const uploads = await this.collect(assets, request.pictures, notes);
 
@@ -128,7 +138,37 @@ export class Publisher {
   }
 
   /** The page to update, or null to create one. */
-  private async findPage(link: PageLink | undefined, overwrite: boolean): Promise<Page | null> {
+  private async findPage(request: PublishRequest, doc: Doc, all: Record<string, PageLink>): Promise<Page | null> {
+    const link = all[request.path];
+    const linked = request.pageId === null || request.pageId === link?.pageId ? await this.findLinked(link, request.overwrite) : null;
+    return linked ?? this.findUnlinked(request, doc, all);
+  }
+
+  /** A page Galley did not make from this doc. Creating a second one would fail or leave two copies, so the reader decides. */
+  private async findUnlinked(request: PublishRequest, doc: Doc, all: Record<string, PageLink>): Promise<Page | null> {
+    const page =
+      request.pageId === null
+        ? await this.client.pageByTitle(this.destination(request, all).spaceId, doc.title)
+        : await this.client.page(request.pageId);
+    if (!page) {
+      if (request.pageId === null) return null;
+      throw new ConfluenceError(404, "Confluence could not find that page, or your account cannot see it.");
+    }
+    const docs = new Set((await this.store.list()).map(({ path }) => path));
+    const owner = Object.entries(all).find(
+      ([path, link]) => path !== request.path && docs.has(path) && link.site === this.site && link.pageId === page.id,
+    )?.[0];
+    if (owner) {
+      const advice = request.pageId === null ? "Give this doc another title." : "Choose another page.";
+      throw new PublishError("page-taken", `The page "${page.title}" belongs to ${owner}. ${advice}`, page.url);
+    }
+    if (request.overwrite) return page;
+    const rename = page.title === doc.title ? "" : ` and rename it to "${doc.title}"`;
+    const message = `The page "${page.title}" is already in Confluence. Publishing will replace what is on it${rename}. Confluence keeps the old version in the page history.`;
+    throw new PublishError("page-exists", message, page.url);
+  }
+
+  private async findLinked(link: PageLink | undefined, overwrite: boolean): Promise<Page | null> {
     if (!link) return null;
     if (link.site !== this.site) {
       throw new PublishError("wrong-site", `This doc was published to ${link.site}, but you are connected to ${this.site}.`, link.url);
@@ -145,12 +185,16 @@ export class Publisher {
   }
 
   private create(request: PublishRequest, doc: Doc, adf: AdfDoc, all: Record<string, PageLink>): Promise<Page> {
-    const parent = findParent(doc.path, all)?.link;
+    const { spaceId, parentId } = this.destination(request, all);
+    return this.client.createPage(spaceId, parentId, { title: doc.title, body: JSON.stringify(placeAssets(adf, new Map())) });
+  }
+
+  private destination(request: PublishRequest, all: Record<string, PageLink>): { spaceId: string; parentId: string | null } {
+    const parent = findParent(request.path, all)?.link;
     const usable = parent?.site === this.site ? parent : undefined;
     const spaceId = request.spaceId ?? usable?.spaceId;
     if (!spaceId) throw new PublishError("needs-space", "Choose the space this page belongs in.");
-    const parentId = request.parentId ?? (usable?.spaceId === spaceId ? usable.pageId : null);
-    return this.client.createPage(spaceId, parentId, { title: doc.title, body: JSON.stringify(placeAssets(adf, new Map())) });
+    return { spaceId, parentId: request.parentId ?? (usable?.spaceId === spaceId ? usable.pageId : null) };
   }
 
   private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[]): Promise<Map<number, Upload & { alt: string }>> {

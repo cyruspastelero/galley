@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { describeError, printable } from "../src/cli/output.js";
 import { PublishError } from "../src/confluence/publish.js";
@@ -17,7 +17,7 @@ beforeAll(() => void execFileSync("node", ["node_modules/typescript/bin/tsc", "-
 
 function galley(...args: string[]): Promise<{ code: number; out: string; json: () => Record<string, unknown> }> {
   return new Promise((done) => {
-    execFile("node", [COMMAND, ...args], { cwd: root, env }, (error, out) =>
+    execFile("node", [COMMAND, ...args], { cwd: root, env: { ...env, HOME: root, XDG_CONFIG_HOME: join(root, ".config") } }, (error, out) =>
       done({ code: error ? 1 : 0, out, json: () => JSON.parse(out) as Record<string, unknown> }),
     );
   });
@@ -33,6 +33,53 @@ it("never replaces instructions that are already there", async () => {
   await writeFile(join(root, "CLAUDE.md"), "mine");
   await galley("init", ".");
   expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("mine");
+});
+
+it("adds a pointer to instructions that are already there, once, and keeps every word", async () => {
+  await writeFile(join(root, "AGENTS.md"), "# Mine\n\nBe kind.");
+  await galley("init", ".");
+  const first = await readFile(join(root, "AGENTS.md"), "utf8");
+  expect(first.startsWith("# Mine\n\nBe kind.")).toBe(true);
+  expect(first).toContain("galley guide");
+  await galley("init", ".");
+  expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe(first);
+});
+
+it("does not write through a link to instructions kept somewhere else", async () => {
+  await writeFile(join(root, "shared.md"), "shared");
+  await symlink("shared.md", join(root, "AGENTS.md"));
+  expect((await galley("init", ".")).out).toContain("galley guide");
+  expect(await readFile(join(root, "shared.md"), "utf8")).toBe("shared");
+});
+
+it("gives Claude Code and Codex the same skills, and keeps ones you changed", async () => {
+  await galley("init", ".");
+  for (const name of ["galley-write", "galley-publish", "galley-organize"]) {
+    const claude = await readFile(join(root, ".claude/skills", name, "SKILL.md"), "utf8");
+    expect(claude).toMatch(new RegExp(`^---\\nname: ${name}\\ndescription: Use when .+\\n---\\n`));
+    expect(await readFile(join(root, ".agents/skills", name, "SKILL.md"), "utf8")).toBe(claude);
+  }
+  const changed = join(root, ".claude/skills/galley-write/SKILL.md");
+  await writeFile(changed, "mine");
+  expect((await galley("init", ".")).out).toContain("galley-write");
+  expect(await readFile(changed, "utf8")).toBe("mine");
+});
+
+it("installs the skills for every project in the home folder", async () => {
+  await galley("skills");
+  expect(await readFile(join(root, ".claude/skills/galley-write/SKILL.md"), "utf8")).toContain("galley guide");
+  expect(await readFile(join(root, ".agents/skills/galley-write/SKILL.md"), "utf8")).toContain("galley guide");
+});
+
+it("moves a doc without losing its Confluence page", async () => {
+  await writeFile(join(root, "a.md"), "# A\n");
+  const links = join(root, ".config/galley/pages.json");
+  const page = { pageId: "9", spaceId: "7", site: "acme.atlassian.net", url: "https://acme.atlassian.net/wiki/9", version: 1, hash: "" };
+  await mkdir(dirname(links), { recursive: true });
+  await writeFile(links, JSON.stringify({ [join(await realpath(root), "a.md")]: page }));
+  expect((await galley("move", "a.md", "plans/b.md", "--json")).json()).toEqual({ from: "a.md", path: "plans/b.md" });
+  expect((await galley("list", ".", "--json")).json()).toMatchObject({ docs: [{ path: "plans/b.md", url: page.url }] });
+  expect((await galley("move", "plans/b.md", "../out.md", "--json")).code).toBe(1);
 });
 
 it("lets an agent create, check and list docs as JSON", async () => {

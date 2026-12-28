@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +38,7 @@ afterEach(async () => {
 });
 
 const publish = (path: string, options: Partial<PublishRequest> = {}): Promise<PublishResult> =>
-  publisher.publish({ path, spaceId: "7", parentId: null, pictures: new Map(), overwrite: false, baseHash: null, ...options });
+  publisher.publish({ path, spaceId: "7", parentId: null, pageId: null, pictures: new Map(), overwrite: false, baseHash: null, ...options });
 const find = (nodes: AdfNode[], type: string): AdfNode[] =>
   nodes.flatMap((node) => [...(node.type === type ? [node] : []), ...find(node.content ?? [], type)]);
 const only = () => [...fake.pages.values()][0]!;
@@ -135,6 +135,62 @@ describe("publishing", () => {
     expect(await readdir(root)).not.toContain(".galley");
     const config = join(process.env["XDG_CONFIG_HOME"] ?? "", "galley/pages.json");
     expect(await readFile(config, "utf8")).not.toContain("secret-token");
+  });
+});
+
+describe("a doc whose page is already in Confluence", () => {
+  const TITLE = "Partial refunds use the standard route";
+  const DOC = "decisions/partial-refunds.md";
+  const existing = (title = TITLE) =>
+    void fake.pages.set("500", { id: "500", title, spaceId: "7", version: 3, body: { type: "doc", version: 1, content: [] } });
+
+  it("finds the page by its title and asks before replacing it", async () => {
+    existing();
+    await expect(publish(DOC)).rejects.toMatchObject({ code: "page-exists", url: expect.stringContaining("/pages/500") as string });
+    expect(fake.pages.size).toBe(1);
+    expect(only()).toMatchObject({ version: 3, body: { content: [] } });
+  });
+
+  it("updates that page once the reader agrees, and remembers it", async () => {
+    existing();
+    expect(await publish(DOC, { overwrite: true })).toMatchObject({ created: false });
+    expect(only().version).toBe(4);
+    expect((await publish(DOC, { spaceId: null })).created).toBe(false);
+    expect(fake.pages.size).toBe(1);
+  });
+
+  it("is not stopped by a page with that title in another space", async () => {
+    existing();
+    expect((await publish(DOC, { spaceId: "8" })).created).toBe(true);
+    expect(fake.pages.get("500")?.version).toBe(3);
+  });
+
+  it("can be pointed at a page with another title, and says the page will be renamed", async () => {
+    existing("Old name");
+    const error: unknown = await publish(DOC, { spaceId: null, pageId: "500" }).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ code: "page-exists", message: expect.stringContaining("Old name") as string });
+    await publish(DOC, { spaceId: null, pageId: "500", overwrite: true });
+    expect(only()).toMatchObject({ title: TITLE, version: 4 });
+  });
+
+  it("makes no page when the page it was pointed at is gone", async () => {
+    await expect(publish(DOC, { pageId: "999", overwrite: true })).rejects.toThrow("could not find");
+    expect(fake.pages.size).toBe(0);
+  });
+
+  it("never takes over the page of another doc, even when told to replace it", async () => {
+    await publish(DOC);
+    await writeFile(join(root, "copy.md"), `# ${TITLE}\n\nOther text.`);
+    await expect(publish("copy.md", { overwrite: true })).rejects.toMatchObject({ code: "page-taken", message: expect.stringContaining(DOC) as string });
+    expect(only().version).toBe(1);
+  });
+
+  it("finds its page again after the file was moved outside Galley", async () => {
+    await publish(DOC);
+    await rename(join(root, DOC), join(root, "moved.md"));
+    await expect(publish("moved.md")).rejects.toMatchObject({ code: "page-exists" });
+    expect((await publish("moved.md", { overwrite: true })).created).toBe(false);
+    expect(fake.pages.size).toBe(1);
   });
 });
 

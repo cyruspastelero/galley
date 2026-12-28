@@ -70,6 +70,7 @@ export class ConfluenceRoutes {
       path: requireString(body, "path"),
       spaceId: optional("spaceId"),
       parentId: optional("parentId"),
+      pageId: null,
       baseHash: requireString(body, "baseHash"),
       pictures: parsePictures(body["pictures"]),
       overwrite: body["overwrite"] === true,

@@ -160,6 +160,12 @@ export class ConfluenceClient {
     return items.map((item) => ({ id: text(item, "id"), title: text(item, "title") }));
   }
 
+  /** Confluence allows one page with a given title in a space. */
+  async pageByTitle(spaceId: string, title: string): Promise<Page | null> {
+    const [page] = await this.list(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&title=${encodeURIComponent(title)}`);
+    return page ? this.toPage(page) : null;
+  }
+
   /** Null when the page is gone or in the trash. */
   async page(id: string): Promise<Page | null> {
     try {

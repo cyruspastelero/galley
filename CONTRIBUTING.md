@@ -22,6 +22,7 @@ To work on the interface, keep `pnpm start --no-open` running and start `pnpm de
 | `src/confluence` | Everything that talks to Confluence, both ways |
 | `src/server` | The localhost server and everything that touches files |
 | `src/cli` | The `galley` command |
+| `skills` | Skills for agents, installed by `galley init` and `galley skills` |
 | `web` | The interface |
 
 ## Changing what Confluence receives

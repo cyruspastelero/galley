@@ -41,7 +41,7 @@ const addPage = (id: string, title: string, content: AdfNode[], parentId?: strin
   void fake.pages.set(id, { id, title, spaceId: "7", version: 3, body: { type: "doc", version: 1, content }, ...(parentId ? { parentId } : {}) });
 const bring = (page = "200", children = true) => importer.run(page, { folder: "", children });
 const publish = (path: string, overwrite = false) =>
-  publisher.publish({ path, spaceId: null, parentId: null, pictures: new Map(), overwrite, baseHash: null });
+  publisher.publish({ path, spaceId: null, parentId: null, pageId: null, pictures: new Map(), overwrite, baseHash: null });
 
 const RICH: AdfNode[] = [
   p(text("Plain "), text("bold", "strong"), text(" both", "strong", "em"), text(" and "), text("a|b", "code"), text(". 5 * 3 < 20 & [x] {status:red:no}")),
@@ -165,7 +165,7 @@ describe("what the import review found", () => {
   it("does not replace a doc written here with the plainer copy from its page", async () => {
     const source = "---\nowner: Mara\n---\n\n# Plan\n\n<!-- private -->\n\n```mermaid\nflowchart LR\n  A --> B\n```\n";
     await writeFile(join(root, "plan.md"), source);
-    await publisher.publish({ path: "plan.md", spaceId: "7", parentId: null, pictures: new Map(), overwrite: false, baseHash: null });
+    await publisher.publish({ path: "plan.md", spaceId: "7", parentId: null, pageId: null, pictures: new Map(), overwrite: false, baseHash: null });
     fake.pages.get("100")!.version += 1;
     expect((await bring("100"))[0]).toMatchObject({ result: "skipped" });
     expect(await readFile(join(root, "plan.md"), "utf8")).toBe(source);

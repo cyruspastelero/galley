@@ -83,9 +83,12 @@ To use it with your own docs, put the `galley` command on your PATH:
 
 ```sh
 npm link
-galley init ~/docs  # creates the folder, with instructions for agents
+galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```
+
+Already have a folder of Markdown files? Point Galley at it. Every `.md` file shows up where it is, and nothing is moved or
+converted. `galley init` never replaces a file: an existing `AGENTS.md` keeps its text and gets a short section at the end.
 
 Then ask your agent for a doc. For example, in `~/docs`:
 
@@ -102,6 +105,9 @@ You only need this to publish or import. Copying works without it.
 
 Folders match the page tree: `payments.md` is the parent of everything in `payments/`. Links between docs become page
 links once both are published.
+
+If the space already has a page with the same title, Galley shows it to you and asks before replacing anything. To update a
+page with a different title, run `galley publish plan.md --page <page link>`.
 
 <details>
 <summary>Scopes for a limited token</summary>
@@ -132,9 +138,18 @@ doesn't count column widths and table layout, and publishing resets them.
 ## Working with agents
 
 `galley init` writes an `AGENTS.md` that teaches the format, and a `CLAUDE.md` that points to it. Most coding agents read
-one of them when they open the folder.
+one of them when they open the folder. It also adds three skills, for Claude Code in `.claude/skills` and for Codex in
+`.agents/skills`:
 
-Agents can also run Galley. Add `--json` to `new`, `check`, `list`, `import` or `publish` for output a program can read:
+| Skill | The agent uses it to |
+|---|---|
+| [`galley-write`](skills/galley-write/SKILL.md) | Write or update a doc, then check it |
+| [`galley-publish`](skills/galley-publish/SKILL.md) | Publish or import, and stop to ask when a page would be replaced |
+| [`galley-organize`](skills/galley-organize/SKILL.md) | Set up a folder you already have, move docs, match them to pages |
+
+Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
+
+Agents can also run Galley. Add `--json` to `new`, `check`, `list`, `move`, `import` or `publish` for output a program can read:
 
 ```sh
 galley list --json                                   # every doc, and whether it is published
@@ -165,13 +180,15 @@ Confluence blocks:
 | Command | What it does |
 |---|---|
 | `galley [folder]` | Open a folder of docs |
-| `galley init [folder]` | Create a docs folder with instructions for agents |
+| `galley init [folder]` | Set up a new or existing folder for agents |
+| `galley skills` | Install the agent skills for every project |
 | `galley new plan.md --template plan` | Create a doc from a template |
 | `galley check plan.md` | List what will not survive a paste, with line numbers |
 | `galley copy plan.md` | Copy a doc for Confluence from the terminal (macOS and Linux) |
 | `galley connect` | Connect your Confluence account |
 | `galley publish plan.md --space ENG` | Create the page, or update it. Diagrams need the app |
 | `galley list` | List docs, and which are Confluence pages |
+| `galley move old.md new.md` | Move or rename a doc and keep its page |
 | `galley import <page link>` | Save a page and the pages under it as docs |
 | `galley guide` | Print the writing guide |
 
@@ -192,7 +209,8 @@ Confluence blocks:
 - It works with Confluence Cloud, not Data Center. Your company can turn API tokens off.
 - Copying for Google Docs and Word keeps plain formatting only, and has had less testing.
 - Links between your docs are pasted as plain text. Publishing keeps them.
-- Rename docs inside Galley. If you move a published file any other way, Galley forgets which page it was.
+- Move docs in the app or with `galley move`. If you move a published file any other way, Galley forgets its page. It finds
+  the page again by title when you publish, and asks first. Links inside a moved doc are yours to fix.
 - Diagrams are drawn by the app, so publish docs that have them from there, not from the terminal.
 
 ## Contributing

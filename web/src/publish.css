@@ -37,6 +37,10 @@
   margin-top: 20px;
   width: 100%;
 }
+.publish .danger + .secondary {
+  margin-top: 8px;
+  width: 100%;
+}
 .publish .disconnect {
   margin: 24px 0 0 -16px;
   color: var(--muted);

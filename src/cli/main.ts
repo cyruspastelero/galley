@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildCopy } from "../core/document.js";
 import { guide } from "../core/guide.js";
@@ -9,7 +10,8 @@ import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
-import { connect, importPages, list, publish } from "./confluence.js";
+import { connect, importPages, list, move, publish } from "./confluence.js";
+import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 import { writeClipboard } from "./clipboard.js";
@@ -22,21 +24,23 @@ const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfie
 const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Confluence
 
   galley [folder]             Open a folder of Markdown docs (default: this folder)
-  galley init [folder]        Create the folder and an AGENTS.md that teaches agents the format
+  galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and three skills
+  galley skills               Install the skills for every project, in ~/.claude and ~/.agents
   galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
   galley check <file.md>...   List what will not survive a paste. Exits 1 on warnings
   galley list [folder]        List the docs, and which of them are Confluence pages
+  galley move <from> <to>     Move or rename a doc and keep its Confluence page
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Connect your Confluence account (the token goes in the macOS Keychain)
   galley publish <file.md>    Create or update the Confluence page, as you
-                              --space KEY  --parent <page id>  --overwrite
+                              --space KEY  --parent <page id>  --page <page link>  --overwrite
   galley import <page link>   Save a Confluence page and the pages under it as docs
                               --into <folder>  --no-children
   galley guide                Print the writing guide for an agent
 
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, list, publish and import
+  --json            Print one JSON object. Works with new, check, list, move, publish and import
   --version, --help
 `;
 
@@ -57,23 +61,14 @@ async function serve(folder: string, port: number | null, shouldOpen: boolean): 
   throw new UsageError(`Port ${first} is in use. Choose another with --port.`);
 }
 
-function ignoreExisting(error: unknown): void {
-  if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-}
-
 async function init(folder: string): Promise<void> {
   await mkdir(folder, { recursive: true });
-  const file = join(folder, "AGENTS.md");
-  try {
-    await writeFile(file, guide, { flag: "wx" });
-    // Claude Code reads CLAUDE.md, most other agents read AGENTS.md. One points to the other.
-    await writeFile(join(folder, "CLAUDE.md"), "@AGENTS.md\n", { flag: "wx" }).catch(ignoreExisting);
-    print(`Created ${resolve(file)}`);
-  } catch (error: unknown) {
-    ignoreExisting(error);
-    print(`${resolve(file)} already exists, so it was left alone. "galley guide" prints the current guide.`);
-  }
+  report([...(await writeInstructions(folder)), ...(await installSkills(folder))]);
   print(`Next: galley ${folder}`);
+}
+
+function report(lines: string[]): void {
+  for (const line of lines) print(line);
 }
 
 async function create(file: string, template: string, title: string | undefined, isJson: boolean): Promise<void> {
@@ -132,6 +127,7 @@ async function main(): Promise<void> {
       to: { type: "string", default: "confluence" },
       space: { type: "string" },
       parent: { type: "string" },
+      page: { type: "string" },
       overwrite: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
@@ -150,6 +146,11 @@ async function main(): Promise<void> {
   switch (command) {
     case "init":
       return init(rest[0] ?? ".");
+    case "skills":
+      return report(await installSkills(homedir()));
+    case "move":
+      if (rest[1] === undefined) throw new UsageError('"galley move" needs two paths. For example: galley move plan.md plans/plan.md');
+      return move(needFile(), rest[1], values.json);
     case "new":
       return create(needFile(), values.template, values.title, values.json);
     case "check":
@@ -165,7 +166,7 @@ async function main(): Promise<void> {
     case "connect":
       return connect();
     case "publish":
-      return publish(needFile(), { space: values.space, parent: values.parent, overwrite: values.overwrite, isJson: values.json });
+      return publish(needFile(), { space: values.space, parent: values.parent, page: values.page, overwrite: values.overwrite, isJson: values.json });
     case "guide":
       return print(guide);
     default:
