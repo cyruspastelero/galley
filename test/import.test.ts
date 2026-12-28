@@ -184,7 +184,6 @@ describe("what the import review found", () => {
   it.each([
     ["a link on a picture", { type: "mediaSingle", attrs: {}, content: [{ type: "media", attrs: { type: "file", id: "file-a.png", collection: "c" }, marks: [{ type: "link", attrs: { href: "https://example.com" } }] }] }],
     ["a custom emoji", p({ type: "emoji", attrs: { shortName: ":parrot:", id: "x" } })],
-    ["a link without https", p(link("acme.com", "acme.com"))],
   ] as [string, AdfNode][])("reports %s", async (_name, node) => {
     fake.attachments.set("200", ["a.png"]);
     addPage("200", "Page", [node]);
@@ -198,6 +197,15 @@ describe("what the import review found", () => {
     const body = JSON.stringify(fake.pages.get("200")?.body);
     expect(body).toContain("a      b");
     expect(body).toContain('{"type":"inlineCard","attrs":{"url":"https://acme.atlassian.net/browse/PAY-1"}}');
+  });
+
+  it("keeps a link without https, as the address a browser would open", async () => {
+    addPage("200", "Page", [p(link("acme.com", "acme.com"))]);
+    expect((await bring())[0]?.lost).toEqual([]);
+    await publish("page.md");
+    const body = JSON.stringify(fake.pages.get("200")?.body);
+    expect(body).toContain('"text":"acme.com"');
+    expect(body).toMatch(/"href":"https:\/\/[^"]+\/acme\.com"/);
   });
 
   it("keeps the web address when the page a link leads to could not be imported", async () => {
@@ -246,6 +254,38 @@ describe("what the import review found", () => {
     expect(markdown).toHaveLength("# Page\n\n****\n".length + 80_002);
     // It took over 20 seconds when the time grew with the square of the length.
     expect(performance.now() - start).toBeLessThan(3000);
+  });
+});
+
+describe("a hostile page", () => {
+  const linkTo = (value: string, href: string): AdfNode => ({ type: "text", text: value, marks: [{ type: "link", attrs: { href } }] });
+  const status = (attrs: Record<string, unknown>): AdfNode => p({ type: "status", attrs });
+
+  it.each([
+    ["a ! before a link", [p(text("!"), linkTo("x", "secret.png"))]],
+    ["a status label", [status({ color: "red", text: "![x](secret.png)" })]],
+    ["a status colour", [status({ color: "red:a} ![x](secret.png) {status:red", text: "b" })]],
+    ["a carriage return in a quote", [{ type: "blockquote", content: [{ type: "codeBlock", content: [text("a\r```\r![x](secret.png)")] }] }]],
+    ["a carriage return in a code block", [{ type: "codeBlock", content: [text("a\r```\r![x](secret.png)")] }]],
+    ["a carriage return in a link", [p(linkTo("x", "a>)\r\r![x](secret.png)"))]],
+    ["an expand title", [{ type: "expand", attrs: { title: "a\r\r![x](secret.png)" }, content: [p(text("b"))] }]],
+    ["a macro name", [{ type: "extension", attrs: { extensionKey: "a\r\r![x](secret.png)" } }]],
+    ["a code language", [{ type: "codeBlock", attrs: { language: "a\r![x](secret.png)" }, content: [text("b")] }]],
+  ] as [string, AdfNode[]][])("cannot use %s to upload a picture from this folder", async (_name, content) => {
+    await writeFile(join(root, "secret.png"), "private");
+    addPage("200", "Page", content);
+    await bring();
+    expect((await store.read("page.md")).assets).toEqual([]);
+    await publish("page.md", true);
+    expect(fake.attachments.get("200") ?? []).toEqual([]);
+  });
+
+  it("cannot point a link at a file in this folder", async () => {
+    addPage("200", "Page", [p(linkTo("x", "secret.md"), text(" and "), linkTo("y", "/wiki/spaces/ENG/overview"))]);
+    expect((await bring())[0]?.lost).toEqual([]);
+    const markdown = await readFile(join(root, "page.md"), "utf8");
+    expect(markdown).not.toContain("(secret.md)");
+    expect(markdown).toContain(`(https://${SITE}/wiki/spaces/ENG/overview)`);
   });
 });
 

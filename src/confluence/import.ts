@@ -8,7 +8,7 @@ import { type ChildRef, type ConfluenceClient, ConfluenceError, type Page } from
 import { saysTheSame } from "./compare.js";
 import type { PageLink, PageLinks } from "./links.js";
 import { PICTURE_TYPES, toPageBody } from "./publish.js";
-import { adfToMarkdown } from "./to-markdown.js";
+import { adfToMarkdown, unifyLines } from "./to-markdown.js";
 
 const MAX_PAGES = 500;
 const MAX_NAME_LENGTH = 80;
@@ -49,6 +49,12 @@ function pageIdIn(href: string, site: string): string | null {
   const url = new URL(href);
   if (url.hostname !== site || url.hash) return null;
   return /\/pages\/(\d+)(?:\/|$)/.exec(url.pathname)?.[1] ?? /^\d+$/.exec(url.searchParams.get("pageId") ?? "")?.[0] ?? null;
+}
+
+/** A relative link on a page leads somewhere on its site. Kept as it is, it would lead to a file in the docs folder. */
+function absolute(href: string, pageUrl: string): string {
+  if (href.startsWith("#")) return href;
+  return URL.canParse(href) ? href : URL.canParse(href, pageUrl) ? new URL(href, pageUrl).href : "#";
 }
 
 export function parsePageLink(input: string, site: string): { pageId: string } | { spaceKey: string } {
@@ -174,27 +180,30 @@ export class Importer {
   }
 
   private async convert(page: Page, body: unknown, path: string, paths: ReadonlyMap<string, string>): Promise<{ markdown: string; lost: string[] }> {
-    const content = ((body as AdfNode | null)?.content ?? []) as AdfNode[];
+    const content = unifyLines((body as AdfNode | null)?.content ?? []);
     const folder = posix.dirname(path);
     const pictures = await this.downloadPictures(page, content, folder);
     const { markdown, lost } = adfToMarkdown(page.title, content, {
       picture: (fileId) => pictures.get(fileId) ?? null,
       link: (href) => {
-        const target = paths.get(pageIdIn(href, this.site) ?? "");
-        return target ? encodePath(posix.relative(folder, target)) : href;
+        const target = paths.get(pageIdIn(absolute(href, page.url), this.site) ?? "");
+        return target ? encodePath(posix.relative(folder, target)) : absolute(href, page.url);
       },
     });
     if (parseDoc(markdown).title !== page.title.replace(/\s+/g, " ").trim()) lost.push("the exact title");
-    if (lost.length === 0 && !this.survives(content, path, markdown, paths)) lost.push("some formatting");
+    if (lost.length === 0 && !this.survives(content, page.url, path, markdown, paths)) lost.push("some formatting");
     return { markdown, lost };
   }
 
   /** Turns the Markdown back into a page and compares. This catches losses the converter does not know about. */
-  private survives(content: AdfNode[], path: string, markdown: string, paths: ReadonlyMap<string, string>): boolean {
+  private survives(content: AdfNode[], pageUrl: string, path: string, markdown: string, paths: ReadonlyMap<string, string>): boolean {
     const ids = new Map([...paths].map(([id, file]) => [file, id]));
     const { adf, assets } = toPageBody({ path, markdown }, (file) => (ids.has(file) ? `https://${this.site}/wiki/pages/${ids.get(file)}` : null));
     const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "" }]));
-    return saysTheSame(content, placeAssets(adf, placed).content, (href) => pageIdIn(href, this.site));
+    return saysTheSame(content, placeAssets(adf, placed).content, (href) => {
+      const address = absolute(href, pageUrl);
+      return pageIdIn(address, this.site) ?? address;
+    });
   }
 
   private async downloadPictures(page: Page, content: AdfNode[], folder: string): Promise<Map<string, string>> {

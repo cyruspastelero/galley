@@ -5,8 +5,13 @@ import { SettingsError } from "../confluence/settings.js";
 import { StoreError } from "../server/store.js";
 import { UsageError } from "./usage.js";
 
+/** Titles and messages can come from a Confluence page. Control and text-direction characters could rewrite the screen. */
+export function printable(text: string): string {
+  return text.replace(/[^\P{Cc}\n\t]|[\u202a-\u202e\u2066-\u2069]/gu, "");
+}
+
 export function print(text: string): void {
-  process.stdout.write(`${text}\n`);
+  process.stdout.write(`${printable(text)}\n`);
 }
 
 export function printJson(value: object): void {

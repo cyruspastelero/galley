@@ -6,16 +6,16 @@ const COSMETIC = new Set(["localId", "layout", "width", "widthType", "colwidth",
 const DEFAULTS: Record<string, unknown> = { colspan: 1, rowspan: 1, order: 1, isNumberColumnEnabled: false, language: "" };
 const PICTURES = new Set(["media", "mediaInline"]);
 
-/** `pageIdOf` lets two spellings of one page's address count as the same link. */
-export function saysTheSame(a: AdfNode[], b: AdfNode[], pageIdOf: (href: string) => string | null): boolean {
-  return JSON.stringify(simplifyAll(a, pageIdOf)) === JSON.stringify(simplifyAll(b, pageIdOf));
+/** `canonical` lets two spellings of one address count as the same link. */
+export function saysTheSame(a: AdfNode[], b: AdfNode[], canonical: Canonical): boolean {
+  return JSON.stringify(simplifyAll(a, canonical)) === JSON.stringify(simplifyAll(b, canonical));
 }
 
-type PageIdOf = (href: string) => string | null;
+type Canonical = (href: string) => string;
 type Attrs = Record<string, unknown>;
 
-function simplifyAll(nodes: AdfNode[], pageIdOf: PageIdOf): AdfNode[] {
-  const simple = nodes.flatMap((node) => splitSpaces(simplify(node, pageIdOf))).filter((node) => !isEmpty(node));
+function simplifyAll(nodes: AdfNode[], canonical: Canonical): AdfNode[] {
+  const simple = nodes.flatMap((node) => splitSpaces(simplify(node, canonical))).filter((node) => !isEmpty(node));
   const merged: AdfNode[] = [];
   for (const node of simple) {
     const last = merged.at(-1);
@@ -41,16 +41,16 @@ function isEmpty(node: AdfNode): boolean {
   return node.type === "text" ? !node.text : node.type === "paragraph" && !node.content?.length && !node.marks?.length;
 }
 
-function simplify(node: AdfNode, pageIdOf: PageIdOf): AdfNode {
-  if (node.type === "emoji") return simplify({ ...node, type: "text", text: String(node.attrs?.["text"] || node.attrs?.["shortName"] || ""), attrs: {} }, pageIdOf);
+function simplify(node: AdfNode, canonical: Canonical): AdfNode {
+  if (node.type === "emoji") return simplify({ ...node, type: "text", text: String(node.attrs?.["text"] || node.attrs?.["shortName"] || ""), attrs: {} }, canonical);
   if (node.type === "inlineCard" && typeof node.attrs?.["url"] === "string") {
     const { url } = node.attrs;
-    return simplify({ type: "text", text: url, marks: [{ type: "link", attrs: { href: url } }] }, pageIdOf);
+    return simplify({ type: "text", text: url, marks: [{ type: "link", attrs: { href: url } }] }, canonical);
   }
   if (PICTURES.has(node.type) && node.attrs?.["type"] !== "external") return { type: node.type, ...(node.marks?.length ? { marks: node.marks } : {}) };
-  const marks = (node.marks ?? []).flatMap((mark) => simplifyMark(mark, node.text ?? "", pageIdOf)).sort((a, b) => a.type.localeCompare(b.type));
+  const marks = (node.marks ?? []).flatMap((mark) => simplifyMark(mark, node.text ?? "", canonical)).sort((a, b) => a.type.localeCompare(b.type));
   const attrs = simplifyAttrs(node);
-  const content = trimEnds(simplifyAll(node.content ?? [], pageIdOf));
+  const content = trimEnds(simplifyAll(node.content ?? [], canonical));
   return {
     type: node.type,
     ...(Object.keys(attrs).length ? { attrs } : {}),
@@ -70,13 +70,12 @@ function simplifyAttrs({ type, attrs = {} }: AdfNode): Attrs {
   return Object.fromEntries(Object.entries(simple).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function simplifyMark(mark: { type: string; attrs?: Attrs }, text: string, pageIdOf: PageIdOf): { type: string; attrs?: Attrs }[] {
+function simplifyMark(mark: { type: string; attrs?: Attrs }, text: string, canonical: Canonical): { type: string; attrs?: Attrs }[] {
   if (mark.type !== "link") return [mark];
   const href = String(mark.attrs?.["href"] ?? "");
   // An address written as plain text becomes a link by itself in both places.
   if (/^(https?|mailto):/i.test(href) && href.replace(/^mailto:/i, "") === text.trim()) return [];
-  const id = pageIdOf(href);
-  return [{ type: "link", attrs: { href: id === null ? href : `page:${id}` } }];
+  return [{ type: "link", attrs: { href: canonical(href) } }];
 }
 
 /** Spaces at the ends of a paragraph do not show. */

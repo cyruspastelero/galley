@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
-import { describeError } from "../src/cli/output.js";
+import { describeError, printable } from "../src/cli/output.js";
 import { PublishError } from "../src/confluence/publish.js";
 
 const COMMAND = resolve("dist/cli/main.js");
@@ -60,6 +60,10 @@ it.each([
   const result = await galley(...args, "--json");
   expect(result.code).toBe(1);
   expect(result.json()).toMatchObject({ error: { code } });
+});
+
+it("does not let text from a page control the terminal", () => {
+  expect(printable("a\u001b]0;owned\u0007\u009b2Jb\u202ec\nd\te")).toBe("a]0;owned2Jbc\nd\te");
 });
 
 it("passes on why Confluence was left alone, with the page to look at", () => {

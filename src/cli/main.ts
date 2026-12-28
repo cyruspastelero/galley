@@ -10,7 +10,7 @@ import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, importPages, list, publish } from "./confluence.js";
-import { describeError, print, printJson } from "./output.js";
+import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 import { writeClipboard } from "./clipboard.js";
 import { count, locate } from "./locate.js";
@@ -177,6 +177,6 @@ main().catch((error: unknown) => {
   const problem = describeError(error);
   // An agent reading JSON gets its answer in one place, whatever happens.
   if (process.argv.includes("--json")) printJson({ error: problem });
-  else process.stderr.write(`galley: ${problem.message}\n`);
+  else process.stderr.write(`galley: ${printable(problem.message)}\n`);
   process.exitCode = 1;
 });

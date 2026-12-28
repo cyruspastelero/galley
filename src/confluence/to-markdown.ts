@@ -13,6 +13,7 @@ export interface Converted {
 }
 
 const PANELS: Record<string, string> = { info: "NOTE", success: "TIP", note: "IMPORTANT", warning: "WARNING", error: "CAUTION" };
+const STATUS_COLOURS = new Set(["neutral", "purple", "blue", "red", "yellow", "green"]);
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 /** Outermost first. */
 const MARKS: Record<string, [string, string]> = {
@@ -33,14 +34,22 @@ const LOST_MARKS: Record<string, string> = {
 
 export function adfToMarkdown(title: string, content: AdfNode[], targets: MarkdownTargets): Converted {
   const writer = new Writer(targets);
-  const body = writer.blocks(content);
+  const body = writer.blocks(unifyLines(content));
   return { markdown: `# ${escapeHeading(escapeText(title.replace(/\s+/g, " ")))}\n${body ? `\n${body}\n` : ""}`, lost: [...writer.lost] };
+}
+
+/** Markdown also ends a line at a carriage return, so one hidden in a page could break out of the block it is in. */
+export function unifyLines<T>(value: T): T {
+  if (typeof value === "string") return value.replace(/\r\n?/g, "\n") as T;
+  if (Array.isArray(value)) return value.map(unifyLines) as T;
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, unifyLines(item as unknown)])) as T;
 }
 
 function escapeText(value: string): string {
   return (
     value
-      .replace(/[\\`*_[\]<>~|&]/g, "\\$&")
+      .replace(/[\\`*_[\]<>~|&!]/g, "\\$&")
       // Galley reads {status:…} and {date:…} after Markdown has removed backslashes. An empty comment keeps them apart.
       .replace(/\{(?=(status|date):)/gi, "{<!-- -->")
   );
@@ -263,7 +272,7 @@ class Writer {
       case "hardBreak":
         return "<br>";
       case "status":
-        return `{status:${String(attrs["color"] ?? "neutral")}:${String(attrs["text"] ?? "").replace(/[{}|\n]/g, " ")}}`;
+        return this.status(String(attrs["color"]), String(attrs["text"] ?? ""));
       case "date": {
         const date = new Date(Number(attrs["timestamp"]));
         return Number.isNaN(date.getTime()) ? "" : `{date:${date.toISOString().slice(0, 10)}}`;
@@ -281,6 +290,10 @@ class Writer {
       default:
         return this.unknown({ ...node, content: [] }) + (node.content ? ` ${this.inline(node.content)}` : "");
     }
+  }
+
+  private status(colour: string, text: string): string {
+    return `{status:${STATUS_COLOURS.has(colour) ? colour : "neutral"}:${escapeText(text.replace(/[{}|\s]+/g, " "))}}`;
   }
 
   /** A link whose text is its own address becomes a smart link again when it is published. */
