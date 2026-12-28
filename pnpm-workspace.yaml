@@ -1,0 +1,3 @@
+# Atlassian's schema package pins 1.41.9, which has a paste hole (GHSA-c8x8-7fp4-3x9w). Galley never loads it.
+overrides:
+  prosemirror-view: 1.42.3
