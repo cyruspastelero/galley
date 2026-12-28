@@ -9,7 +9,8 @@ import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
-import { connect, publish } from "./confluence.js";
+import { connect, importPages, list, publish } from "./confluence.js";
+import { describeError, print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 import { writeClipboard } from "./clipboard.js";
 import { count, locate } from "./locate.js";
@@ -24,20 +25,20 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley init [folder]        Create the folder and an AGENTS.md that teaches agents the format
   galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
   galley check <file.md>...   List what will not survive a paste. Exits 1 on warnings
+  galley list [folder]        List the docs, and which of them are Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Connect your Confluence account (the token goes in the macOS Keychain)
   galley publish <file.md>    Create or update the Confluence page, as you
                               --space KEY  --parent <page id>  --overwrite
+  galley import <page link>   Save a Confluence page and the pages under it as docs
+                              --into <folder>  --no-children
   galley guide                Print the writing guide for an agent
 
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
+  --json            Print one JSON object. Works with new, check, list, publish and import
   --version, --help
 `;
-
-function print(text: string): void {
-  process.stdout.write(`${text}\n`);
-}
 
 async function serve(folder: string, port: number | null, shouldOpen: boolean): Promise<void> {
   const first = port ?? DEFAULT_PORT;
@@ -56,38 +57,49 @@ async function serve(folder: string, port: number | null, shouldOpen: boolean): 
   throw new UsageError(`Port ${first} is in use. Choose another with --port.`);
 }
 
+function ignoreExisting(error: unknown): void {
+  if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+}
+
 async function init(folder: string): Promise<void> {
   await mkdir(folder, { recursive: true });
   const file = join(folder, "AGENTS.md");
   try {
     await writeFile(file, guide, { flag: "wx" });
+    // Claude Code reads CLAUDE.md, most other agents read AGENTS.md. One points to the other.
+    await writeFile(join(folder, "CLAUDE.md"), "@AGENTS.md\n", { flag: "wx" }).catch(ignoreExisting);
     print(`Created ${resolve(file)}`);
   } catch (error: unknown) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    ignoreExisting(error);
     print(`${resolve(file)} already exists, so it was left alone. "galley guide" prints the current guide.`);
   }
   print(`Next: galley ${folder}`);
 }
 
-async function create(file: string, template: string, title: string | undefined): Promise<void> {
+async function create(file: string, template: string, title: string | undefined, isJson: boolean): Promise<void> {
   const markdown = fillTemplate(template, title ?? titleFromPath(basename(file)), todayIso());
   if (markdown === null) throw new UsageError(`There is no template "${template}". Use one of: ${templates.map(({ id }) => id).join(", ")}.`);
   await mkdir(dirname(resolve(file)), { recursive: true });
   const store = await DocStore.open(dirname(resolve(file)));
-  await store.create(basename(file), markdown);
-  print(resolve(file));
+  const doc = await store.create(basename(file), markdown);
+  if (isJson) printJson({ file: resolve(file), title: doc.title });
+  else print(resolve(file));
 }
 
-async function check(files: string[]): Promise<void> {
+async function check(files: string[], isJson: boolean): Promise<void> {
   let warnings = 0;
+  const results = [];
   for (const file of files) {
     const { root, path } = locate(file, process.cwd());
     const { notes, assets } = await (await DocStore.open(root)).read(path);
-    for (const note of notes) print(`${file}:${note.line} ${note.level}: ${note.message}`);
     warnings += notes.filter((note) => note.level === "warning").length;
+    results.push({ file, notes, pictures: assets.length });
+    if (isJson) continue;
+    for (const note of notes) print(`${file}:${note.line} ${note.level}: ${note.message}`);
     const extra = assets.length ? ` ${count(assets.length, "picture or diagram", "pictures or diagrams")} to copy separately.` : "";
     print(`${file}: ${notes.length === 0 ? "ready to paste." : `${count(notes.length, "note", "notes")}.`}${extra}`);
   }
+  if (isJson) printJson({ ok: warnings === 0, files: results });
   if (warnings > 0) process.exitCode = 1;
 }
 
@@ -121,6 +133,9 @@ async function main(): Promise<void> {
       space: { type: "string" },
       parent: { type: "string" },
       overwrite: { type: "boolean", default: false },
+      into: { type: "string", default: "." },
+      "no-children": { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -136,16 +151,21 @@ async function main(): Promise<void> {
     case "init":
       return init(rest[0] ?? ".");
     case "new":
-      return create(needFile(), values.template, values.title);
+      return create(needFile(), values.template, values.title, values.json);
     case "check":
       needFile();
-      return check(rest);
+      return check(rest, values.json);
+    case "list":
+      return list(rest[0] ?? ".", values.json);
+    case "import":
+      if (rest[0] === undefined) throw new UsageError('"galley import" needs the address of a Confluence page or space.');
+      return importPages(rest[0], { into: values.into, children: !values["no-children"], isJson: values.json });
     case "copy":
       return copy(needFile(), values.to);
     case "connect":
       return connect();
     case "publish":
-      return publish(needFile(), { space: values.space, parent: values.parent, overwrite: values.overwrite });
+      return publish(needFile(), { space: values.space, parent: values.parent, overwrite: values.overwrite, isJson: values.json });
     case "guide":
       return print(guide);
     default:
@@ -154,8 +174,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  const isMissing = error instanceof Error && "code" in error && error.code === "ENOENT";
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`galley: ${isMissing ? "That file or folder does not exist." : message}\n`);
+  const problem = describeError(error);
+  // An agent reading JSON gets its answer in one place, whatever happens.
+  if (process.argv.includes("--json")) printJson({ error: problem });
+  else process.stderr.write(`galley: ${problem.message}\n`);
   process.exitCode = 1;
 });

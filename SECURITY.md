@@ -10,7 +10,7 @@ What Galley is meant to guarantee:
   prints gets in, and that link stops working when Galley stops. Do not share it.
 - It reads and writes only inside the folder you opened. Symlinks that lead outside are refused.
 - A document cannot run script in the app, whoever wrote it.
-- It contacts no other machine, except Atlassian when you connect or publish to Confluence.
+- It contacts no other machine, except Atlassian when you connect, publish or import.
 - Your API token stays in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian.
 
 Other programs running under your own account can read the same files, and Galley does not try to stop them.

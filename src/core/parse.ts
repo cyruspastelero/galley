@@ -84,7 +84,7 @@ export function parseDoc(markdown: string): ParsedDoc {
     problems,
     references,
     blocks: toSourceBlocks(tree.children, body, references),
-    title: metaTitle || (heading ? toString(heading) : "") || null,
+    title: metaTitle || (heading ? toString(heading, { includeHtml: false }) : "") || null,
   };
 }
 

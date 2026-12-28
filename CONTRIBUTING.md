@@ -19,6 +19,7 @@ To work on the interface, keep `pnpm start --no-open` running and start `pnpm de
 |---|---|
 | `src/core` | Markdown in, HTML out. No file or network access |
 | `src/core/dialects` | How each paste target spells a block. Start here for a new target |
+| `src/confluence` | Everything that talks to Confluence, both ways |
 | `src/server` | The localhost server and everything that touches files |
 | `src/cli` | The `galley` command |
 | `web` | The interface |

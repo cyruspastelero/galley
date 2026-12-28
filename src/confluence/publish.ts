@@ -35,7 +35,7 @@ export interface PublishResult {
 
 export class PublishError extends Error {
   constructor(
-    readonly code: "needs-space" | "edited-in-confluence" | "changed-locally" | "busy" | "wrong-site",
+    readonly code: "needs-space" | "edited-in-confluence" | "changed-locally" | "would-lose-content" | "busy" | "wrong-site",
     message: string,
     readonly url = "",
   ) {
@@ -44,7 +44,7 @@ export class PublishError extends Error {
   }
 }
 
-const PICTURE_TYPES: Record<string, string> = {
+export const PICTURE_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -57,6 +57,20 @@ interface Upload {
   name: string;
   type: string;
   content: Uint8Array<ArrayBuffer>;
+}
+
+/** Pictures are links to `assetLink(n)` until `placeAssets` swaps them for uploaded files. */
+export function toPageBody(
+  { path, markdown }: Pick<Doc, "path" | "markdown">,
+  pageUrl: (path: string) => string | null,
+): { adf: AdfDoc; assets: Asset[]; notes: Note[] } {
+  const dialect: Dialect = {
+    ...confluence,
+    asset: (asset) => `<a href="${assetLink(asset.index)}">${escapeHtml(markerFor(asset))}</a>`,
+    resolveLocal: pageUrl,
+  };
+  const { html, assets, notes } = buildCopyWith(path, markdown, dialect, { dropTitle: true });
+  return { adf: htmlToAdf(html), assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
 }
 
 export class Publisher {
@@ -88,7 +102,7 @@ export class Publisher {
     }
     const all = await this.links.all();
     const existing = await this.findPage(all[request.path], request.overwrite);
-    const { adf, assets, notes } = this.render(doc, all);
+    const { adf, assets, notes } = toPageBody(doc, (path) => (all[path]?.site === this.site ? all[path].url : null));
     const uploads = await this.collect(assets, request.pictures, notes);
 
     let page = existing;
@@ -120,9 +134,13 @@ export class Publisher {
       throw new PublishError("wrong-site", `This doc was published to ${link.site}, but you are connected to ${this.site}.`, link.url);
     }
     const page = await this.client.page(link.pageId);
-    if (page && page.version !== link.version && !overwrite) {
-      throw new PublishError("edited-in-confluence", "Somebody edited this page in Confluence after you last published it.", page.url);
-    }
+    if (!page || overwrite) return page;
+    const isEdited = page.version !== link.version;
+    const reasons = [
+      ...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []),
+      ...(link.lost?.length ? [`This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] : []),
+    ];
+    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join(" "), page.url);
     return page;
   }
 
@@ -133,16 +151,6 @@ export class Publisher {
     if (!spaceId) throw new PublishError("needs-space", "Choose the space this page belongs in.");
     const parentId = request.parentId ?? (usable?.spaceId === spaceId ? usable.pageId : null);
     return this.client.createPage(spaceId, parentId, { title: doc.title, body: JSON.stringify(placeAssets(adf, new Map())) });
-  }
-
-  private render(doc: Doc, links: Record<string, PageLink>): { adf: AdfDoc; assets: Asset[]; notes: Note[] } {
-    const dialect: Dialect = {
-      ...confluence,
-      asset: (asset) => `<a href="${assetLink(asset.index)}">${escapeHtml(markerFor(asset))}</a>`,
-      resolveLocal: (path) => (links[path]?.site === this.site ? links[path].url : null),
-    };
-    const { html, assets, notes } = buildCopyWith(doc.path, doc.markdown, dialect, { dropTitle: true });
-    return { adf: htmlToAdf(html), assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
   }
 
   private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[]): Promise<Map<number, Upload & { alt: string }>> {

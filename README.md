@@ -58,7 +58,31 @@ Folders mirror the page tree: `payments.md` is the parent page of everything in 
 real links once both are published. If somebody edits the page in Confluence, Galley stops and asks before replacing it.
 
 For a token limited to scopes, allow: `read:confluence-user`, `read:space:confluence`, `read:page:confluence`,
-`write:page:confluence`, `read:attachment:confluence` and `write:confluence-file`.
+`write:page:confluence`, `read:attachment:confluence` and `write:confluence-file`. Importing also needs
+`read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
+
+## Bringing in existing pages
+
+```sh
+galley import https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Payments --into ~/docs
+```
+
+This saves the page and everything under it as Markdown, in folders that match the page tree, with its pictures. Give it
+a space address to bring in the space's home page and everything under that. Run it again to refresh: docs you haven't
+edited are updated. Docs you have edited are left alone, and so are docs written here that hold more than their page can,
+such as diagram source.
+
+Markdown can't hold everything Confluence can. Macros, columns, mentions and inline comments are the common losses. Galley
+converts each doc back and compares it with the page, tells you what is missing, and won't replace that page until you
+confirm. Column widths and table layout aren't counted, and publishing resets them.
+
+## Working with agents
+
+`galley init` writes an `AGENTS.md`, and a `CLAUDE.md` that points to it, so most coding agents learn the format when they
+open the folder. An agent writes files directly. It needs no plugin or server, and Galley doesn't have to be running.
+
+Add `--json` to `new`, `check`, `list`, `import` or `publish` for output a program can read. Failures carry a fixed code,
+such as `needs-space` or `edited-in-confluence`. `galley guide` explains what to do about each one.
 
 ## Writing
 
@@ -85,6 +109,8 @@ GitHub Markdown works as you expect. These become Confluence blocks:
 | `galley copy plan.md` | Copy a doc for Confluence from the terminal (macOS and Linux) |
 | `galley connect` | Connect your Confluence account |
 | `galley publish plan.md --space ENG` | Create the page, or update it. Diagrams need the app |
+| `galley list` | List docs, and which are Confluence pages |
+| `galley import <page link>` | Save a page and the pages under it as docs |
 | `galley guide` | Print the writing guide |
 
 ## Good to know

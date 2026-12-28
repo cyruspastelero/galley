@@ -24,9 +24,14 @@ const AGENT_FILES = new Set(["agents.md", "claude.md", "gemini.md"]);
 const MAX_MATCHES_PER_DOC = 5;
 const MAX_RESULTS = 50;
 
+/** Disks that ignore case also treat lookalikes such as "ſ" and "s" as one letter. */
+export function foldCase(path: string): string {
+  return path.normalize("NFKC").toUpperCase().toLowerCase();
+}
+
 export function isDocPath(path: string): boolean {
   const parts = path.split("/");
-  const name = parts.at(-1)?.toLowerCase() ?? "";
+  const name = foldCase(parts.at(-1) ?? "");
   return name.endsWith(".md") && !AGENT_FILES.has(name) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
 }
 
@@ -80,6 +85,18 @@ export class DocStore {
         throw error;
       }
       return this.read(path);
+    });
+  }
+
+  /** For pictures that belong to a doc. A file already there is kept. */
+  addFile(path: string, content: Uint8Array): Promise<void> {
+    return this.exclusive(async () => {
+      const file = await this.resolve(path);
+      await this.assertInside(file);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, content, { flag: "wx" }).catch((error: unknown) => {
+        if (!hasCode(error, "EEXIST")) throw error;
+      });
     });
   }
 

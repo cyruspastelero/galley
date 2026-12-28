@@ -22,12 +22,14 @@ export function htmlToAdf(html: string): AdfDoc {
   const { DOMParser } = require("prosemirror-model") as typeof import("prosemirror-model");
   const { defaultSchema } = require("@atlaskit/adf-schema/schema-default") as typeof import("@atlaskit/adf-schema/schema-default");
   const { document } = new JSDOM(html).window;
-  const parsed = clean(DOMParser.fromSchema(defaultSchema).parse(document.body).toJSON() as AdfNode);
+  const parsed = clean(DOMParser.fromSchema(defaultSchema).parse(document.body, { preserveWhitespace: true }).toJSON() as AdfNode);
   return { type: "doc", version: 1, content: parsed.content ?? [] };
 }
 
 /** Drops what only the running editor uses: empty attributes, private ones, and ids that must be unique. */
 function clean(node: AdfNode): AdfNode {
+  const card = toCard(node);
+  if (card) return card;
   const attrs = cleanAttrs(node);
   const marks = node.marks?.map((mark) => ({ type: mark.type, ...(mark.attrs ? { attrs: withoutEmpty(mark.attrs) } : {}) }));
   return {
@@ -37,6 +39,12 @@ function clean(node: AdfNode): AdfNode {
     ...(marks?.length ? { marks } : {}),
     ...(node.text === undefined ? {} : { text: node.text }),
   };
+}
+
+/** Confluence shows a bare web address as a smart link, with the title of the page it leads to. */
+function toCard({ type, text, marks = [] }: AdfNode): AdfNode | null {
+  const href = marks.length === 1 && marks[0]?.type === "link" ? marks[0].attrs?.["href"] : null;
+  return type === "text" && typeof href === "string" && href === text && /^https?:/i.test(href) ? { type: "inlineCard", attrs: { url: href } } : null;
 }
 
 const NEEDS_ID = new Set(["taskList", "taskItem", "decisionList", "decisionItem", "status"]);

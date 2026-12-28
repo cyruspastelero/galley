@@ -25,6 +25,16 @@ export interface Page extends PageRef {
   version: number;
   url: string;
 }
+export interface ChildRef extends PageRef {
+  /** "page", "folder", or something Galley does not read, such as "whiteboard". */
+  type: string;
+}
+export interface Attachment {
+  id: string;
+  /** What page bodies call the file. */
+  fileId: string;
+  name: string;
+}
 export interface PageInput {
   title: string;
   /** Atlassian Document Format, as a JSON string. */
@@ -44,6 +54,7 @@ export class ConfluenceError extends Error {
 const PAGE_SIZE = 250;
 const MAX_LIST_PAGES = 20;
 const TIMEOUT_MS = 30_000;
+const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
 
@@ -63,6 +74,10 @@ export function parseSite(input: string): string | null {
   if (!URL.canParse(address)) return null;
   const { hostname } = new URL(address);
   return /^[a-z0-9-]+\.atlassian\.net$/.test(hostname) ? hostname : null;
+}
+
+function isAtlassianHost({ protocol, hostname }: URL): boolean {
+  return protocol === "https:" && /\.(atlassian\.com|atlassian\.net)$/.test(hostname);
 }
 
 function explain(status: number, detail: string): string {
@@ -87,12 +102,25 @@ async function readDetail(response: Response): Promise<string> {
   }
 }
 
+async function readFile(response: Response): Promise<Uint8Array<ArrayBuffer>> {
+  if (!response.ok || !response.body) throw new ConfluenceError(response.status, explain(response.status, ""));
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > MAX_DOWNLOAD_BYTES) throw new ConfluenceError(413, "The file is over 50 MB.");
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
 export class ConfluenceClient {
   /** `base` is replaced in tests. */
   constructor(
     private readonly credentials: Credentials,
     private readonly base = `https://${credentials.site}`,
     private readonly gateway = "https://api.atlassian.com",
+    private readonly isFileHost = isAtlassianHost,
   ) {}
 
   /** Tokens limited to scopes are refused on the site itself and only work through Atlassian's gateway. */
@@ -143,6 +171,24 @@ export class ConfluenceClient {
     }
   }
 
+  /** The page body as Atlassian Document Format. */
+  async body(id: string): Promise<{ page: Page; body: unknown }> {
+    const data = await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}?body-format=atlas_doc_format`);
+    return { page: this.toPage(data), body: JSON.parse(text(asRecord(asRecord(data["body"])["atlas_doc_format"]), "value")) as unknown };
+  }
+
+  async children(parent: "pages" | "folders", id: string): Promise<ChildRef[]> {
+    const items = await this.list(`/wiki/api/v2/${parent}/${encodeURIComponent(id)}/direct-children?limit=${PAGE_SIZE}`);
+    return items
+      .filter((item) => item["status"] === "current")
+      .map((item) => ({ id: text(item, "id"), title: text(item, "title"), type: text(item, "type") }));
+  }
+
+  async homePage(spaceKey: string): Promise<string | null> {
+    const [space] = await this.list(`/wiki/api/v2/spaces?keys=${encodeURIComponent(spaceKey)}`);
+    return space && typeof space["homepageId"] === "string" ? space["homepageId"] : null;
+  }
+
   async createPage(spaceId: string, parentId: string | null, { title, body }: PageInput): Promise<Page> {
     const data = await this.call("POST", "/wiki/api/v2/pages", {
       spaceId,
@@ -175,8 +221,28 @@ export class ConfluenceClient {
 
   /** File ids by file name. Page bodies refer to a picture by this id, not by its attachment id. */
   async fileIds(pageId: string): Promise<Map<string, string>> {
+    return new Map((await this.attachments(pageId)).map(({ name, fileId }) => [name, fileId]));
+  }
+
+  async attachments(pageId: string): Promise<Attachment[]> {
     const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/attachments?status=current&limit=${PAGE_SIZE}`);
-    return new Map(items.map((item) => [text(item, "title"), text(item, "fileId")]));
+    return items.map((item) => ({ id: text(item, "id"), name: text(item, "title"), fileId: text(item, "fileId") }));
+  }
+
+  /** Confluence answers with the address of the file, which already grants access. The token is not sent there. */
+  async download(pageId: string, attachmentId: string): Promise<Uint8Array<ArrayBuffer>> {
+    const path = `/wiki/rest/api/content/${encodeURIComponent(pageId)}/child/attachment/${encodeURIComponent(attachmentId)}/download`;
+    const { status, headers } = await this.request("GET", path, undefined, "manual");
+    const location = headers.get("location") ?? "";
+    if (status !== 302 || !URL.canParse(location) || !this.isFileHost(new URL(location))) {
+      throw new ConfluenceError(status, "Confluence did not say where the file is.");
+    }
+    try {
+      return await readFile(await fetch(location, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) }));
+    } catch (error: unknown) {
+      if (error instanceof ConfluenceError) throw error;
+      throw new ConfluenceError(502, "The file could not be downloaded.");
+    }
   }
 
   private toPage(data: Json): Page {
@@ -208,14 +274,19 @@ export class ConfluenceClient {
   }
 
   private async call(method: string, path: string, body?: Json | FormData): Promise<Json> {
+    const response = await this.request(method, path, body);
+    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
+    return asRecord(await response.json());
+  }
+
+  private async request(method: string, path: string, body?: Json | FormData, redirect: "error" | "manual" = "error"): Promise<Response> {
     const { email, token } = this.credentials;
     const isForm = body instanceof FormData;
-    let response: Response;
     try {
-      response = await fetch(this.base + path, {
+      return await fetch(this.base + path, {
         method,
         // A redirect would carry the token to an address we did not choose.
-        redirect: "error",
+        redirect,
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           accept: "application/json",
@@ -228,7 +299,5 @@ export class ConfluenceClient {
       const reason = error instanceof Error && error.name === "TimeoutError" ? "took too long to answer" : "could not be reached";
       throw new ConfluenceError(502, `${this.credentials.site} ${reason}. Check your connection and the site name.`);
     }
-    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
-    return asRecord(await response.json());
   }
 }

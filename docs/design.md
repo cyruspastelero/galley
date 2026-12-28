@@ -90,6 +90,15 @@ and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remem
 each doc became, by file path. It decides which page gets overwritten, so it stays out of the docs folder, where any
 agent could change it. The cost: moving a file outside Galley forgets its page.
 
+## Importing
+
+`src/confluence/to-markdown.ts` writes a page body as Markdown. `src/confluence/import.ts` then runs that Markdown through
+the publishing path and compares the result with the page (`compare.ts`). Any difference that isn't only looks is stored
+with the page link as `lost`, and publishing answers `would-lose-content` until the reader agrees. The converter can
+therefore miss a block type without anyone losing it.
+
+Pictures come from the address Confluence redirects to. It must be an Atlassian host, and the token isn't sent there.
+
 ## Safety
 
 - Every account on a computer can reach its localhost ports, so the docs open only for a browser given a link with a key.

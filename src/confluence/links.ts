@@ -14,6 +14,10 @@ export interface PageLink {
   version: number;
   /** Hash of the Markdown that was fully published. Empty while a publish is unfinished. */
   hash: string;
+  /** What the page has that this doc could not hold when it was imported. Publishing would delete it. */
+  lost?: string[];
+  /** The doc is exactly what an import wrote, so a newer import may replace it. */
+  isImported?: boolean;
 }
 export type Links = Record<string, PageLink>;
 
