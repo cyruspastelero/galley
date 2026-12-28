@@ -2,7 +2,7 @@ import type { Dialect } from "./dialect.js";
 import { confluence } from "./dialects/confluence.js";
 import { google } from "./dialects/google.js";
 import { preview } from "./dialects/preview.js";
-import { splitFrontmatter } from "./frontmatter.js";
+import { withoutFrontmatter } from "./frontmatter.js";
 import { hashText, parseDoc, type ParsedDoc, plainDoc } from "./parse.js";
 import { renderDoc } from "./render.js";
 import { withinLimit } from "./time-limit.js";
@@ -58,7 +58,7 @@ function docFrom(parsed: ParsedDoc, path: string, markdown: string, modifiedAt: 
     headings: rendered.headings,
     assets: rendered.assets,
     notes: [...problemNotes(parsed), ...rendered.notes],
-    words: splitFrontmatter(markdown).text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0,
+    words: withoutFrontmatter(markdown).match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0,
   };
 }
 
@@ -76,7 +76,7 @@ function leadingTitle(parsed: ParsedDoc, path: string): Note | null {
 }
 
 export function buildCopy(path: string, markdown: string, target: CopyTarget): CopyResult {
-  if (target === "markdown") return { html: "", text: splitFrontmatter(markdown).text, isFormatted: true, assets: [], notes: [] };
+  if (target === "markdown") return { html: "", text: withoutFrontmatter(markdown), isFormatted: true, assets: [], notes: [] };
   return buildCopyWith(path, markdown, DIALECTS[target], { dropTitle: target === "confluence" });
 }
 
@@ -90,7 +90,7 @@ function copyFrom(parsed: ParsedDoc, path: string, markdown: string, dialect: Di
   const blocks = titleNote ? rendered.blocks.slice(1) : rendered.blocks;
   return {
     html: `<meta charset="utf-8">${blocks.join("")}${rendered.footnotes}`,
-    text: splitFrontmatter(markdown).text,
+    text: withoutFrontmatter(markdown),
     isFormatted: parsed.isFormatted,
     assets: rendered.assets,
     notes: [...problemNotes(parsed), ...(titleNote ? [titleNote] : []), ...rendered.notes],

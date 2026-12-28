@@ -24,11 +24,22 @@ function isMetadata(yaml: string): boolean {
 }
 
 export function splitFrontmatter(markdown: string): SplitDoc {
-  const source = markdown.replace(/^\uFEFF/, "");
-  const [block = "", yaml = ""] = FENCED.exec(source) ?? [];
-  if (!block || !isMetadata(yaml)) return { data: {}, error: null, body: source, text: source.trimStart() };
+  const { source, block, yaml } = findBlock(markdown);
+  if (!block) return { data: {}, error: null, body: source, text: source.trimStart() };
   const rest = source.slice(block.length);
   return { ...readYaml(yaml), body: "\n".repeat(block.split("\n").length - 1) + rest, text: rest.trimStart() };
+}
+
+/** The document without frontmatter. Never reads the YAML, which a hostile doc can make slow. */
+export function withoutFrontmatter(markdown: string): string {
+  const { source, block } = findBlock(markdown);
+  return source.slice(block.length).trimStart();
+}
+
+function findBlock(markdown: string): { source: string; block: string; yaml: string } {
+  const source = markdown.replace(/^\uFEFF/, "");
+  const [block = "", yaml = ""] = FENCED.exec(source) ?? [];
+  return block && isMetadata(yaml) ? { source, block, yaml } : { source, block: "", yaml: "" };
 }
 
 function readYaml(yaml: string): Pick<SplitDoc, "data" | "error"> {

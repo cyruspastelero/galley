@@ -25,6 +25,16 @@ describe("a doc written to freeze Galley", () => {
     expect(process.cpuUsage(started).user / 1000).toBeLessThan(1000);
   });
 
+  it("costs no more when the settings at the top are what is slow", () => {
+    const settings = Array.from({ length: 40_000 }, (_, index) => `k${index}: 1`).join("\n");
+    const markdown = `---\n${settings}\n---\n# Text`;
+    buildDoc("settings.md", markdown, "");
+    const started = process.cpuUsage();
+    expect(buildDoc("settings.md", markdown, "").markdown).toBe(markdown);
+    expect(buildCopy("settings.md", markdown, "markdown").text).toBe("# Text");
+    expect(process.cpuUsage(started).user / 1000).toBeLessThan(1000);
+  });
+
   it("does not slow down on a diagram of blank lines or a title full of brackets", () => {
     const started = process.cpuUsage(); // Not the clock: a busy computer must not fail this.
     buildDoc("a.md", `\`\`\`mermaid\n${" \n".repeat(20_000)}x\n\`\`\``, "");
