@@ -15,7 +15,7 @@ Markdown on your machine, you read and fix it, then paste it into Confluence wit
 
 ## Not goals
 
-Two-way sync, importing existing pages, multi-user editing, a WYSIWYG editor, a database, or hosting.
+Two-way sync, multi-user editing, a WYSIWYG editor, a database, or hosting.
 
 ## Approaches considered
 

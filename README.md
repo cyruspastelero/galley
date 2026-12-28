@@ -1,92 +1,154 @@
 # Galley
 
-Your coding agent writes the plan. You read it, fix it, and turn it into a Confluence page with the formatting intact.
+[![CI](https://github.com/cyruspastelero/galley/actions/workflows/ci.yml/badge.svg)](https://github.com/cyruspastelero/galley/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
+![Node 22 or newer](https://img.shields.io/badge/node-22%2B-171717)
 
-Galley is a local app for a folder of Markdown files. There is no account and no sync, and your documents never leave
-your machine until you copy or publish them.
+**Your coding agent writes the plan. You read it, fix it, and publish it to Confluence under your own name.**
 
-![Galley showing a plan, with bars marking the blocks an agent just changed](docs/images/reader.png)
+Galley is an app that runs on your computer and shows a folder of Markdown files as a tidy set of pages. Agents write to
+the folder. You review in the app. When a doc is ready, one button turns it into a real Confluence page.
 
-## What it does
+![An agent adds a doc, edits it, and the reader steps through the marked changes and publishes the page](docs/images/demo.gif)
 
-- **Any agent can write to it.** A doc is a Markdown file in a folder. Claude Code, Codex, Cursor or a shell script can
-  create one, and it appears in the open app at once.
-- **You see what changed.** When an agent edits a doc, Galley marks the changed blocks with a bar in the margin. Press
-  <kbd>n</kbd> to step through them.
-- **It publishes to Confluence as you.** Galley calls Confluence's own API with your token, so you are the page's
-  author. Publishing again updates the same page.
-- **It also pastes as real Confluence blocks.** Panels, statuses, dates, expands, decisions, action items, tables and code
-  arrive as the native thing, not a lookalike.
-- **Pictures and diagrams are handled.** Publishing uploads them. Pasting can't carry them, so each one leaves a
-  numbered marker and gets its own copy button.
-- **Your edit and the agent's edit don't collide.** If the file changed while you were typing, Galley asks which to keep.
+<sub>The real app with the sample docs. The people and the Confluence site are made up.</sub>
 
-This page is one paste from Galley into Atlassian's editor:
+## Why
+
+Coding agents are good at writing plans, runbooks and decision records. Getting those into Confluence is the slow part:
+
+- Pasting Markdown into Confluence loses panels, statuses and diagrams, so you format the page again by hand.
+- Letting the agent write through a Confluence connector is slow. It often resends the whole page for a small change, and the page
+  can carry the connector's name next to yours.
+- When the agent edits a long doc, it's hard to see what it touched.
+
+With Galley the agent only edits a local file, which is the thing it does best. You see what changed, and the page is
+created by your account through Confluence's own API.
+
+## How it works
+
+1. **An agent writes a file.** Any tool that can save a `.md` file works: Claude Code, Codex, Cursor or a script. There
+   is no plugin to install, and Galley doesn't need to be open.
+2. **It shows up in the app.** Folders become the page tree. A blue dot marks what you haven't read.
+3. **You review.** Changed blocks get a numbered bar in the margin. You can fix the text yourself in the editor.
+4. **You publish or copy.** Publishing creates the page, and publishing again updates it. Or copy the doc and paste it
+   into a page you already have open.
+
+### See what the agent changed
+
+Press <kbd>n</kbd> and <kbd>p</kbd> to move between changes. If you were typing while the agent saved the same file,
+Galley asks which version to keep.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
+  <img src="docs/images/reader.png" alt="A plan with two numbered bars in the margin, next to the paragraph and the table that changed">
+</picture>
+
+### Edit with the page beside you
+
+Markdown on the left, the finished page on the right. Your changes save to the same file the agent uses.
+
+![The Markdown source of a plan next to the rendered page](docs/images/edit.png)
+
+### Publish as yourself
+
+Pick a space and a parent page once. Galley uploads the diagrams and pictures, and remembers which page belongs to which
+file. If somebody has edited the page in Confluence since, it stops and asks before replacing anything.
+
+![The publish panel after creating a page, showing whose account created it](docs/images/publish.png)
+
+### Or paste it
+
+**Copy** puts the doc on your clipboard as Confluence blocks, so panels, statuses, dates, expands, decisions, action
+items, tables and code arrive as the real thing. A paste can't carry pictures, so each one leaves a numbered marker and
+gets its own copy button.
+
+This is the sample plan after one paste into Atlassian's editor:
 
 ![The same plan in Atlassian's editor, with native panels, statuses, tasks and a table](docs/images/confluence.png)
 
-## Start
+## Get started
 
-You need Node 22 or newer and pnpm.
+You need [Node](https://nodejs.org) 22 or newer and [pnpm](https://pnpm.io/installation).
 
 ```sh
 git clone https://github.com/cyruspastelero/galley.git
 cd galley
 pnpm install
 pnpm build
-pnpm start          # opens the sample handbook
+pnpm start          # opens the sample handbook in your browser
 ```
 
 To use it with your own docs, put the `galley` command on your PATH:
 
 ```sh
 npm link
-galley init ~/docs  # creates the folder and an AGENTS.md that teaches agents the format
-galley ~/docs
+galley init ~/docs  # creates the folder, with instructions for agents
+galley ~/docs       # opens it
 ```
 
-Then tell your agent: *Read ~/docs/AGENTS.md, then write the migration plan there.*
+Then ask your agent for a doc. For example, in `~/docs`:
 
-## Publishing to Confluence
+> Write a plan for moving our nightly export to a queue. Save it as `plans/export-queue.md`.
+
+## Connect Confluence
+
+You only need this to publish or import. Copying works without it.
 
 1. Create an API token in your [Atlassian account settings](https://id.atlassian.com/manage-profile/security/api-tokens).
-2. Press **Publish** in the app and connect, or run `galley connect`. On macOS the token is saved in your Keychain.
-   Elsewhere, set `GALLEY_CONFLUENCE_SITE`, `GALLEY_CONFLUENCE_EMAIL` and `GALLEY_CONFLUENCE_TOKEN`.
-3. Choose the space and parent page. Galley remembers them for next time.
+2. Run `galley connect`, or press **Publish** in the app. On macOS the token is saved in your Keychain. On other systems,
+   set `GALLEY_CONFLUENCE_SITE`, `GALLEY_CONFLUENCE_EMAIL` and `GALLEY_CONFLUENCE_TOKEN`.
+3. Choose a space and a parent page the first time you publish.
 
-Folders mirror the page tree: `payments.md` is the parent page of everything in `payments/`. Links between docs become
-real links once both are published. If somebody edits the page in Confluence, Galley stops and asks before replacing it.
+Folders match the page tree: `payments.md` is the parent of everything in `payments/`. Links between docs become page
+links once both are published.
 
-For a token limited to scopes, allow: `read:confluence-user`, `read:space:confluence`, `read:page:confluence`,
-`write:page:confluence`, `read:attachment:confluence` and `write:confluence-file`. Importing also needs
-`read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
+<details>
+<summary>Scopes for a limited token</summary>
 
-## Bringing in existing pages
+To publish: `read:confluence-user`, `read:space:confluence`, `read:page:confluence`, `write:page:confluence`,
+`read:attachment:confluence` and `write:confluence-file`.
+
+To import as well: `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
+
+</details>
+
+## Bring in pages you already have
 
 ```sh
 galley import https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Payments --into ~/docs
 ```
 
-This saves the page and everything under it as Markdown, in folders that match the page tree, with its pictures. Give it
-a space address to bring in the space's home page and everything under that. Run it again to refresh: docs you haven't
-edited are updated. Docs you have edited are left alone, and so are docs written here that hold more than their page can,
-such as diagram source.
+This saves the page, its pictures and every page under it as Markdown, in matching folders. A space address brings in the
+space's home page and everything under that.
 
-Markdown can't hold everything Confluence can. Macros, columns, mentions and inline comments are the common losses. Galley
-converts each doc back and compares it with the page, tells you what is missing, and won't replace that page until you
-confirm. Column widths and table layout aren't counted, and publishing resets them.
+Run it again to refresh. Docs you haven't edited are updated. Docs you have edited are left alone, and so are docs written
+here that hold more than their page can, such as diagram source.
+
+Markdown can't hold everything a Confluence page can. Macros, columns, mentions and inline comments are the common losses.
+Galley compares each doc with its page, tells you what is missing, and won't replace that page until you confirm. It
+doesn't count column widths and table layout, and publishing resets them.
 
 ## Working with agents
 
-`galley init` writes an `AGENTS.md`, and a `CLAUDE.md` that points to it, so most coding agents learn the format when they
-open the folder. An agent writes files directly. It needs no plugin or server, and Galley doesn't have to be running.
+`galley init` writes an `AGENTS.md` that teaches the format, and a `CLAUDE.md` that points to it. Most coding agents read
+one of them when they open the folder.
 
-Add `--json` to `new`, `check`, `list`, `import` or `publish` for output a program can read. Failures carry a fixed code,
-such as `needs-space` or `edited-in-confluence`. `galley guide` explains what to do about each one.
+Agents can also run Galley. Add `--json` to `new`, `check`, `list`, `import` or `publish` for output a program can read:
 
-## Writing
+```sh
+galley list --json                                   # every doc, and whether it is published
+galley check plans/export-queue.md --json            # what would not survive, with line numbers
+galley publish plans/export-queue.md --space ENG --json
+```
 
-GitHub Markdown works as you expect. These become Confluence blocks:
+Failures carry a fixed code, such as `needs-space` or `edited-in-confluence`, and `galley guide` tells the agent what to
+do about each one. The guide also tells agents to publish only when you ask.
+
+## Writing docs
+
+GitHub Markdown works as you expect: headings, lists, tables, code, links and pictures. A few additions become
+Confluence blocks:
 
 | Write | Get |
 |---|---|
@@ -113,19 +175,32 @@ GitHub Markdown works as you expect. These become Confluence blocks:
 | `galley import <page link>` | Save a page and the pages under it as docs |
 | `galley guide` | Print the writing guide |
 
-## Good to know
+## Privacy and security
 
-- Copying works for Confluence Cloud's current editor, and for Google Docs and Word with plain formatting. The Google
-  Docs and Word output has had less testing.
-- Links between your docs are pasted as plain text, because they only mean something in your folder.
-- Rename docs inside Galley. Moving a published file any other way makes Galley forget which page it was.
-- Publishing works with Confluence Cloud only, and your company can turn API tokens off.
+- Your docs stay in your folder. There is no Galley account, no telemetry and no sync.
+- Galley contacts only Atlassian, and only when you connect, publish or import.
+- The app answers on your own computer only, and needs the key in the link it prints. The plain address shows no docs in a
+  browser that never used that link.
 - Deleting a doc moves it to `.galley/trash` in the same folder.
-- Open Galley with the link it prints. The address without its key shows no docs in a browser that never used the link.
-- Galley answers only on localhost. [SECURITY.md](SECURITY.md) lists what it protects against and what it doesn't.
 
-[How it is designed](docs/design.md) · [Contributing](CONTRIBUTING.md)
+[SECURITY.md](SECURITY.md) lists what Galley protects against, what it doesn't, and how to report a problem.
+
+## Limits
+
+- **This is an early version.** Pasting was checked in Atlassian's live editor. Publishing and importing are tested against
+  a stand-in for Confluence's API, so try them on a test page first.
+- It works with Confluence Cloud, not Data Center. Your company can turn API tokens off.
+- Copying for Google Docs and Word keeps plain formatting only, and has had less testing.
+- Links between your docs are pasted as plain text. Publishing keeps them.
+- Rename docs inside Galley. If you move a published file any other way, Galley forgets which page it was.
+- Diagrams are drawn by the app, so publish docs that have them from there, not from the terminal.
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) shows where things are and how to run the
+tests, and [docs/design.md](docs/design.md) explains how Galley is built and why.
 
 ## License
 
-Apache 2.0. If you reuse the code, keep the credit in [NOTICE](NOTICE). Galley is not affiliated with Atlassian.
+[Apache 2.0](LICENSE). If you reuse the code, keep the credit in [NOTICE](NOTICE). The app follows Vercel's Geist design
+system and bundles the Geist fonts. Galley is not affiliated with Atlassian or Vercel.
