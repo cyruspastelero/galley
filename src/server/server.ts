@@ -4,11 +4,11 @@ import { fileURLToPath } from "node:url";
 import { buildCopy } from "../core/document.js";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
+import { Access } from "./access.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
-import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, SECURITY_HEADERS, sendError, sendJson } from "./http.js";
-import { Session } from "./session.js";
+import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
 import { DocStore } from "./store.js";
 
 export const VERSION = "0.1.0";
@@ -90,25 +90,16 @@ function decodePath(path: string): string {
 
 const SIGNED_OUT = "Galley does not know this browser. Open the link shown in the terminal where Galley is running.";
 
-function followLink(session: Session, request: IncomingMessage, response: ServerResponse, key: string): void {
-  const cookie = session.open(request, key);
-  if (cookie === null) throw new HttpError(401, SIGNED_OUT);
-  response.writeHead(303, { ...SECURITY_HEADERS, location: "/", "set-cookie": cookie, "cache-control": "no-store" });
-  response.end();
-}
-
-async function handle(shared: Omit<Context, "url">, session: Session): Promise<void> {
+async function handle(shared: Omit<Context, "url">, access: Access): Promise<void> {
   const { request, response, store } = shared;
+  assertLocalRequest(request);
   const address = `http://localhost${request.url ?? "/"}`;
   if (!request.url?.startsWith("/") || request.url.startsWith("//") || !URL.canParse(address)) {
     throw new HttpError(400, "That address is not valid.");
   }
   const url = new URL(address);
-  assertLocalRequest(request, url.pathname);
-  const key = url.searchParams.get("key");
-  if (request.method === "GET" && url.pathname === "/" && key !== null) return followLink(session, request, response, key);
   // The app's own files are public. Everything that touches the docs or Confluence is not.
-  if (/^\/(api|files)\//.test(url.pathname) && !session.isOpen(request)) throw new HttpError(401, SIGNED_OUT);
+  if (/^\/(api|files)\//.test(url.pathname) && !access.allows(request, url)) throw new HttpError(401, SIGNED_OUT);
   const context: Context = { ...shared, url };
   const route = routes[`${request.method} ${url.pathname}`];
   if (route) return route(context);
@@ -118,12 +109,10 @@ async function handle(shared: Omit<Context, "url">, session: Session): Promise<v
 }
 
 export interface RunningServer {
-  /** The plain address. A browser needs one of the links below before it can see any docs. */
+  /** The plain address. It serves the app, but no docs without the key. */
   url: string;
-  /** For the person at the terminal. Works until the server stops. */
-  terminalLink: string;
-  /** For opening the browser. Each link works once. */
-  browserLink(): string;
+  /** The address with the key. Works until the server stops. */
+  link: string;
   close(): Promise<void>;
 }
 
@@ -142,17 +131,18 @@ export async function startServer(folder: string, port: number): Promise<Running
   const store = await DocStore.open(folder);
   const events = await DocEvents.start(store.root);
   const confluence = new ConfluenceRoutes(store);
-  const session = new Session();
+  const access = new Access();
   const server = createServer((request, response) => {
-    handle({ store, events, confluence, request, response }, session).catch((error: unknown) => sendError(response, error));
+    handle({ store, events, confluence, request, response }, access).catch((error: unknown) => sendError(response, error));
   });
   try {
     const actualPort = await listen(server, port);
-    const url = `http://localhost:${actualPort}`;
+    // Not "localhost": that can also mean ::1, where another account's program may be listening for the key.
+    const url = `http://127.0.0.1:${actualPort}`;
     return {
       url,
-      terminalLink: `${url}/?key=${session.key}`,
-      browserLink: () => `${url}/?key=${session.issueTicket()}`,
+      // "?open" makes a tab that already shows Galley load again instead of only changing its hash.
+      link: `${url}/?open#key=${access.key}`,
       close: async () => {
         await events.close();
         server.closeAllConnections();

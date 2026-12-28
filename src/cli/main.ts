@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -9,6 +8,7 @@ import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templa
 import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
+import { openBrowser } from "./browser.js";
 import { connect, publish } from "./confluence.js";
 import { UsageError } from "./usage.js";
 import { writeClipboard } from "./clipboard.js";
@@ -39,21 +39,14 @@ function print(text: string): void {
   process.stdout.write(`${text}\n`);
 }
 
-function openBrowser(url: string): void {
-  const [command, args] =
-    process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-  // The address is already printed, so a machine without a browser is not an error.
-  spawn(command as string, args as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
-}
-
 async function serve(folder: string, port: number | null, shouldOpen: boolean): Promise<void> {
   const first = port ?? DEFAULT_PORT;
   const attempts = port === null ? PORT_ATTEMPTS : 1;
   for (let offset = 0; offset < attempts; offset += 1) {
     try {
       const server = await startServer(folder, first + offset);
-      print(`Galley is open at ${server.terminalLink}\nDocs folder: ${resolve(folder)}\nPress Ctrl+C to stop.`);
-      if (shouldOpen) openBrowser(server.browserLink());
+      print(`Galley is open at ${server.link}\nDocs folder: ${resolve(folder)}\nPress Ctrl+C to stop.`);
+      if (shouldOpen) await openBrowser(server.link);
       for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void server.close().then(() => process.exit(0)));
       return;
     } catch (error: unknown) {

@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Doc, DocEvent } from "../src/core/types.js";
 import { type RunningServer, startServer } from "../src/server/server.js";
-import { signIn } from "./sign-in.js";
+import { keyOf } from "./key-of.js";
 
 let base: string;
 let root: string;
 let server: RunningServer;
-let cookie: string;
+let key: string;
 
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), "galley-"));
@@ -19,22 +19,22 @@ beforeEach(async () => {
   await writeFile(join(root, "plans/a.md"), "# Alpha\n\nFirst\n");
   await writeFile(join(base, "secret.md"), "# Secret");
   server = await startServer(root, 0);
-  cookie = await signIn(server);
+  key = keyOf(server);
 });
 afterEach(async () => {
   await server.close();
   await rm(base, { recursive: true });
 });
 
-const get = (path: string): Promise<Response> => fetch(server.url + path, { headers: { cookie } });
+const get = (path: string): Promise<Response> => fetch(server.url + path, { headers: { "x-galley": key } });
 const send = (method: string, path: string, body: unknown): Promise<Response> =>
-  fetch(server.url + path, { method, headers: { "x-galley": "1", cookie }, body: JSON.stringify(body) });
+  fetch(server.url + path, { method, headers: { "x-galley": key }, body: JSON.stringify(body) });
 const readDoc = async (path: string): Promise<Doc> => (await get(`/api/doc?path=${path}`)).json() as Promise<Doc>;
 
 /** fetch() does not allow setting Host or sending a raw path. */
 function rawStatus(path: string, headers: Record<string, string>, method = "GET"): Promise<number> {
   return new Promise((resolve, reject) => {
-    request({ host: "127.0.0.1", port: new URL(server.url).port, path, headers: { cookie, ...headers }, method }, (response) => {
+    request({ host: "127.0.0.1", port: new URL(server.url).port, path, headers: { "x-galley": key, ...headers }, method }, (response) => {
       response.resume();
       resolve(response.statusCode ?? 0);
     }).on("error", reject).end();
@@ -99,7 +99,7 @@ describe("docs", () => {
   });
 
   it("announces a file an agent writes", async () => {
-    const reader = (await get("/api/events")).body!.pipeThrough(new TextDecoderStream()).getReader();
+    const reader = (await get(`/api/events?key=${key}`)).body!.pipeThrough(new TextDecoderStream()).getReader();
     await reader.read();
     await writeFile(join(root, "plans/agent.md"), "# From an agent");
     const { value } = await reader.read();
@@ -121,23 +121,23 @@ describe("staying inside the folder", () => {
     await symlink(join(base, "secret.md"), join(root, "link.md"));
     await symlink(base, join(root, "out"));
     expect((await get("/api/doc?path=link.md")).status).toBe(400);
-    expect((await get("/files/out/secret.md")).status).toBe(400);
+    expect((await get(`/files/out/secret.md?key=${key}`)).status).toBe(400);
     expect((await send("POST", "/api/doc", { path: "out/new.md" })).status).toBe(400);
     expect(((await (await get("/api/tree")).json()) as { docs: Doc[] }).docs).toHaveLength(1);
   });
 
   it("refuses encoded traversal in file addresses", async () => {
-    expect(await rawStatus("/files/%2e%2e%2fsecret.md", { host: "localhost" })).toBe(400);
+    expect(await rawStatus(`/files/%2e%2e%2fsecret.md?key=${key}`, { host: "localhost" })).toBe(400);
     expect(await rawStatus("/%2e%2e/%2e%2e/package.json", { host: "localhost" })).toBe(404);
   });
 });
 
 describe("requests from elsewhere", () => {
-  it("refuses other hosts, other origins and writes without the header", async () => {
+  it("refuses other hosts, other origins and requests without the key", async () => {
     expect(await rawStatus("/api/tree", { host: "evil.example" })).toBe(403);
     expect(await rawStatus("/api/tree", { host: "localhost", origin: "https://evil.example" })).toBe(403);
     expect(await rawStatus("/api/tree", { host: "localhost", origin: "null" })).toBe(403);
-    expect(await rawStatus("/api/trash", { host: "localhost" }, "POST")).toBe(403);
-    expect(await rawStatus("/api/confluence/spaces", { host: "localhost" })).toBe(403);
+    expect(await rawStatus("/api/trash", { host: "localhost", "x-galley": "1" }, "POST")).toBe(401);
+    expect(await rawStatus("/x/../api/confluence/spaces", { host: "localhost", "x-galley": "1" })).toBe(401);
   });
 });

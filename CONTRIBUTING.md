@@ -10,7 +10,8 @@ pnpm test
 pnpm typecheck
 ```
 
-To work on the interface, keep `pnpm start --no-open` running and start `pnpm dev:web` beside it.
+To work on the interface, keep `pnpm start --no-open` running and start `pnpm dev:web` beside it. Copy everything from
+`/?open#key=` onwards in the link Galley prints, and add it to the address Vite prints.
 
 ## Where things are
 

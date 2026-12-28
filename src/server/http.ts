@@ -33,17 +33,13 @@ function hostnameOf(value: string): string | null {
 }
 
 /** Stops other websites, and domains rebound to 127.0.0.1, from reaching the docs through the reader's browser. */
-export function assertLocalRequest(request: IncomingMessage, pathname: string): void {
+export function assertLocalRequest(request: IncomingMessage): void {
   const host = hostnameOf(`http://${request.headers.host ?? ""}`);
   if (host === null || !LOCAL_HOSTS.has(host)) throw new HttpError(403, "Galley only answers on localhost.");
   const { origin } = request.headers;
   if (origin !== undefined && !LOCAL_HOSTS.has(hostnameOf(origin) ?? "")) {
     throw new HttpError(403, "Galley does not answer other websites.");
   }
-  const isWrite = request.method !== "GET" && request.method !== "HEAD";
-  // Reads about Confluence call Atlassian, so another site must not be able to set them off either.
-  const needsHeader = isWrite || pathname.startsWith("/api/confluence");
-  if (needsHeader && request.headers["x-galley"] !== "1") throw new HttpError(403, "This request needs the x-galley header.");
 }
 
 export async function readJson(request: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {

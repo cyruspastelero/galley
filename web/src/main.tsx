@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Copy, Plus } from "lucide-react";
 import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
-
+import { rememberKey } from "./access";
 import { Library } from "./Library";
 import { useOutput } from "./output";
 import { Reader } from "./Reader";
@@ -337,4 +337,5 @@ function App() {
   );
 }
 
+rememberKey();
 createRoot(document.getElementById("root")!).render(<App />);

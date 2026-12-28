@@ -10,7 +10,7 @@ export const path = "Engineering/webhooks.md";
 // Connect the browser code to Vite's in-memory fixture without opening a port.
 export async function transport(url: string, init?: RequestInit) {
   expect(url.startsWith("/__mock/")).toBe(true);
-  if (init?.method) expect(init.headers).toHaveProperty("x-galley", "1");
+  if (init?.method) expect(init.headers).toHaveProperty("x-galley");
   const request = Object.assign(Readable.from([init?.body ?? ""]), {
     url: url.slice("/__mock".length),
     method: init?.method ?? "GET",

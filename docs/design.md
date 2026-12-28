@@ -49,8 +49,8 @@ Other raw HTML is shown as text, never run.
 ## HTTP contract
 
 The server listens on 127.0.0.1 only. Errors are `{ "error": string }` with a fitting status.
-Every call under `/api` and `/files` needs the cookie that the link from the terminal sets; without it the answer is 401.
-Every write (`POST`, `PUT`) must send the header `x-galley: 1`. Paths are relative to the docs folder, with `/`.
+Every call under `/api` must send the key from the link in the header `x-galley`, or the answer is 401. `/api/events` and
+`/files/…` take it as `?key=` instead, because a browser cannot add a header to those. Paths are relative to the docs folder, with `/`.
 
 | Call | Result |
 |---|---|
@@ -83,7 +83,7 @@ Types are in `src/core/types.ts`.
 `pictures` maps an asset's `index` to a base64 PNG. Send one for every diagram and every SVG; other pictures are read
 from the folder. A 409 from publish carries `code`: `needs-space`, `edited-in-confluence` (with `url`; retry with
 `overwrite: true` if the reader agrees) `changed-locally` (the file is not the version in `baseHash`), `busy`
-or `wrong-site`. Every call under `/api/confluence` needs the `x-galley` header, reads included.
+or `wrong-site`.
 
 The page body is Atlassian Document Format, made by running the clipboard HTML through `@atlaskit/adf-schema`. Copying
 and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remembers which page
@@ -93,7 +93,8 @@ agent could change it. The cost: moving a file outside Galley forgets its page.
 ## Safety
 
 - Every account on a computer can reach its localhost ports, so the docs open only for a browser given a link with a key.
-  The key is new each run and never saved. The link Galley opens itself works once, because process lists show it.
+  The key is new each run. It is not a cookie, because browsers send those to every port. It sits after the `#`, which
+  browsers do not send, and the browser is opened through a private file, because process lists show arguments.
 - Rejects any request whose `Host` is not localhost (DNS rebinding) or whose `Origin` is another site.
 - Resolves symlinks and refuses anything outside the docs folder.
 - HTML is built from the parsed tree with every string escaped, so a hostile document cannot run script.

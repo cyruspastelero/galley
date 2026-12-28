@@ -11,6 +11,7 @@ import type {
   SearchResult,
   Template,
 } from "../../src/core/types";
+import { accessKey, unlockAssets, unlockFiles, withKey } from "./access";
 
 export interface State {
   name: string;
@@ -91,13 +92,13 @@ export async function request<T>(url: string, check: Check<T>, body?: object, me
     body
       ? {
           method,
-          headers: { "x-galley": "1", "Content-Type": "application/json" },
+          headers: { "x-galley": accessKey(), "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
-      : { cache: "no-store", headers: { "x-galley": "1" } },
+      : { cache: "no-store", headers: { "x-galley": accessKey() } },
   );
   const data: unknown = await response.json();
-  if (response.status === 409 && shape({ current: documentCheck })(data)) throw new Conflict(data.current);
+  if (response.status === 409 && shape({ current: documentCheck })(data)) throw new Conflict(unlockFiles(data.current));
   if (!response.ok) {
     throw new RequestError(
       shape({ error: string })(data) ? data.error : "Request failed. Try again.",
@@ -107,6 +108,10 @@ export async function request<T>(url: string, check: Check<T>, body?: object, me
   }
   if (!check(data)) throw new Error("Unexpected server response. Check the Galley version.");
   return data;
+}
+
+async function requestDoc(url: string, body?: object, method?: string) {
+  return unlockFiles(await request(url, documentCheck, body, method));
 }
 
 export const api = {
@@ -121,11 +126,11 @@ export const api = {
       }),
     ),
   tree: () => request("tree", shape({ docs: array(shape<DocSummary>(summary)) })),
-  doc: (path: string) => request("doc?path=" + encodeURIComponent(path), documentCheck),
+  doc: (path: string) => requestDoc("doc?path=" + encodeURIComponent(path)),
   save: (path: string, markdown: string, baseHash: string) =>
-    request("doc", documentCheck, { path, markdown, baseHash }, "PUT"),
-  create: (path: string, template?: string) => request("doc", documentCheck, { path, template }),
-  rename: (from: string, to: string) => request("rename", documentCheck, { from, to }),
+    requestDoc("doc", { path, markdown, baseHash }, "PUT"),
+  create: (path: string, template?: string) => requestDoc("doc", { path, template }),
+  rename: (from: string, to: string) => requestDoc("rename", { from, to }),
   trash: (path: string) => request("trash", shape({ trashedTo: string }), { path }),
   search: (query: string) =>
     request(
@@ -144,7 +149,7 @@ export const api = {
     request(
       "copy?" + new URLSearchParams({ path, target }),
       shape<CopyResult>({ html: string, text: string, ...extras }),
-    ),
+    ).then((result) => ({ ...result, assets: unlockAssets(result.assets) })),
 };
 
 export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (value: boolean) => void) {
@@ -161,7 +166,7 @@ export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (val
   }
   function start() {
     timer = undefined;
-    stream = new EventSource(endpoint + "events");
+    stream = new EventSource(withKey(endpoint + "events"));
     stream.onerror = retry;
     stream.onopen = () => {
       sync().then(() => {
