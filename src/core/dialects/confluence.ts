@@ -7,10 +7,10 @@ const LOCAL_ID = "galley";
 
 const ALIGNMENTS = { right: "end", center: "center" } as const;
 
-function cell(tag: "th" | "td", { html, align }: Cell): string {
+function cell(tag: "th" | "td", { html, align }: Cell, width: number | undefined): string {
   const mark = align === "right" || align === "center" ? ALIGNMENTS[align] : null;
   const paragraph = `<p>${html}</p>`;
-  return `<${tag}>${mark ? `<div class="fabric-editor-block-mark fabric-editor-align-${mark}" data-align="${mark}">${paragraph}</div>` : paragraph}</${tag}>`;
+  return `<${tag}${width ? ` data-colwidth="${width}"` : ""}>${mark ? `<div class="fabric-editor-block-mark fabric-editor-align-${mark}" data-align="${mark}">${paragraph}</div>` : paragraph}</${tag}>`;
 }
 
 function openTaskList(items: string): string {
@@ -47,10 +47,12 @@ export const confluence: Dialect = {
     `<div data-node-type="${isNested ? "nestedExpand" : "expand"}" data-title="${escapeHtml(title)}" data-expanded="true">${inner}</div>`,
   taskList,
   looseCheckbox: (done) => (done ? "☑ " : "☐ "),
-  table: (header, rows) =>
-    `<table><tbody><tr>${header.map((item) => cell("th", item)).join("")}</tr>${rows
-      .map((row) => `<tr>${row.map((item) => cell("td", item)).join("")}</tr>`)
-      .join("")}</tbody></table>`,
+  table: (header, rows, columns) => {
+    const row = (tag: "th" | "td", cells: Cell[]): string => `<tr>${cells.map((item, index) => cell(tag, item, columns[index])).join("")}</tr>`;
+    const width = columns.reduce((sum, column) => sum + column, 0);
+    const size = width ? ` data-layout="center" data-table-width="${width}"` : "";
+    return `<table${size}><tbody>${row("th", header)}${rows.map((cells) => row("td", cells)).join("")}</tbody></table>`;
+  },
   status: (color, text) =>
     `<span data-node-type="status" data-color="${color}" data-local-id="${LOCAL_ID}" data-style="">${escapeHtml(text)}</span>`,
   date: (iso) => `<span data-node-type="date" data-timestamp="${Date.parse(`${iso}T00:00:00Z`)}">${iso}</span>`,

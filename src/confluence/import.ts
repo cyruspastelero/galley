@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { encodePath } from "../core/html.js";
-import { parseDoc } from "../core/parse.js";
+import { summarize } from "../core/document.js";
 import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
 import { type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
@@ -190,7 +190,7 @@ export class Importer {
         return target ? encodePath(posix.relative(folder, target)) : absolute(href, page.url);
       },
     });
-    if (parseDoc(markdown).title !== page.title.replace(/\s+/g, " ").trim()) lost.push("the exact title");
+    if (summarize(path, markdown, "").title !== page.title.replace(/\s+/g, " ").trim()) lost.push("the exact title");
     if (lost.length === 0 && !this.survives(content, page.url, path, markdown, paths)) lost.push("some formatting");
     return { markdown, lost };
   }
@@ -199,7 +199,7 @@ export class Importer {
   private survives(content: AdfNode[], pageUrl: string, path: string, markdown: string, paths: ReadonlyMap<string, string>): boolean {
     const ids = new Map([...paths].map(([id, file]) => [file, id]));
     const { adf, assets } = toPageBody({ path, markdown }, (file) => (ids.has(file) ? `https://${this.site}/wiki/pages/${ids.get(file)}` : null));
-    const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "" }]));
+    const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "", size: null, isDiagram: false }]));
     return saysTheSame(content, placeAssets(adf, placed).content, (href) => {
       const address = absolute(href, pageUrl);
       return pageIdIn(address, this.site) ?? address;

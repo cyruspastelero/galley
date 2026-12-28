@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { buildDoc, summarize } from "../core/document.js";
 import { hashText } from "../core/parse.js";
 import type { Doc, DocSummary, SearchResult } from "../core/types.js";
@@ -138,7 +138,7 @@ export class DocStore {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const trashedTo = `.galley/trash/${stamp}/${path}`;
       const target = join(this.root, trashedTo);
-      await this.assertInside(target);
+      this.assertReal(await this.realParent(target));
       await mkdir(dirname(target), { recursive: true });
       await this.moveFile(source, target, path);
       return trashedTo;
@@ -280,19 +280,36 @@ export class DocStore {
 
   /** Follows symlinks on the nearest part of the path that exists, and refuses anything that leads outside. */
   private async assertInside(file: string): Promise<void> {
+    const real = await this.realParent(file);
+    this.assertReal(real);
+    this.assertVisible(real);
+  }
+
+  private async realParent(file: string): Promise<string | null> {
     let existing = file;
     while (!(await lstat(existing).then(() => true, () => false))) existing = dirname(existing);
-    this.assertReal(await realpath(existing).catch(() => null));
+    return realpath(existing).catch(() => null);
   }
 
   private async realInside(file: string, path: string): Promise<string> {
     try {
       const real = await realpath(file);
       this.assertReal(real);
+      this.assertVisible(real);
+      // "chart.png" that leads to "keys.json" would be uploaded as a picture nobody looked at.
+      if (extname(real).toLowerCase() !== extname(path).toLowerCase()) throw new StoreError("invalid", `"${path}" leads to another kind of file.`);
       return real;
     } catch (error: unknown) {
       if (hasCode(error, "ENOENT") || hasCode(error, "ENOTDIR")) throw new StoreError("missing", `"${path}" was not found.`);
       throw error;
+    }
+  }
+
+  /** A link with an ordinary name must not reach what the folder hides, such as ".env". */
+  private assertVisible(real: string | null): void {
+    const parts = relative(this.root, real ?? this.root).split(sep);
+    if (parts.some((part) => part.startsWith(".") || part === "node_modules")) {
+      throw new StoreError("invalid", "That path leads to a hidden file.");
     }
   }
 

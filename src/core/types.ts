@@ -58,6 +58,8 @@ export interface CopyResult {
   html: string;
   /** For the clipboard's text/plain slot. */
   text: string;
+  /** False when the doc could not be formatted and `html` only holds its source. */
+  isFormatted: boolean;
   assets: Asset[];
   notes: Note[];
 }

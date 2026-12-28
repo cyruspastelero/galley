@@ -77,6 +77,28 @@ describe("publishing", () => {
     expect(JSON.stringify(only().body)).not.toContain("galley.invalid");
   });
 
+  it("shows a diagram at the size it was drawn, not at the doubled size of the file", async () => {
+    const drawn = new Uint8Array(Buffer.from("89504e470d0a1a0a0000000d494844520000025800000190", "hex"));
+    await publish("plans/instant-refunds.md", { pictures: new Map([[1, drawn]]) });
+    expect(find(only().body.content, "mediaSingle")[0]?.attrs).toMatchObject({ width: 300, widthType: "pixel" });
+    expect(find(only().body.content, "media")[0]?.attrs).toMatchObject({ width: 300, height: 200 });
+    expect(isValidAdf(only().body), JSON.stringify(isValidAdf.errors)).toBe(true);
+  });
+
+  it("never publishes a doc it could not format", async () => {
+    await writeFile(join(root, "deep.md"), `${"> ".repeat(5000)}x`);
+    await expect(publish("deep.md")).rejects.toMatchObject({ code: "cannot-format" });
+    expect(fake.pages.size).toBe(0);
+  });
+
+  it("does not double a diagram that came back through an import", async () => {
+    const file = new Uint8Array(Buffer.from("89504e470d0a1a0a0000000d494844520000025800000190", "hex"));
+    await writeFile(join(root, "diagram-1-ab12cd34.png"), file);
+    await writeFile(join(root, "back.md"), "# Back\n\n![](diagram-1-ab12cd34.png)");
+    await publish("back.md");
+    expect(find(only().body.content, "mediaSingle")[0]?.attrs).toMatchObject({ width: 300 });
+  });
+
   it("keeps a marker and warns when a diagram was not drawn", async () => {
     const { notes } = await publish("plans/instant-refunds.md");
     expect(notes.map((note) => note.message).join()).toContain("[Diagram 1] was not uploaded");

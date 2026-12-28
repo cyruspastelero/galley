@@ -63,7 +63,7 @@ async function serve(folder: string, port: number | null, shouldOpen: boolean): 
 
 async function init(folder: string): Promise<void> {
   await mkdir(folder, { recursive: true });
-  report([...(await writeInstructions(folder)), ...(await installSkills(folder))]);
+  report([...(await writeInstructions(folder)), ...(await installSkills(folder, { followLinks: false }))]);
   print(`Next: galley ${folder}`);
 }
 
@@ -147,7 +147,7 @@ async function main(): Promise<void> {
     case "init":
       return init(rest[0] ?? ".");
     case "skills":
-      return report(await installSkills(homedir()));
+      return report(await installSkills(homedir(), { followLinks: true }));
     case "move":
       if (rest[1] === undefined) throw new UsageError('"galley move" needs two paths. For example: galley move plan.md plans/plan.md');
       return move(needFile(), rest[1], values.json);

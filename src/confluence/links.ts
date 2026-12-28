@@ -47,6 +47,18 @@ export class PageLinks {
     return Object.fromEntries(inside.filter(([path]) => !path.startsWith("../")));
   }
 
+  /** The doc that already has this page, wherever it is on this computer. Links of deleted files do not count. */
+  async ownerOf(site: string, pageId: string, except: string): Promise<string | null> {
+    const own = this.key(except);
+    for (const [file, link] of Object.entries(await this.read())) {
+      if (file === own || link.site !== site || link.pageId !== pageId) continue;
+      if (!(await stat(file).then(() => true, () => false))) continue;
+      const path = relative(this.root, file).split(sep).join("/");
+      return path.startsWith("../") ? file : path;
+    }
+    return null;
+  }
+
   set(path: string, link: PageLink): Promise<void> {
     return this.change((links) => ({ ...links, [this.key(path)]: link }));
   }

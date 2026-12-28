@@ -3,6 +3,7 @@ import { toString } from "mdast-util-to-string";
 import type { Dialect, StatusColor, TaskItem } from "./dialect.js";
 import { classifyLink, encodePath, escapeHtml, slugify } from "./html.js";
 import { type FlowNode, type ParsedDoc, recogniseAll, type References } from "./parse.js";
+import { cellText, columnWidths } from "./table-width.js";
 import type { Asset, Heading, Note } from "./types.js";
 
 export interface Rendered {
@@ -21,6 +22,7 @@ interface Place {
   line: number;
 }
 
+const MOST_COLUMNS = 7;
 const INLINE_TOKEN = /\{status:(?:(neutral|purple|blue|red|yellow|green):)?([^{}\n]+)\}|\{date:(\d{4}-\d{2}-\d{2})\}/gi;
 const PAIRED_TAGS = new Set(["kbd", "sub", "sup", "u"]);
 
@@ -117,7 +119,7 @@ class Renderer {
 
   private code(language: string, source: string): string {
     if (language.toLowerCase() !== "mermaid") return this.dialect.code(language, source);
-    const label = /^\s*(?:accTitle|title)\s*:?\s+(.+)$/m.exec(source)?.[1]?.trim() ?? "";
+    const label = /^[ \t]*(?:accTitle|title)(?:[ \t]*:)?[ \t]+(\S.*)$/m.exec(source)?.[1]?.trim() ?? "";
     const html = this.dialect.asset(this.addAsset({ kind: "diagram", label, src: "", code: source }));
     // The app draws a diagram as a block of its own; a marker is text and needs a paragraph around it.
     return html.startsWith("<div") ? html : this.dialect.paragraph(html);
@@ -155,7 +157,7 @@ class Renderer {
       done: item.checked === true,
       text: this.lines(children.slice(0, textEnd), here),
       nested: this.flow(children.slice(textEnd, nestedEnd), here),
-      after: this.flow(children.slice(nestedEnd), here),
+      after: this.flow(children.slice(nestedEnd), { ...here, isNested: place.isNested }),
     };
   }
 
@@ -178,14 +180,25 @@ class Renderer {
   }
 
   private table(table: Table, place: Place): string {
-    const rows = table.children.map((row) =>
-      row.children.map((cell, column) => ({ html: this.inline(cell.children, place), align: table.align?.[column] })),
-    );
+    const texts: string[][] = [];
+    const rows = table.children.map((row) => {
+      const cells = row.children.map((cell, column) => {
+        const before = this.assets.length;
+        const html = this.inline(cell.children, place);
+        return { html, align: table.align?.[column], text: cellText(html, this.assets.length > before) };
+      });
+      texts.push(cells.map(({ text }) => text));
+      return cells;
+    });
     const width = rows[0]?.length ?? 0;
     const isCut = table.children.some((row) => row.children.length > width);
     if (isCut) this.warn("A row has more cells than its table, so the extra cells are left out. Write | inside a cell as \\|.", place);
     const pad = Array.from({ length: width }, () => ({ html: "", align: null }));
-    return this.dialect.table(rows[0] ?? [], rows.slice(1).map((row) => [...row, ...pad].slice(0, width)));
+    if (width > MOST_COLUMNS) {
+      this.note("info", `This table has ${width} columns, which is hard to read on a page. Split it, or turn rows into columns.`, place);
+    }
+    const columns = place.isNested ? [] : columnWidths(texts);
+    return this.dialect.table(rows[0] ?? [], rows.slice(1).map((row) => [...row, ...pad].slice(0, width)), columns);
   }
 
   private inline(nodes: PhrasingContent[], place: Place): string {

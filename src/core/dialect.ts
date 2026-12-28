@@ -30,7 +30,8 @@ export interface Dialect {
   taskList(items: TaskItem[]): string;
   /** An item with a checkbox inside a list that also has plain items. */
   looseCheckbox(done: boolean): string;
-  table(header: Cell[], rows: Cell[][]): string;
+  /** `columns` are widths in pixels. Empty when the table sits inside another block and must fit that. */
+  table(header: Cell[], rows: Cell[][], columns: number[]): string;
   status(color: StatusColor, text: string): string;
   date(iso: string): string;
   inlineCode(text: string): string;

@@ -32,6 +32,9 @@ A panel puts its text on the lines after the label:
 > Run this on staging first.
 \`\`\`
 
+Galley sizes tables and diagrams to fit the page, 760 pixels wide or 960 when they need it. Keep tables to about five
+columns with short cells, and diagrams to about 12 boxes. Use \`flowchart TD\` when there are many steps.
+
 ## Check your work
 
 Run \`galley check path/to/doc.md\`. It lists anything that will not survive the paste, with line numbers.
@@ -63,6 +66,7 @@ prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 | \`needs-space\` | Ask which space, then pass \`--space KEY\` |
 | \`edited-in-confluence\` | Stop and tell the reader. Someone changed the page |
 | \`would-lose-content\` | Stop and tell the reader what the message lists. Publishing would delete it from the page |
+| \`cannot-format\` | Split the doc into smaller ones. Nothing was published |
 | \`page-exists\` | Stop and tell the reader. A page is already there and would be replaced. They can also import it first |
 | \`page-taken\` | Another doc owns that page. Ask the reader for another title |
 | \`exists\`, \`missing\`, \`invalid\` | Fix the path |

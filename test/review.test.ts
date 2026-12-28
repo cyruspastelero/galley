@@ -93,7 +93,7 @@ describe("files on disk", () => {
     await writeFile(join(root, "deep.md"), markdown);
     expect((await store.list()).map((doc) => doc.path)).toEqual(["deep.md", "good.md"]);
     expect((await store.search("good")).map((result) => result.path)).toEqual(["good.md"]);
-    expect((await store.read("deep.md")).notes[0]?.message).toContain("nested too deeply");
+    expect((await store.read("deep.md")).notes[0]?.message).toContain("shown as plain text");
   });
 
   it("refuses to open a file that is not UTF-8 rather than damage it, and still lists it", async () => {

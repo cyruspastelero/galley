@@ -106,7 +106,8 @@ Pictures come from the address Confluence redirects to. It must be an Atlassian 
   The key is new each run. It is not a cookie, because browsers send those to every port. It sits after the `#`, which
   browsers do not send, and the browser is opened through a private file, because process lists show arguments.
 - Rejects any request whose `Host` is not localhost (DNS rebinding) or whose `Origin` is another site.
-- Resolves symlinks and refuses anything outside the docs folder.
+- Resolves symlinks and refuses anything outside the docs folder, hidden files, and pictures that lead to another kind of file.
+- Formatting a doc has a time limit. Past it the doc is shown as plain text, and publishing refuses it.
 - HTML is built from the parsed tree with every string escaped, so a hostile document cannot run script.
 - The API token is kept in the macOS Keychain or read from the environment. It is sent only to `*.atlassian.net` and
   Atlassian's API gateway, never follows a redirect, and is never sent to the page in the browser.

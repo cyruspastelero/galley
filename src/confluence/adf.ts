@@ -1,4 +1,6 @@
 import { createRequire } from "node:module";
+import type { ImageSize } from "../core/image-size.js";
+import { PAGE_WIDTH, WIDE_WIDTH } from "../core/table-width.js";
 
 export interface AdfNode {
   type: string;
@@ -60,6 +62,9 @@ const KEPT: Record<string, readonly string[]> = {
   decisionItem: ["state"],
   status: ["text", "color"],
   date: ["timestamp"],
+  table: ["layout", "width"],
+  tableHeader: ["colwidth"],
+  tableCell: ["colwidth"],
 };
 
 function cleanAttrs({ type, attrs }: AdfNode): Record<string, unknown> | null {
@@ -87,6 +92,9 @@ export interface PlacedFile {
   fileId: string;
   collection: string;
   alt: string;
+  /** On the page, in pixels. Null when the file does not say. */
+  size: ImageSize | null;
+  isDiagram: boolean;
 }
 
 const HOLDS_PICTURES = new Set(["doc", "tableCell", "tableHeader", "listItem", "expand", "nestedExpand"]);
@@ -102,11 +110,18 @@ function place(node: AdfNode, parent: string, files: ReadonlyMap<number, PlacedF
   if (file && HOLDS_PICTURES.has(parent)) {
     return {
       type: "mediaSingle",
-      attrs: { layout: "center" },
-      content: [{ type: "media", attrs: { type: "file", id: file.fileId, collection: file.collection, alt: file.alt } }],
+      attrs: pictureLayout(file, parent),
+      content: [{ type: "media", attrs: { type: "file", id: file.fileId, collection: file.collection, alt: file.alt, ...file.size } }],
     };
   }
   return node.content ? { ...node, content: node.content.map((child) => placeInline(child, node.type, files)) } : node;
+}
+
+/** Without a width Confluence stretches small pictures. A big diagram gets more room than the text, so its labels stay readable. */
+function pictureLayout({ size, isDiagram }: PlacedFile, parent: string): Record<string, unknown> {
+  if (!size) return { layout: "center" };
+  const isWide = isDiagram && parent === "doc" && size.width > PAGE_WIDTH;
+  return { layout: isWide ? "wide" : "center", width: Math.min(size.width, isWide ? WIDE_WIDTH : PAGE_WIDTH), widthType: "pixel" };
 }
 
 function placeInline(node: AdfNode, parent: string, files: ReadonlyMap<number, PlacedFile>): AdfNode {

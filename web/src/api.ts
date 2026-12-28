@@ -23,6 +23,7 @@ export interface State {
 export type Check<T> = (value: unknown) => value is T;
 export const string = (v: unknown): v is string => typeof v === "string";
 const number = (v: unknown): v is number => Number.isFinite(v);
+const boolean = (v: unknown): v is boolean => typeof v === "boolean";
 export function array<T>(check: Check<T>) {
   return (v: unknown): v is T[] => Array.isArray(v) && v.every(check);
 }
@@ -150,7 +151,7 @@ export const api = {
   copy: (path: string, target: CopyTarget) =>
     request(
       "copy?" + new URLSearchParams({ path, target }),
-      shape<CopyResult>({ html: string, text: string, ...extras }),
+      shape<CopyResult>({ html: string, text: string, isFormatted: boolean, ...extras }),
     ).then((result) => ({ ...result, assets: unlockAssets(result.assets) })),
 };
 

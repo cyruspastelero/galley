@@ -4,6 +4,7 @@ import type { Dialect } from "../core/dialect.js";
 import { markerFor } from "../core/dialect.js";
 import { buildCopyWith } from "../core/document.js";
 import { escapeHtml } from "../core/html.js";
+import { type ImageSize, imageSize } from "../core/image-size.js";
 import type { Asset, Doc, Note } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type AdfDoc, assetLink, htmlToAdf, type PlacedFile, placeAssets } from "./adf.js";
@@ -45,6 +46,7 @@ export class PublishError extends Error {
       | "page-exists"
       | "page-taken"
       | "busy"
+      | "cannot-format"
       | "wrong-site",
     message: string,
     readonly url = "",
@@ -70,6 +72,18 @@ interface Upload {
   type: string;
   content: Uint8Array<ArrayBuffer>;
 }
+type Picture = Upload & Pick<PlacedFile, "alt" | "size" | "isDiagram">;
+
+/** The app draws diagrams at twice their size, so they stay sharp. */
+const DIAGRAM_SCALE = 2;
+/** The name an import gives a diagram that Galley published earlier. */
+const IMPORTED_DIAGRAM = /(?:^|\/)diagram-\d+-[^/]+\.png$/;
+
+function sizeOnPage(content: Uint8Array, isDiagram: boolean): ImageSize | null {
+  const size = imageSize(content);
+  if (!size || !isDiagram) return size;
+  return { width: Math.ceil(size.width / DIAGRAM_SCALE), height: Math.ceil(size.height / DIAGRAM_SCALE) };
+}
 
 function approvalOf(page: Page): string {
   return `${page.id}@${page.version}`;
@@ -79,14 +93,14 @@ function approvalOf(page: Page): string {
 export function toPageBody(
   { path, markdown }: Pick<Doc, "path" | "markdown">,
   pageUrl: (path: string) => string | null,
-): { adf: AdfDoc; assets: Asset[]; notes: Note[] } {
+): { adf: AdfDoc; isFormatted: boolean; assets: Asset[]; notes: Note[] } {
   const dialect: Dialect = {
     ...confluence,
     asset: (asset) => `<a href="${assetLink(asset.index)}">${escapeHtml(markerFor(asset))}</a>`,
     resolveLocal: pageUrl,
   };
-  const { html, assets, notes } = buildCopyWith(path, markdown, dialect, { dropTitle: true });
-  return { adf: htmlToAdf(html), assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
+  const { html, isFormatted, assets, notes } = buildCopyWith(path, markdown, dialect, { dropTitle: true });
+  return { adf: htmlToAdf(html), isFormatted, assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
 }
 
 export class Publisher {
@@ -118,7 +132,10 @@ export class Publisher {
     }
     const all = await this.links.all();
     const existing = await this.findPage(request, doc, all);
-    const { adf, assets, notes } = toPageBody(doc, (path) => (all[path]?.site === this.site ? all[path].url : null));
+    const { adf, isFormatted, assets, notes } = toPageBody(doc, (path) => (all[path]?.site === this.site ? all[path].url : null));
+    if (!isFormatted) {
+      throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
+    }
     const uploads = await this.collect(assets, request.pictures, notes);
 
     let page = existing;
@@ -160,10 +177,7 @@ export class Publisher {
       if (request.pageId === null) return null;
       throw new ConfluenceError(404, "Confluence could not find that page, or your account cannot see it.");
     }
-    const docs = new Set((await this.store.list()).map(({ path }) => path));
-    const owner = Object.entries(all).find(
-      ([path, link]) => path !== request.path && docs.has(path) && link.site === this.site && link.pageId === page.id,
-    )?.[0];
+    const owner = await this.links.ownerOf(this.site, page.id, request.path);
     if (owner) {
       const advice = request.pageId === null ? "Give this doc another title." : "Choose another page.";
       throw new PublishError("page-taken", `The page "${page.title}" belongs to ${owner}. ${advice}`, page.url);
@@ -203,11 +217,12 @@ export class Publisher {
     return { spaceId, parentId: request.parentId ?? (usable?.spaceId === spaceId ? usable.pageId : null) };
   }
 
-  private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[]): Promise<Map<number, Upload & { alt: string }>> {
-    const uploads = new Map<number, Upload & { alt: string }>();
+  private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[]): Promise<Map<number, Picture>> {
+    const uploads = new Map<number, Picture>();
     for (const asset of assets) {
       const upload = await this.toUpload(asset, drawn.get(asset.index));
-      if (upload) uploads.set(asset.index, { ...upload, alt: asset.label });
+      const isDiagram = asset.kind === "diagram" || IMPORTED_DIAGRAM.test(asset.src);
+      if (upload) uploads.set(asset.index, { ...upload, alt: asset.label, isDiagram, size: sizeOnPage(upload.content, isDiagram) });
       else notes.push({ level: "warning", message: `${markerFor(asset)} was not uploaded. Its marker shows where it belongs.`, line: 1 });
     }
     return uploads;
@@ -227,14 +242,14 @@ export class Publisher {
     }
   }
 
-  private async upload(pageId: string, uploads: Map<number, Upload & { alt: string }>, notes: Note[]): Promise<Map<number, PlacedFile>> {
+  private async upload(pageId: string, uploads: Map<number, Picture>, notes: Note[]): Promise<Map<number, PlacedFile>> {
     if (uploads.size === 0) return new Map();
     for (const { name, type, content } of uploads.values()) await this.client.upload(pageId, name, type, content);
     const ids = await this.client.fileIds(pageId);
     const placed = new Map<number, PlacedFile>();
-    for (const [index, { name, alt }] of uploads) {
+    for (const [index, { name, alt, size, isDiagram }] of uploads) {
       const fileId = ids.get(name);
-      if (fileId) placed.set(index, { fileId, collection: `contentId-${pageId}`, alt });
+      if (fileId) placed.set(index, { fileId, collection: `contentId-${pageId}`, alt, size, isDiagram });
       else notes.push({ level: "warning", message: `Confluence did not list "${name}" after the upload. Its marker shows where it belongs.`, line: 1 });
     }
     return placed;

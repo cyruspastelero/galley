@@ -36,6 +36,8 @@ export interface ParsedDoc {
   frontmatter: Record<string, unknown>;
   /** What the reader should know about the file as a whole, such as frontmatter that is not valid. */
   problems: string[];
+  /** False when the doc is too much to format, and is one block of plain text instead. */
+  isFormatted: boolean;
   blocks: SourceBlock[];
   references: References;
   title: string | null;
@@ -75,17 +77,25 @@ export function parseDoc(markdown: string): ParsedDoc {
   if (tree === null) {
     const node: FlowNode = { type: "code", value: body };
     problems.push("This doc is nested too deeply to format, so it is shown as plain text.");
-    return { frontmatter: data, problems, references, blocks: [{ node, key: hashText(body), line: 1 }], title: metaTitle || null };
+    return { frontmatter: data, problems, isFormatted: false, references, blocks: [{ node, key: hashText(body), line: 1 }], title: metaTitle || null };
   }
   collectReferences(tree, references);
   const heading = tree.children.find((node) => node.type === "heading" && node.depth === 1);
   return {
     frontmatter: data,
     problems,
+    isFormatted: true,
     references,
     blocks: toSourceBlocks(tree.children, body, references),
     title: metaTitle || (heading ? toString(heading, { includeHtml: false }) : "") || null,
   };
+}
+
+/** The whole file as one block of text, for a doc that cannot be formatted. */
+export function plainDoc(markdown: string, problem: string): ParsedDoc {
+  const node: FlowNode = { type: "code", value: markdown };
+  const references: References = { definitions: new Map(), footnotes: new Set() };
+  return { frontmatter: {}, problems: [problem], isFormatted: false, references, blocks: [{ node, key: hashText(markdown), line: 1 }], title: null };
 }
 
 /** Null when the document is nested beyond what can be parsed or drawn. */
@@ -164,7 +174,7 @@ function findDetailsEnd(nodes: FlowNode[], start: number): number {
 function buildExpand(run: FlowNode[], references: References): Expand {
   const opening = (run[0] as Html).value;
   const match = DETAILS_OPEN.exec(opening);
-  const title = (match?.[1] ?? "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() || "Details";
+  const title = (match?.[1] ?? "").replace(/<[^<>]*>/g, "").replace(/\s+/g, " ").trim() || "Details";
   const afterSummary = opening.slice(match?.[0].length ?? 0);
   if (run.length === 1) {
     return { type: "expand", title, children: parseInner(afterSummary.replace(DETAILS_CLOSE, ""), references) };

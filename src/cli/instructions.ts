@@ -1,5 +1,5 @@
-import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { guide } from "../core/guide.js";
 
@@ -46,11 +46,26 @@ export async function writeInstructions(folder: string): Promise<string[]> {
   return [`Added a section about Galley to the end of ${resolve(file)}`];
 }
 
+/** False when a link on the way leads out of the folder. A folder somebody sent you could hold one. */
+async function staysInside(folder: string, target: string): Promise<boolean> {
+  let existing = target;
+  while (!(await lstat(existing).then(() => true, () => false))) existing = dirname(existing);
+  const real = await realpath(existing).catch(() => null);
+  if (real === null) return false;
+  const path = relative(await realpath(folder), real);
+  return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
+
 /** Copies the skills into the folder. A skill that differs was changed by the reader or is older, so it stays. */
-export async function installSkills(folder: string): Promise<string[]> {
+export async function installSkills(folder: string, { followLinks }: { followLinks: boolean }): Promise<string[]> {
   const names = (await readdir(SKILLS)).filter((name) => name.startsWith("galley-")).sort();
   const lines: string[] = [];
   for (const target of SKILL_FOLDERS) {
+    const isSafe = followLinks || (await Promise.all(names.map((name) => staysInside(folder, join(folder, target, name))))).every(Boolean);
+    if (!isSafe) {
+      lines.push(`${resolve(folder, target)} leads outside this folder, so no skills were added there.`);
+      continue;
+    }
     for (const name of names) {
       const text = await readFile(join(SKILLS, name, "SKILL.md"), "utf8");
       const file = join(folder, target, name, "SKILL.md");
