@@ -1,4 +1,9 @@
-# Galley
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo.svg" alt="Galley" height="52">
+  </picture>
+</h1>
 
 [![CI](https://github.com/cyruspastelero/galley/actions/workflows/ci.yml/badge.svg)](https://github.com/cyruspastelero/galley/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
@@ -13,17 +18,19 @@ the folder. You review in the app. When a doc is ready, one button turns it into
 
 <sub>The real app with the sample docs. The people and the Confluence site are made up.</sub>
 
-## Why
+## The problem
 
-Coding agents are good at writing plans, runbooks and decision records. Getting those into Confluence is the slow part:
+Coding agents write good plans, runbooks and decision records. Your team reads them in Confluence, and the trip between
+the two is where the time goes:
 
-- Pasting Markdown into Confluence loses panels, statuses and diagrams, so you format the page again by hand.
-- Letting the agent write through a Confluence connector is slow. It often resends the whole page for a small change, and the page
-  can carry the connector's name next to yours.
-- When the agent edits a long doc, it's hard to see what it touched.
+- **Pasting breaks the page.** Markdown loses its panels, statuses and diagrams on the way in, so you format it all again.
+- **Connectors are slow, and leave their name.** An agent working through a Confluence connector often resends the whole
+  page for a small change, and the page can carry the connector's name next to yours.
+- **You can't see what changed.** When an agent edits a long doc, you read all of it again to find the new part.
+- **Files pile up.** Plans end up spread over folders, and nobody knows which ones made it to Confluence.
 
-With Galley the agent only edits a local file, which is the thing it does best. You see what changed, and the page is
-created by your account through Confluence's own API.
+Galley keeps the writing on your computer, where agents are fast. You see the docs as organized pages with every change
+marked, and publish the ones that are ready. Your own account creates the page, through Confluence's own API.
 
 ## How it works
 
@@ -143,7 +150,7 @@ one of them when they open the folder. It also adds three skills, for Claude Cod
 
 | Skill | The agent uses it to |
 |---|---|
-| [`galley-write`](skills/galley-write/SKILL.md) | Write or update a doc, then check it |
+| [`galley-write`](skills/galley-write/SKILL.md) | Write or update a doc, pick the right Confluence blocks, and check it |
 | [`galley-publish`](skills/galley-publish/SKILL.md) | Publish or import, and stop to ask when a page would be replaced |
 | [`galley-organize`](skills/galley-organize/SKILL.md) | Set up a folder you already have, move docs, match them to pages |
 
@@ -163,7 +170,7 @@ do about each one. The guide also tells agents to publish only when you ask.
 ## Writing docs
 
 GitHub Markdown works as you expect: headings, lists, tables, code, links and pictures. A few additions become
-Confluence blocks:
+Confluence blocks. Table columns get widths that follow their text:
 
 | Write | Get |
 |---|---|
@@ -198,9 +205,35 @@ Confluence blocks:
 - Galley contacts only Atlassian, and only when you connect, publish or import.
 - The app answers on your own computer only, and needs the key in the link it prints. The plain address shows no docs in a
   browser that never used that link.
+- Your API token is kept in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian, and
+  the page in the browser never gets it back.
+- A doc can't run code in the app, whoever wrote it. Galley shows and publishes only files from the folder you opened,
+  never hidden ones such as `.env`.
+- Replacing a page that Galley didn't write last needs your yes, for that exact version. If the page changes first, Galley
+  asks again. On the command line an agent could give that yes itself, so its instructions tell it to ask you first.
 - Deleting a doc moves it to `.galley/trash` in the same folder.
 
+Programs that run under your own account, agents included, can already read your files and may be able to use the saved
+token. Galley doesn't try to stop them.
+
 [SECURITY.md](SECURITY.md) lists what Galley protects against, what it doesn't, and how to report a problem.
+
+## Dependencies
+
+Galley needs nine packages to run. They and everything they bring in have permissive licenses.
+
+| Package | Used for | License |
+|---|---|---|
+| [`@atlaskit/adf-schema`](https://www.npmjs.com/package/@atlaskit/adf-schema) | Atlassian's own definition of a Confluence page | Apache-2.0 |
+| [`prosemirror-model`](https://www.npmjs.com/package/prosemirror-model) | Fits a doc to that definition | MIT |
+| [`jsdom`](https://www.npmjs.com/package/jsdom) | Reads HTML outside a browser, when publishing | MIT |
+| [`mdast-util-from-markdown`](https://www.npmjs.com/package/mdast-util-from-markdown), [`mdast-util-gfm`](https://www.npmjs.com/package/mdast-util-gfm), [`mdast-util-to-string`](https://www.npmjs.com/package/mdast-util-to-string), [`micromark-extension-gfm`](https://www.npmjs.com/package/micromark-extension-gfm) | Read GitHub Markdown | MIT |
+| [`yaml`](https://www.npmjs.com/package/yaml) | Reads the settings at the top of a doc | ISC |
+| [`chokidar`](https://www.npmjs.com/package/chokidar) | Notices when a file changes | MIT |
+
+The app is built with [React](https://react.dev), [CodeMirror](https://codemirror.net), [Mermaid](https://mermaid.js.org),
+[Lucide](https://lucide.dev) icons and the [Geist](https://vercel.com/font) fonts. They are bundled, so the app itself
+loads nothing from the internet. Exact versions are in `pnpm-lock.yaml`, and GitHub's alerts watch them.
 
 ## Limits
 
