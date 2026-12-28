@@ -82,8 +82,9 @@ function AssetRow({ asset, replace }: { asset: Asset; replace: () => void }) {
         {markerFor(asset)}
         <button onClick={copyImage} disabled={status === "busy"}>
           {status === "copied" ? <Check aria-label="Copied" /> : <Copy />}
-          {status === "busy" ? "Copying…" : "Copy image"}
+          Copy image
         </button>
+        {status === "busy" && <small role="status">Copying…</small>}
         {status === "failed" && <p role="alert">Check the source and clipboard access, then try again.</p>}
       </div>
     </li>

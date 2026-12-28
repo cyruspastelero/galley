@@ -12,6 +12,11 @@ test("library opens the first document with a heading index and a hash link", ()
   expect(document.querySelector(".marked")).toBeNull();
 });
 
+test("document paths and code stay intact during browser translation", () => {
+  expect(document.querySelector(".crumb")?.getAttribute("translate")).toBe("no");
+  expect(document.querySelector("article code")?.getAttribute("translate")).toBe("no");
+});
+
 test("the reader marks an external insertion, steps to it and remembers acknowledgement", async () => {
   const doc = await api.doc(path);
   await api.save(path, doc.markdown + "\n\nAdded by the agent.", doc.hash);
@@ -50,6 +55,8 @@ test("strict Mermaid produces an SVG with intrinsic dimensions for PNG export", 
   expect(svg).toMatch(/width="\d+"/);
   expect(svg).toMatch(/height="\d+"/);
   expect(svg).toContain("15px");
+  expect(svg).toContain("Geist Variable, system-ui, sans-serif");
+  expect(svg).toContain("data:font/woff2;base64,");
 });
 
 test("the visible block stays at its offset when a paragraph is inserted above it", async () => {

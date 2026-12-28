@@ -193,7 +193,7 @@ async function publishSaved(
 function usePublisher({ proof, root, page, activation }: PanelProps) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<Publication>();
-  const [edited, setEdited] = useState<string>();
+  const [edited, setEdited] = useState<{ url: string; reason: string }>();
   const [error, setError] = useState("");
   const [needsSpace, setNeedsSpace] = useState(false);
   const active = useRef(true);
@@ -209,8 +209,8 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
 
   function fail(reason: unknown) {
     if (reason instanceof RequestError) {
-      if (reason.code === "edited-in-confluence" && pageUrl(reason.url)) {
-        setEdited(reason.url);
+      if ((reason.code === "edited-in-confluence" || reason.code === "would-lose-content") && pageUrl(reason.url)) {
+        setEdited({ url: reason.url, reason: reason.message });
         return;
       }
       if (reason.code === "needs-space") setNeedsSpace(true);
@@ -272,8 +272,8 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
           </fieldset>
           {edited && (
             <section>
-              <p role="alert">Someone edited this page in Confluence. Replacing it will discard those edits.</p>
-              <a href={edited} target="_blank" rel="noreferrer">
+              <p role="alert">{edited.reason}</p>
+              <a href={edited.url} target="_blank" rel="noreferrer">
                 Open the page <ExternalLink />
               </a>
               <button className="danger" onClick={() => publish(undefined, true)}>

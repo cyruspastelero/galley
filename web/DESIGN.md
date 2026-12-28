@@ -1,46 +1,47 @@
-# Galley
+# Galley with Geist
 
-A desktop proofing desk for developers. Read the page at a glance, then follow
-the marks down its left edge. Keep every line of text in place during review.
+Galley is a Markdown reader for people reviewing changes before publishing.
+Keep the document in place as the reader moves between changes.
 
-## Ink
+Colours, type and spacing follow [Geist](https://vercel.com/geist/introduction), Vercel's design system. Galley is not made
+by or affiliated with Vercel, so it never shows their logo or name in the app.
 
-| Role | Light | Dark |
-| --- | --- | --- |
-| Page | oklch(100% 0 0) | oklch(22% .018 240) |
-| Library | oklch(97% .006 230) | oklch(19% .016 240) |
-| Rule | oklch(89% .01 230) | oklch(35% .019 240) |
-| Text | oklch(26% .029 240) | oklch(94% .009 230) |
-| Secondary | oklch(47% .028 240) | oklch(75% .024 230) |
-| Action | oklch(44% .079 190) | oklch(80% .09 185) |
-| Proof mark | oklch(51% .19 8) | oklch(78% .13 8) |
+## Tokens
 
-Cool slate recedes behind the white page. Deep teal locates the current file
-and marks the publish action. Copy stays beside it. Reserve raspberry for unread changes.
-Status colours belong to the document. Tint their backgrounds with the page in Oklab.
+`src/tokens.css` holds both HSL scales and their roles. Components use roles.
+Set `data-theme` on the root. Use background-100 for the page, background-200
+for the library and table headers. Draw each divider once in gray-400.
+Gray-1000 carries the text and Galley mark. Gray-900 carries secondary text.
 
-## Setting the page
+## Type
 
-Use the system sans for labels and prose. Use the local monospace for code,
-keys and proof numbers. Sizes in px, with browser zoom left intact.
+Use Geist Variable for prose and controls. Use Geist Mono Variable for code,
+paths, keys and aligned numbers. Set document copy at 16/26, controls at
+14/20 and small labels at 12/16. Headings use weight 600.
 
-- 12 for keys and marginalia, 14 for controls and tree rows.
-- 16/27 for paragraphs. Headings step through 34, 24, 19 and 16 with tight tracking.
-- Space in multiples of 4. Allow 8 inside groups, 16 between paragraphs,
-  32 before sections and 48 above the first line.
-- A 264px library and a 60px toolbar share a baseline. A single fine rule
-  separates each from the work. Float only transient surfaces.
-- Set about 70 characters per line. Give spare width to a quiet heading index.
-  Share the right edge between publishing and the Paste kit. Both float
-  over the preview while editing. Trade the index for source when editing. Below 760px the library slides
-  out of the reading area and opens as a drawer.
+| Size/line (px) | Tracking (px) |
+| --- | --- |
+| 32/40 | -1.28 |
+| 24/32 | -0.96 |
+| 20/26 | -0.4 |
+| 16/24 | -0.32 |
+| 14/20 | -0.28 |
 
-## Signature and critique
+## Components
 
-The proof bar sits in the gutter, with a short inward foot and a small number
-at its head. The number matches the stepper in the toolbar. Move through the
-marks with n and p. The same margin opens the source at that line.
+Publish uses gray-1000 with background-100 text. Copy has a single gray-400
+ring. Edit shows a gray-100 fill on hover. Reserve red for errors and
+destructive actions. Buttons are 32 or 36px tall with 6px corners.
+Menus and dialogs use 12px corners and a shadow. Give keyboard focus a
+blue ring with a 2px gap. Allow 44px touch targets.
 
-A tinted rectangle behind every edit would make ordinary paragraphs compete
-with the author's panels. Remove the fill. Let the numbered edge alone tell
-the story, even in a table or a page full of warnings.
+Panels pair a 100 fill with a 400 border and a 900 icon. Use blue for
+information, green for success, purple for notes, amber for warnings and
+red for errors. Badges use a 200 fill and 900 text with a written status.
+
+## The change bar
+
+A numbered blue bar in the margin ends in a short foot pointing to the edit.
+Use blue-700 in light mode and blue-900 in dark mode. Thicken the current
+bar and match its number to the toolbar count. Keep the paragraph clear.
+Press **n** or **p** to step through changes. Click the margin to edit that line.

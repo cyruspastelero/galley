@@ -108,7 +108,7 @@ function Branch({ node, props, prefix, name }: TreeProps & { name: string }) {
         <button aria-expanded={open} onClick={toggle}>
           <ChevronRight />
           {open ? <FolderOpen /> : <Folder />}
-          <span>{name}</span>
+          <span translate="no">{name}</span>
         </button>
       )}
       {open && hasChildren && (
@@ -163,7 +163,7 @@ function Results({ query, select, docs }: Pick<Props, "select" | "docs"> & { que
       {results.map((result) => (
         <a className="result" key={result.path} href={link(result.path)} onClick={select}>
           <span>{result.title}</span>
-          <small>{result.path}</small>
+          <small translate="no">{result.path}</small>
           {result.matches[0] && <small>{result.matches[0].text}</small>}
         </a>
       ))}
@@ -195,7 +195,7 @@ export function Library(props: Props) {
         />
       </label>
       <div className="row folder-title">
-        <strong title={props.state?.root}>{props.state?.name || "Library"}</strong>
+        <strong translate="no" title={props.state?.root}>{props.state?.name || "Library"}</strong>
         <button aria-label="New document" title="New document" onClick={props.create}>
           <Plus />
         </button>

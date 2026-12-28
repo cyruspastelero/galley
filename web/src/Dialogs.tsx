@@ -100,7 +100,8 @@ export function FileDialog({ mode, path, state, close, complete }: OperationProp
       >
         {mode === "trash" ? (
           <p>
-            Move <strong>{path}</strong> to <code>.galley/trash</code>? You can restore it from that folder.
+            Move <strong translate="no">{path}</strong> to <code translate="no">.galley/trash</code>? You can
+            restore it from that folder.
           </p>
         ) : (
           <FileFields mode={mode} path={path} state={state} template={template} setTemplate={setTemplate} />
@@ -132,7 +133,7 @@ export function Shortcuts({ close }: { close: () => void }) {
       ].map(([label, key]) => (
         <p className="row" key={key}>
           {label}
-          <kbd>{key}</kbd>
+          <kbd translate="no">{key}</kbd>
         </p>
       ))}
       <small>Use Ctrl in place of ⌘ on Windows and Linux.</small>
@@ -200,8 +201,8 @@ export function Palette({
             onClick={() => run(item)}
           >
             {item.path && <FileText />}
-            {item.label}
-            <small>{item.path}</small>
+            <span>{item.label}</span>
+            {item.path && <small translate="no">{item.path}</small>}
           </button>
         ))}
       </div>
@@ -223,11 +224,16 @@ function FileFields({
     <>
       <label>
         Name
-        <input name="name" required defaultValue={mode === "rename" ? path.split("/").pop() : ""} />
+        <input
+          translate="no"
+          name="name"
+          required
+          defaultValue={mode === "rename" ? path.split("/").pop() : ""}
+        />
       </label>
       <label>
         Folder
-        <input name="folder" placeholder="Root folder" defaultValue={folderOf(path)} />
+        <input translate="no" name="folder" placeholder="Root folder" defaultValue={folderOf(path)} />
       </label>
       {mode === "new" && (
         <label>

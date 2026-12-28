@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Copy, Plus } from "lucide-react";
 import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
@@ -10,7 +10,12 @@ import { Toolbar } from "./Toolbar";
 import { link } from "./model";
 import { useProof } from "./proof";
 import { useMedia, useTheme, useWorkspace } from "./workspace";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
+import "./tokens.css";
 import "./style.css";
+import "./library.css";
+import "./overlays.css";
 import "./workspace.css";
 import "./document.css";
 import "./markup.css";
@@ -56,8 +61,11 @@ function useDesk() {
   const theme = useTheme();
 
   useEffect(() => show(undefined), [session.proof]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme.dark ? "dark" : "light";
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme.dark ? "dark" : "light";
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = getComputedStyle(root).backgroundColor;
   }, [theme.dark]);
 
   return {

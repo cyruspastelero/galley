@@ -1,0 +1,106 @@
+.library {
+  display: flex;
+  flex-direction: column;
+  background: var(--subtle);
+  width: 264px;
+  border-right: 1px solid var(--rule);
+  padding: 0 12px;
+  color: var(--muted);
+}
+.brand {
+  flex: none;
+  height: 60px;
+  font-weight: 600;
+  color: var(--ink);
+  padding-left: 8px;
+}
+.brand button {
+  color: var(--muted);
+}
+.library .search {
+  margin: 8px 4px 16px;
+  width: auto;
+}
+.folder-title {
+  padding-left: 12px;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+.library nav {
+  flex: 1;
+  overflow: auto;
+  padding: 4px;
+  overscroll-behavior: contain;
+}
+nav button, .library a {
+  width: 100%;
+  justify-content: start;
+  color: inherit;
+  text-align: left;
+}
+.library nav :is(button, a) {
+  padding: 0 8px;
+  font-weight: 400;
+}
+.library nav button > svg:first-child {
+  width: 12px;
+}
+.library [aria-expanded="true"] > svg:first-child {
+  transform: rotate(90deg);
+}
+.folder-page {
+  display: flex;
+  align-items: center;
+}
+.library .folder-page button[aria-expanded] {
+  width: var(--target);
+  min-width: var(--target);
+  justify-content: start;
+  padding: 0 0 0 8px;
+  /* On touch screens the target grows over the page icon, so the row stays aligned. */
+  margin-right: calc(24px - var(--target));
+  position: relative;
+  flex-shrink: 0;
+}
+/* The page icon lines up with the folder icons above and below it. */
+.library nav .folder-page a {
+  min-width: 0;
+  padding-left: 4px;
+}
+.branch {
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--rule);
+}
+.library nav a[aria-current] {
+  color: var(--ink);
+  background: var(--selected);
+  font-weight: 500;
+}
+.library nav i {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--unread);
+}
+.library :is(span, strong, small), .crumb :is(b, span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library nav .result {
+  display: block;
+  padding-block: 8px;
+}
+.result > * {
+  display: block;
+}
+.result span {
+  color: var(--ink);
+}
+footer {
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}

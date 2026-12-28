@@ -12,7 +12,7 @@ const markdownStyle = HighlightStyle.define(
       switch (String(token)) {
         case "heading":
         case "strong":
-          return { tag: token, color: "var(--ink)", fontWeight: "650" };
+          return { tag: token, color: "var(--ink)", fontWeight: "600" };
         case "emphasis":
           return { tag: token, fontStyle: "italic" };
         case "strikethrough":
@@ -21,7 +21,7 @@ const markdownStyle = HighlightStyle.define(
         case "url":
         case "string":
         case "keyword":
-          return { tag: token, color: "var(--action)" };
+          return { tag: token, color: "var(--link)" };
         case "meta":
         case "comment":
         case "contentSeparator":
@@ -82,5 +82,5 @@ export default function Editor({ value, onChange, cursor }: Props) {
     view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
     view.focus();
   }, [cursor]);
-  return <div className="editor" ref={root} />;
+  return <div className="editor" translate="no" ref={root} />;
 }

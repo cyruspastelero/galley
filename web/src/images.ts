@@ -1,7 +1,11 @@
 import type { Asset } from "../../src/core/types";
 
 export async function diagram(code: string) {
-  const { default: mermaid } = await import("mermaid");
+  const [{ default: mermaid }, { default: geist }] = await Promise.all([
+    import("mermaid"),
+    import("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline"),
+  ]);
+  await document.fonts?.load('400 15px "Geist Variable"');
   // Both clipboard and published images use the light palette, including in dark mode.
   mermaid.initialize({
     securityLevel: "strict",
@@ -9,16 +13,16 @@ export async function diagram(code: string) {
     theme: "base",
     themeVariables: {
       background: "#ffffff",
-      primaryColor: "#e6f2f1",
-      primaryTextColor: "#182832",
-      primaryBorderColor: "#357672",
-      secondaryColor: "#f0f5f7",
-      secondaryBorderColor: "#637680",
+      primaryColor: "#f2f2f2",
+      primaryTextColor: "#171717",
+      primaryBorderColor: "#a8a8a8",
+      secondaryColor: "#fafafa",
+      secondaryBorderColor: "#c9c9c9",
       tertiaryColor: "#ffffff",
-      lineColor: "#50656f",
+      lineColor: "#4d4d4d",
       edgeLabelBackground: "#ffffff",
       fontSize: "15px",
-      fontFamily: "system-ui, sans-serif",
+      fontFamily: "Geist Variable, system-ui, sans-serif",
     },
     flowchart: { nodeSpacing: 28, rankSpacing: 32, padding: 10 },
   });
@@ -26,6 +30,10 @@ export async function diagram(code: string) {
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   const [, , width, height] = root.getAttribute("viewBox")?.split(/[ ,]+/).map(Number) ?? [];
   if (!width || !height) throw new Error("Check the diagram size.");
+  // A data-URI image cannot see the page's fonts when decoded for the canvas.
+  const style = document.createElementNS(root.namespaceURI, "style");
+  style.textContent = `@font-face{font-family:"Geist Variable";src:url("${geist}") format("woff2")}`;
+  root.prepend(style);
   root.setAttribute("width", String(width));
   root.setAttribute("height", String(height));
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));

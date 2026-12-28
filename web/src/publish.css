@@ -23,7 +23,7 @@
 }
 .publish label {
   display: block;
-  font-weight: 550;
+  font-weight: 400;
   margin-top: 16px;
 }
 .publish label:first-child {
@@ -31,19 +31,15 @@
 }
 .publish input {
   margin-top: 6px;
-  height: 40px;
-  font-weight: 400;
 }
 .publish .primary,
 .publish .danger {
   margin-top: 20px;
   width: 100%;
-  min-height: 40px;
 }
 .publish .disconnect {
-  margin-top: 24px;
+  margin: 24px 0 0 -16px;
   color: var(--muted);
-  padding-inline: 0;
 }
 .publish .disconnect:hover {
   text-decoration: underline;
@@ -53,23 +49,18 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--action);
-  min-height: 40px;
+  min-height: var(--medium);
   margin: 0;
   text-underline-offset: 3px;
+}
+.publish a {
+  color: var(--link);
 }
 .publish a svg {
   width: 14px;
 }
 .publish p {
   margin: 12px 0;
-  line-height: 1.55;
-}
-.publish [role="alert"] {
-  color: var(--ink);
-  padding: 10px 12px;
-  background: var(--side);
-  border-left: 2px solid var(--proof);
 }
 .picker {
   position: relative;
@@ -81,47 +72,17 @@
 .picker label svg {
   position: absolute;
   right: 12px;
-  bottom: 11px;
+  bottom: calc(var(--medium) / 2 - 8px);
   pointer-events: none;
   color: var(--muted);
 }
 .picker [role="listbox"] {
-  position: absolute;
-  top: calc(100% + 4px);
-  z-index: 1;
   width: 100%;
-  padding: 4px;
+  transform-origin: top;
   max-height: min(30dvh, 224px);
-  overflow: auto;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--page);
-  box-shadow: var(--shadow);
 }
 .picker button {
   width: 100%;
   text-align: left;
   justify-content: space-between;
-}
-.picker button[aria-selected="true"] {
-  background: var(--selection);
-}
-@container workspace (width < 400px) {
-  .send {
-    padding-inline: 8px;
-  }
-  .split > button {
-    padding: 0 6px;
-  }
-  .spacer {
-    display: none;
-  }
-  .save:not(:empty) {
-    order: 9;
-    width: 100%;
-    text-align: center;
-  }
-  header {
-    justify-content: space-between;
-  }
 }

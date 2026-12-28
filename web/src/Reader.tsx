@@ -5,6 +5,7 @@ import { diagram } from "./images";
 const Content = memo(function Content({ html }: { html: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    ref.current?.querySelectorAll("pre, code, kbd").forEach((node) => node.setAttribute("translate", "no"));
     let active = true;
     ref.current?.querySelectorAll<HTMLElement>(".diagram pre").forEach(async (source) => {
       try {

@@ -109,7 +109,7 @@ export function Toolbar(p: Props) {
           <PanelLeft />
         </button>
       )}
-      <button className="crumb" title={p.path || "Commands"} onClick={p.commands}>
+      <button className="crumb" translate="no" title={p.path || "Commands"} onClick={p.commands}>
         {folder && (
           <>
             <span>{folder}</span>
@@ -132,7 +132,7 @@ export function Toolbar(p: Props) {
         </a>
       )}
       <span className="save" role="status">
-        {p.status}
+        {p.busy ? "Copying…" : p.status}
       </span>
       {p.path && (
         <>
@@ -171,10 +171,11 @@ function CopyButton(p: Props) {
       <button
         onClick={() => p.copy("confluence")}
         disabled={p.dirty || p.busy}
+        aria-busy={p.busy}
         aria-label="Copy for Confluence"
       >
         <Copy />
-        {p.busy ? "Copying…" : <span>Copy</span>}
+        <span>Copy</span>
       </button>
       <Menu label="Copy options" icon={<ChevronDown />} disabled={p.dirty || p.busy}>
         <button onClick={() => p.copy("google")}>
@@ -197,9 +198,10 @@ function ChangeControls(p: Props) {
         onClick={() => p.step(1)}
         aria-label={p.count + (p.count === 1 ? " change" : " changes") + ", next change"}
       >
-        {p.position === undefined
-          ? p.count + " change" + (p.count === 1 ? "" : "s")
-          : p.position + 1 + " / " + p.count}
+        <span className="count">
+          {p.position === undefined ? p.count : p.position + 1 + " / " + p.count}
+        </span>
+        {p.position === undefined && (p.count === 1 ? " change" : " changes")}
         <ChevronDown />
       </button>
       <button onClick={() => p.step(-1)} aria-label="Previous change">

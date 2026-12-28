@@ -6,7 +6,7 @@
   margin: 0 auto;
   padding: 48px 48px 28vh;
   font-size: 16px;
-  line-height: 1.7;
+  line-height: 26px;
 }
 .outline {
   display: none;
@@ -26,41 +26,29 @@
     overflow: auto;
     padding: 6px 4px;
     font-size: 13px;
+    line-height: 18px;
   }
   .outline strong {
     display: block;
     margin-bottom: 12px;
-    font-weight: 600;
   }
   .outline button {
     color: var(--muted);
-    font-weight: 400;
     border-left: 2px solid var(--rule);
     border-radius: 0;
-    line-height: 1.4;
+    font: 400 13px/16px var(--sans);
     padding-block: 7px;
     overflow-wrap: anywhere;
   }
   .outline button[aria-current] {
-    color: var(--action);
-    border-color: var(--action);
-    font-weight: 600;
+    color: var(--ink);
+    border-color: var(--ink);
+    font-weight: 500;
   }
 }
 @container reader (width < 560px) {
   .sheet {
-    padding: 28px 16px 24vh 40px;
-  }
-  .sheet .gutter {
-    left: -40px;
-    width: 40px;
-    padding-right: 20px;
-  }
-  .sheet .gutter::after {
-    right: 7px;
-  }
-  .sheet h1 {
-    font-size: 30px;
+    padding: 28px 16px 24vh 48px;
   }
 }
 article {
@@ -69,6 +57,7 @@ article {
 }
 .block {
   position: relative;
+  min-height: var(--target);
 }
 .block + .block {
   margin-top: 16px;
@@ -81,6 +70,7 @@ article {
 }
 .gutter {
   position: absolute;
+  min-height: var(--target);
   left: -48px;
   width: 48px;
   height: 100%;
@@ -89,14 +79,14 @@ article {
   padding: 5px 24px 0 0;
   align-items: start;
   justify-content: end;
-  font: 12px/18px var(--mono);
+  font: 400 12px/16px var(--mono);
   font-variant-numeric: tabular-nums;
 }
 .gutter:not(.marked, :hover, :focus-visible) span {
   opacity: 0;
 }
 .gutter.marked {
-  color: var(--proof);
+  color: var(--change);
   font-weight: 600;
 }
 .gutter::after {
@@ -114,36 +104,13 @@ article {
   opacity: 1;
 }
 [data-current] .gutter {
-  background: color-mix(in oklab, var(--proof) 10%, transparent);
+  background: var(--hover);
 }
 [data-current] .gutter::after {
   border-left-width: 4px;
 }
-article :is(h1, h2, h3, h4, h5, h6) {
-  margin: 0;
-  line-height: 1.28;
-  font-weight: 660;
-  letter-spacing: -0.008em;
-  font-size: 16px;
-  scroll-margin-top: 40px;
-}
-article h1 {
-  font-size: 34px;
-  letter-spacing: -0.012em;
-  font-weight: 710;
-}
-article h2 {
-  font-size: 24px;
-}
-article h3 {
-  font-size: 19px;
-}
-article h5 {
-  color: var(--muted);
-}
 article h6 {
-  font-weight: 500;
-  font-style: italic;
+  color: var(--muted);
 }
 article :is(p, blockquote, ul, ol, pre, hr) {
   margin: 0;
@@ -159,7 +126,7 @@ article li::marker {
   color: var(--muted);
 }
 article a {
-  color: var(--action);
+  color: var(--link);
   text-underline-offset: 3px;
 }
 article hr {
@@ -176,16 +143,16 @@ article :is(blockquote, li, .panel, .decision, .expand) > * + * {
   margin-top: 8px;
 }
 article code {
-  font-size: 0.88em;
+  font-size: 14px;
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--hover);
 }
 article pre {
-  font: 14px/1.65 var(--mono);
+  font: 400 13px/20px var(--mono);
   overflow: auto;
   border: 1px solid var(--rule);
-  background: var(--side);
+  background: var(--page);
   padding: 16px;
   border-radius: 6px;
   tab-size: 2;
@@ -201,6 +168,7 @@ article pre code {
   margin-bottom: 8px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 16px;
 }
 article img {
   max-width: 100%;
@@ -209,28 +177,27 @@ article img {
 }
 .diagram {
   overflow-x: auto;
-  background: white;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .diagram img {
   max-width: 100%;
   height: auto;
   display: block;
   margin-inline: auto;
-  background: white;
-  border-radius: 4px;
+  background: var(--diagram-paper);
+  border-radius: 6px;
 }
 .table-wrap {
   max-width: 100%;
   overflow: auto;
   border: 1px solid var(--rule);
-  border-radius: 5px;
+  border-radius: 6px;
 }
 article table {
   border-collapse: collapse;
   min-width: 100%;
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
 article :is(th, td) {
@@ -240,8 +207,9 @@ article :is(th, td) {
   overflow-wrap: normal;
 }
 article th {
-  font-weight: 600;
-  background: var(--side);
+  font: 400 13px/18px var(--sans);
+  color: var(--muted);
+  background: var(--subtle);
   white-space: nowrap;
 }
 article td {
@@ -257,6 +225,7 @@ article :is(th, td) + :is(th, td) {
 }
 .expand summary {
   cursor: pointer;
+  align-content: center;
   font-weight: 600;
 }
 .expand summary::marker {
@@ -281,15 +250,15 @@ article .task > div {
   height: 16px;
   margin-top: 6px;
   border: 1.5px solid var(--muted);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .is-done {
   color: var(--muted);
 }
 .is-done > .task-box,
 .task-box.is-done {
-  background: var(--action);
-  border-color: var(--action);
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .is-done > .task-box::before,
 .task-box.is-done::before {

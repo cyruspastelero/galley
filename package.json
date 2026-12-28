@@ -10,6 +10,7 @@
   },
   "files": [
     "dist",
+    "licenses",
     "NOTICE"
   ],
   "engines": {
@@ -47,6 +48,8 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
+    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource-variable/geist-mono": "^6.0.1",
     "@types/jsdom": "^30.0.0",
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.12",
