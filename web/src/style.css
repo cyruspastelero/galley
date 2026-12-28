@@ -1,0 +1,278 @@
+:root {
+  color-scheme: light;
+  --page: oklch(100% 0 0);
+  --side: oklch(97% 0.006 230);
+  --rule: oklch(89% 0.01 230);
+  --ink: oklch(26% 0.029 240);
+  --muted: oklch(47% 0.028 240);
+  --action: oklch(44% 0.079 190);
+  --proof: oklch(51% 0.19 8);
+  --on-action: var(--page);
+  --hover: color-mix(in oklab, var(--ink) 7%, transparent);
+  --selection: color-mix(in oklab, var(--action) 13%, var(--page));
+  --shadow: 0 8px 28px oklch(22% 0.02 240 / 0.14);
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font:
+    14px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  background: var(--page);
+  color: var(--ink);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: oklch(22% 0.018 240);
+  --side: oklch(19% 0.016 240);
+  --rule: oklch(35% 0.019 240);
+  --ink: oklch(94% 0.009 230);
+  --muted: oklch(75% 0.024 230);
+  --action: oklch(80% 0.09 185);
+  --proof: oklch(78% 0.13 8);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h2 {
+  margin: 0;
+}
+h2 {
+  font-size: 19px;
+  letter-spacing: -0.008em;
+}
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+button,
+.library a {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
+  min-width: 32px;
+  min-height: 34px;
+  background: none;
+  cursor: pointer;
+  border: none;
+  border-radius: 6px;
+  font-weight: 500;
+  text-decoration: none;
+}
+button:hover:not(:disabled),
+.library a:hover,
+.selected {
+  background-color: var(--hover);
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+button:active:not(:disabled) {
+  filter: brightness(0.9);
+}
+:focus-visible,
+.search:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
+}
+svg {
+  flex-shrink: 0;
+}
+.lucide {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.75;
+}
+button:has(> svg:only-child) {
+  padding: 0 7px;
+}
+input,
+select,
+.search {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--page);
+}
+.search,
+.row,
+.actions,
+.split,
+.changes,
+header,
+.app,
+.work {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row > :last-child {
+  margin-left: auto;
+}
+.search {
+  color: var(--muted);
+}
+.search input {
+  border: none;
+  padding: 0;
+  outline: none;
+  color: var(--ink);
+}
+input::placeholder {
+  color: var(--muted);
+}
+small {
+  color: var(--muted);
+  font-size: 12px;
+}
+code,
+kbd {
+  font-family: var(--mono);
+}
+kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--rule);
+  box-shadow: 0 1px var(--rule);
+  font-size: 12px;
+}
+.app {
+  height: 100dvh;
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
+}
+main,
+.library {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+main {
+  flex: 1;
+  container: workspace / inline-size;
+  position: relative;
+}
+.library {
+  background: var(--side);
+  width: 264px;
+  border-right: 1px solid var(--rule);
+  padding: 0 12px;
+  color: var(--muted);
+}
+header,
+.brand {
+  flex: none;
+  height: 60px;
+}
+.brand {
+  font-weight: 700;
+  color: var(--ink);
+  font-size: 20px;
+  letter-spacing: -0.012em;
+  padding-left: 8px;
+}
+.brand > svg {
+  color: var(--action);
+}
+.brand button {
+  color: var(--muted);
+}
+.library .search {
+  margin: 8px 4px 18px;
+  width: auto;
+}
+.folder-title {
+  padding-left: 10px;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+.library nav {
+  flex: 1;
+  overflow: auto;
+  padding: 3px;
+}
+nav button,
+.library a {
+  width: 100%;
+  justify-content: start;
+  color: inherit;
+  text-align: left;
+}
+.library nav :is(button, a) {
+  min-height: 36px;
+  gap: 7px;
+  padding: 4px 7px;
+  font-weight: 450;
+}
+.library nav button {
+  color: var(--ink);
+  font-weight: 550;
+}
+.library nav button > svg:first-child {
+  width: 13px;
+}
+.library [aria-expanded="true"] > svg:first-child {
+  transform: rotate(90deg);
+}
+.folder-page {
+  display: flex;
+  align-items: center;
+}
+/* The page icon lines up with the folder icons above and below it. */
+.library nav .folder-page button {
+  width: 20px;
+  min-width: 0;
+  padding-inline: 7px 0;
+  flex-shrink: 0;
+}
+.folder-page a {
+  min-width: 0;
+}
+.branch {
+  margin-left: 13px;
+  padding-left: 8px;
+  border-left: 1px solid var(--rule);
+}
+.library nav a[aria-current],
+.library nav a[aria-current]:hover {
+  color: var(--action);
+  background: var(--selection);
+  font-weight: 600;
+}
+.library nav i {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--proof);
+}
+.library :is(span, strong, small),
+.crumb :is(b, span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library nav .result {
+  display: block;
+  padding-block: 8px;
+}
+.result > * {
+  display: block;
+}
+.result span {
+  color: var(--ink);
+}
+footer {
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}

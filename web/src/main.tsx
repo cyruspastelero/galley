@@ -1,0 +1,340 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Copy, Plus } from "lucide-react";
+import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
+
+import { Library } from "./Library";
+import { useOutput } from "./output";
+import { Reader } from "./Reader";
+import { Toolbar } from "./Toolbar";
+import { link } from "./model";
+import { useProof } from "./proof";
+import { useMedia, useTheme, useWorkspace } from "./workspace";
+import "./style.css";
+import "./workspace.css";
+import "./document.css";
+import "./markup.css";
+import "./publish.css";
+const Editor = lazy(() => import("./Editor"));
+
+type Modal = Operation | "commands" | "help" | "drawer";
+
+type Session = ReturnType<typeof useProof>;
+
+function useReview({ proof, doc, marks }: Session) {
+  const [cursor, edit] = useState<{ line: number }>();
+  const [step, setStep] = useState<{ index: number }>();
+
+  function move(delta: number) {
+    if (!marks.length) return;
+    edit(undefined);
+    const previous = step?.index ?? (delta > 0 ? -1 : 0);
+    setStep({ index: (previous + delta + marks.length) % marks.length });
+  }
+
+  useEffect(() => {
+    edit(proof.snapshot().draft ? { line: 1 } : undefined);
+  }, [proof]);
+  useEffect(() => {
+    setStep(undefined);
+    document.title = doc ? doc.title + " · Galley" : "Galley";
+  }, [doc?.hash, doc?.path]);
+
+  return { cursor, edit, step, move, toggleEdit: () => edit(cursor ? undefined : { line: 1 }) };
+}
+
+function useDesk() {
+  const workspace = useWorkspace();
+  const { state, path, revision } = workspace;
+  const root = state?.root ?? "";
+  const session = useProof(root, path, revision);
+  const review = useReview(session);
+  const output = useOutput(session, root, path);
+  const [modal, show] = useState<Modal>();
+  const [hidden, hide] = useState(false);
+  const mobile = useMedia("(max-width:759px)");
+  const theme = useTheme();
+
+  useEffect(() => show(undefined), [session.proof]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme.dark ? "dark" : "light";
+  }, [theme.dark]);
+
+  return {
+    ...review,
+    ...output,
+    workspace,
+    session,
+    modal,
+    show,
+    theme,
+    mobile,
+    visible: !mobile && !hidden,
+    toggleLibrary: () => (mobile ? show("drawer") : hide(!hidden)),
+    close: () => show(undefined),
+    create: () => show("new"),
+    help: () => show("help"),
+    commands: () => show("commands"),
+  };
+}
+
+type Desk = ReturnType<typeof useDesk>;
+
+function paletteActions(desk: Desk) {
+  const {
+    create,
+    help,
+    theme,
+    session: { doc, marks, proof },
+    cursor,
+    toggleEdit,
+    copyPrimary,
+    file,
+    dirty,
+    show,
+    copy,
+  } = desk;
+  const actions: Action[] = [
+    { label: "New document", run: create },
+    { label: "Keyboard shortcuts", run: help },
+    { label: theme.dark ? "Use light mode" : "Use dark mode", run: theme.toggle },
+  ];
+  if (doc)
+    actions.push(
+      { label: "Publish to Confluence", run: desk.publish },
+      { label: cursor ? "Read" : "Edit", run: toggleEdit },
+      { label: "Copy for Confluence", run: copyPrimary },
+      { label: "Copy file path", run: file },
+    );
+  if (doc && !dirty)
+    actions.push(
+      { label: "Rename or move", run: () => show("rename") },
+      { label: "Move to trash", run: () => show("trash") },
+      { label: "Copy Markdown", run: () => copy("markdown") },
+      { label: "Copy for Google Docs or Word", run: () => copy("google") },
+    );
+  if (marks.length) actions.push({ label: "Mark as read", run: proof.markRead });
+
+  return actions;
+}
+
+function useKeys(desk: Desk) {
+  const {
+    modal,
+    commands,
+    session: { doc },
+    toggleEdit,
+    copyPrimary,
+    help,
+    move,
+  } = desk;
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (modal || event.isComposing || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const command = event.metaKey || event.ctrlKey;
+      const typing =
+        event.target instanceof Element && event.target.closest("input,select,textarea,[contenteditable]");
+      if (command && key === "k") commands();
+      else if (command && doc && key === "e") toggleEdit();
+      else if (command && doc && event.shiftKey && key === "c") copyPrimary();
+      else if (command || typing) return;
+      else if (key === "?") help();
+      else if (key === "n" || key === "p") move(key === "n" ? 1 : -1);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  });
+}
+function Surface({ desk }: { desk: Desk }) {
+  const {
+    workspace: { state, path, offline },
+    session: { doc, draft, proof, marks, loadError },
+    cursor,
+    step,
+    edit,
+    copyPlain,
+    create,
+    kit,
+  } = desk;
+  const sentence = "Write the document as a Markdown file in " + state?.root + " so I can review it in Galley.";
+  return (
+    <>
+      {doc ? (
+        <div className={"work" + (cursor ? " editing" : "")} key={path}>
+          {cursor && (
+            <Suspense fallback={<div className="editor">Opening editor…</div>}>
+              <Editor value={draft?.text ?? doc.markdown} onChange={proof.type} cursor={cursor} />
+            </Suspense>
+          )}
+          <Reader doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
+          {kit}
+        </div>
+      ) : !path && state ? (
+        <section className="empty">
+          <h1>No documents yet</h1>
+          <p>Give your agent this instruction or create a document here.</p>
+          <blockquote>{sentence}</blockquote>
+          <button className="secondary" onClick={() => copyPlain(sentence, "Instruction copied")}>
+            <Copy />
+            Copy instruction
+          </button>
+          <button onClick={create}>
+            <Plus />
+            New document
+          </button>
+        </section>
+      ) : (
+        !loadError && !offline && <p className="empty">Opening library…</p>
+      )}
+    </>
+  );
+}
+
+function SaveAlerts({ desk }: { desk: Desk }) {
+  const {
+    workspace: { offline },
+    toggleLibrary,
+    session,
+  } = desk;
+  const { proof, storageError, loadError, failure, conflict } = session;
+  return (
+    <>
+      {" "}
+      {offline && <div role="alert">Server disconnected. Restart Galley if it stopped. Reconnecting…</div>}
+      {storageError && <div role="alert">{storageError}</div>}
+      {loadError && (
+        <div role="alert">
+          {loadError} <button onClick={proof.refresh}>Retry</button>
+          <button onClick={toggleLibrary}>Library</button>
+        </div>
+      )}
+      {failure && (
+        <div role="alert">
+          Save failed. {failure} <button onClick={proof.save}>Retry save</button>
+        </div>
+      )}
+      {conflict && (
+        <div role="alert">
+          The file changed on disk. Keep your edits or replace them with the file?
+          <button onClick={() => proof.resolve(true)}>Keep mine</button>
+          <button onClick={() => proof.resolve(false)}>Use the file’s</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function saveStatus({ failure, conflict, saving, draft }: Session, editing: boolean) {
+  if (failure) return "Save failed";
+  if (conflict) return "Conflict";
+  if (saving) return "Saving…";
+  if (draft) return "Unsaved";
+  return editing ? "Saved" : "";
+}
+
+function Header({ desk }: { desk: Desk }) {
+  const { doc, marks, proof } = desk.session;
+  const { path } = desk.workspace;
+  const { visible, toggleLibrary, step, move, toggleEdit, cursor } = desk;
+  const { busy, copy, dirty, show, file, commands } = desk;
+  const status = saveStatus(desk.session, !!cursor);
+  return (
+    <Toolbar
+      publish={desk.publish}
+      page={desk.page.info?.page}
+      path={doc ? path : ""}
+      show={visible ? undefined : toggleLibrary}
+      count={marks.length}
+      position={step?.index}
+      step={move}
+      clear={proof.markRead}
+      edit={toggleEdit}
+      editing={!!cursor}
+      status={status}
+      copy={copy}
+      busy={busy}
+      dirty={dirty}
+      operation={show}
+      file={file}
+      commands={commands}
+    />
+  );
+}
+
+function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
+  const { workspace, modal, close } = desk;
+  const { docs, path, state } = workspace;
+  return (
+    <>
+      {" "}
+      {modal === "drawer" && (
+        <Dialog title="Library" kind="drawer" close={close}>
+          {library}
+        </Dialog>
+      )}
+      {modal === "help" && <Shortcuts close={close} />}
+      {modal === "commands" && (
+        <Palette
+          docs={docs}
+          actions={paletteActions(desk)}
+          close={close}
+          open={(target) => {
+            location.hash = link(target);
+          }}
+        />
+      )}
+      {state && (modal === "new" || modal === "rename" || modal === "trash") && (
+        <FileDialog
+          mode={modal}
+          state={state}
+          path={path}
+          close={close}
+          complete={(target) => {
+            close();
+            workspace.complete(target);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function App() {
+  const desk = useDesk();
+  useKeys(desk);
+  const { workspace, visible, close, mobile, toggleLibrary, theme, create, help, toast } = desk;
+  const { state, docs, path } = workspace;
+  const library = (
+    <Library
+      state={state}
+      docs={docs}
+      path={path}
+      select={close}
+      hide={mobile ? close : toggleLibrary}
+      theme={theme.toggle}
+      dark={theme.dark}
+      create={create}
+      help={help}
+    />
+  );
+  return (
+    <div className="app">
+      {visible && library}
+      <main>
+        <Header desk={desk} />
+        <SaveAlerts desk={desk} />
+        <Surface desk={desk} />
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      </main>
+      <Modals desk={desk} library={library} />
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

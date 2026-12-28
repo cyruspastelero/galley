@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"http://localhost/?mock"}
+import { expect, vi } from "vitest";
+import { confluence } from "./confluence";
+import { Proof } from "./proof";
+import { button, fill, test, transport, waitFor, key } from "./testDesk";
+
+async function openExistingPage() {
+  vi.stubGlobal("fetch", transport);
+  await confluence.connect("example.atlassian.net", "reader@example.test", "mock-only-value");
+  location.hash = "#/Engineering.md";
+  await waitFor(() => expect(document.querySelector("article h1")?.textContent).toBe("Engineering"));
+  await waitFor(() => button("Update page"));
+}
+
+function panelButton(label: string) {
+  const target = Array.from(document.querySelectorAll<HTMLButtonElement>(".publish button")).find(
+    (element) => element.textContent === label,
+  );
+  if (!target) throw new Error("Missing publish control " + label);
+  return target;
+}
+
+function field(name: string) {
+  const input = document.querySelector<HTMLInputElement>('.publish input[name="' + name + '"]');
+  if (!input) throw new Error("Missing input " + name);
+  return input;
+}
+
+test("connecting clears the password immediately and keeps the other fields on error", async () => {
+  key("k", true);
+  const command = await waitFor(() => button("Publish to Confluence"));
+  command.click();
+  const token = await waitFor(() => field("token"));
+  expect(token.type).toBe("password");
+  expect(token.autocomplete).toBe("off");
+  fill(field("site"), "example.atlassian.net");
+  fill(field("email"), "reader@example.test");
+  fill(token, "invalid");
+  panelButton("Connect").click();
+  expect(token.value).toBe("");
+  await waitFor(() => expect(document.querySelector(".publish [role=alert]")).toBeTruthy());
+  expect(field("email").value).toBe("reader@example.test");
+  expect(field("site").value).toBe("example.atlassian.net");
+  fill(field("token"), "mock-only-value");
+  panelButton("Connect").click();
+  await waitFor(() => panelButton("Create page"));
+  button("Close publish panel").click();
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain("mock-only-value");
+});
+
+test("publishing uses the suggested parent and reports an undrawable diagram", async () => {
+  await confluence.connect("example.atlassian.net", "reader@example.test", "mock-only-value");
+  button("Publish").click();
+  await waitFor(() => expect(field("parent").value).toBe("Engineering"));
+  field("parent").focus();
+  fill(field("parent"), "home");
+  const home = await waitFor(() => button("Space home page"));
+  home.click();
+  await waitFor(() => expect(field("parent").value).toBe("Space home page"));
+  let sentParent: unknown;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/publish")) sentParent = JSON.parse(String(init?.body)).parentId;
+    return transport(url, init);
+  });
+  await waitFor(() => expect(panelButton("Create page").disabled).toBe(false));
+  panelButton("Create page").click();
+  await waitFor(() => expect(document.querySelector(".publish")?.textContent).toContain("Page created"));
+  expect(document.querySelector(".publish")?.textContent).toContain("[Diagram 1]");
+  expect(sentParent).toBe("");
+  expect(JSON.stringify(localStorage)).toContain("galley-space");
+  await waitFor(() => expect(document.querySelector("header")?.textContent).toContain("Published"));
+  expect(document.querySelector("header a")?.getAttribute("href")).toContain("atlassian.net");
+  button("Update page").click();
+  await waitFor(() => panelButton("Update page"));
+  button("Close publish panel").click();
+});
+
+test("an edited page requires a second explicit click before overwrite", async () => {
+  await openExistingPage();
+  const attempts: boolean[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/publish")) {
+      const data = JSON.parse(String(init?.body));
+      attempts.push(data.overwrite === true);
+    }
+    return transport(url, init);
+  });
+  button("Update page").click();
+  const update = await waitFor(() => panelButton("Update page"));
+  update.click();
+  const replace = await waitFor(() => panelButton("Replace it with this version"));
+  expect(attempts).toEqual([false]);
+  expect(document.querySelector(".publish a")?.textContent).toContain("Open the page");
+  replace.click();
+  await waitFor(() => expect(document.querySelector(".publish")?.textContent).toContain("Page updated"));
+  expect(attempts).toEqual([false, true]);
+  button("Close publish panel").click();
+});
+
+test("the publishing save waits for an outstanding write and later keystrokes", async () => {
+  const proof = new Proof("README.md", "test-pending");
+  await proof.refresh();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      writes.push(JSON.parse(String(init.body)).markdown);
+      await pending;
+    }
+    return transport(url, init);
+  });
+  proof.type("First edit");
+  const saving = proof.save();
+  const publishing = proof.savedDocument();
+  proof.type("Final edit");
+  release();
+  await saving;
+  expect((await publishing).markdown).toBe("Final edit");
+  expect(writes).toEqual(["First edit", "Final edit"]);
+});
+
+test("a failed save prevents publishing and leaves the draft in the editor", async () => {
+  await openExistingPage();
+  let published = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") return Response.json({ error: "Disk full" }, { status: 500 });
+    if (url.endsWith("/publish")) published = true;
+    return transport(url, init);
+  });
+  button("Edit").click();
+  const content = await waitFor(() => {
+    const node = document.querySelector<HTMLElement>(".cm-content");
+    if (!node) throw new Error("Editor not ready");
+    return node;
+  });
+  const { EditorView } = await import("@codemirror/view");
+  const editor = EditorView.findFromDOM(content)!;
+  button("Update page").click();
+  const update = await waitFor(() => panelButton("Update page"));
+  editor.dispatch({ changes: { from: 0, insert: "Unsaved text" } });
+  update.click();
+  await waitFor(() => expect(document.querySelector(".publish [role=alert]")?.textContent).toMatch(/save/i));
+  expect(published).toBe(false);
+  expect(editor.state.doc.toString()).toMatch(/^Unsaved text/);
+});

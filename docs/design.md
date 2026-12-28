@@ -1,0 +1,100 @@
+# Galley design
+
+A galley proof is the copy you check before it goes to print. Galley is that step for docs: agents write
+Markdown on your machine, you read and fix it, then paste it into Confluence with its formatting intact.
+
+## Goals
+
+- Docs are plain Markdown files in a folder you choose. An agent needs no API, plugin or account to write one.
+- A file written by an agent shows up in the open app at once, with the changed blocks marked.
+- "Copy for Confluence" produces real Confluence blocks: panels, statuses, expands, tasks, decisions, tables.
+- Whatever cannot survive a paste is listed before you paste, not discovered afterwards.
+- A doc can become a Confluence page directly, created by the reader's own account.
+- Folders mirror the Confluence page tree, so the library already looks like the space it will become.
+- Everything stays on the machine until the reader copies or publishes. No Galley account, no telemetry.
+
+## Not goals
+
+Two-way sync, importing existing pages, multi-user editing, a WYSIWYG editor, a database, or hosting.
+
+## Approaches considered
+
+1. **Markdown files, with copy and direct publishing (chosen).** Files are the interface, so every agent already
+   knows how to use it. Copying needs no setup. Publishing calls Confluence's REST API with the reader's own token.
+2. **Publishing through an MCP server.** Slower, spends tokens re-sending the whole document, and puts another app
+   between the reader and their page.
+3. **Rich-text editor with its own format.** Nicer typing, but agents could no longer just write a file.
+
+## Syntax
+
+Standard GitHub Markdown, plus two inline tokens. All of it stays readable as plain text.
+
+| Markdown | In Confluence |
+|---|---|
+| `> [!NOTE]` | Info panel |
+| `> [!TIP]` | Success panel |
+| `> [!IMPORTANT]` | Note panel |
+| `> [!WARNING]` | Warning panel |
+| `> [!CAUTION]` | Error panel |
+| `> [!DECISION]` | Decision |
+| `- [ ]` / `- [x]` | Action items |
+| `<details><summary>Title</summary>` | Expand |
+| `{status:yellow:In review}` | Status lozenge (`neutral`, `purple`, `blue`, `red`, `yellow`, `green`) |
+| `{date:2026-12-28}` | Date |
+| ` ```mermaid ` | Numbered marker, plus the diagram as a PNG to copy |
+| `![alt](picture.png)` | Numbered marker, plus the picture to copy |
+
+Other raw HTML is shown as text, never run.
+
+## HTTP contract
+
+The server listens on 127.0.0.1 only. Errors are `{ "error": string }` with a fitting status.
+Every write (`POST`, `PUT`) must send the header `x-galley: 1`. Paths are relative to the docs folder, with `/`.
+
+| Call | Result |
+|---|---|
+| `GET /api/state` | `{ name, root, version, templates: [{ id, name, description }] }` |
+| `GET /api/tree` | `{ docs: DocSummary[] }`, flat; folders are derived from the paths |
+| `GET /api/doc?path=` | `Doc` |
+| `POST /api/doc` `{ path, template? }` | 201 `Doc`; 409 if it exists |
+| `PUT /api/doc` `{ path, markdown, baseHash }` | `Doc`; 409 `{ error, current: Doc }` if the file changed since `baseHash` |
+| `POST /api/rename` `{ from, to }` | `Doc` |
+| `POST /api/trash` `{ path }` | `{ trashedTo }`; moved to `.galley/trash`, never deleted |
+| `GET /api/search?q=` | `{ results: [{ path, title, matches: [{ line, text }] }] }` |
+| `GET /api/copy?path=&target=` | `CopyResult`; target is `confluence`, `google` or `markdown` |
+| `GET /files/<path>` | A picture from the docs folder |
+| `GET /api/events` | Server-sent events, each `data: { type: "added" \| "changed" \| "removed", path }` |
+
+Types are in `src/core/types.ts`.
+
+### Publishing
+
+| Call | Result |
+|---|---|
+| `GET /api/confluence` | `{ connected: false }` or `{ connected: true, site, personName }` |
+| `POST /api/confluence/connect` `{ site, email, token }` | Same as above. Checks the token before saving it |
+| `POST /api/confluence/disconnect` | `{ connected: false }` |
+| `GET /api/confluence/spaces` | `{ spaces: [{ id, key, name }] }` |
+| `GET /api/confluence/pages?space=<id>` | `{ pages: [{ id, title }] }`, to choose a parent |
+| `GET /api/confluence/page?path=` | `{ page: { url, isCurrent } \| null, suggestedParent: { path, pageId, spaceId } \| null }`. Local, no request |
+| `POST /api/confluence/publish` `{ path, baseHash, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
+
+`pictures` maps an asset's `index` to a base64 PNG. Send one for every diagram and every SVG; other pictures are read
+from the folder. A 409 from publish carries `code`: `needs-space`, `edited-in-confluence` (with `url`; retry with
+`overwrite: true` if the reader agrees) `changed-locally` (the file is not the version in `baseHash`), `busy`
+or `wrong-site`. Every call under `/api/confluence` needs the `x-galley` header, reads included.
+
+The page body is Atlassian Document Format, made by running the clipboard HTML through `@atlaskit/adf-schema`. Copying
+and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remembers which page
+each doc became, by file path. It decides which page gets overwritten, so it stays out of the docs folder, where any
+agent could change it. The cost: moving a file outside Galley forgets its page.
+
+## Safety
+
+- Rejects any request whose `Host` is not localhost (DNS rebinding) or whose `Origin` is another site.
+- Resolves symlinks and refuses anything outside the docs folder.
+- HTML is built from the parsed tree with every string escaped, so a hostile document cannot run script.
+- The API token is kept in the macOS Keychain or read from the environment. It is sent only to `*.atlassian.net` and
+  Atlassian's API gateway, never follows a redirect, and is never sent to the page in the browser.
+- Publishing stops if the page was edited in Confluence since the last time, until the reader says to replace it.
+- Saves carry the hash they were based on, so your edit and an agent's edit never silently overwrite each other.

@@ -1,0 +1,195 @@
+import { basename, extname } from "node:path";
+import { confluence } from "../core/dialects/confluence.js";
+import type { Dialect } from "../core/dialect.js";
+import { markerFor } from "../core/dialect.js";
+import { buildCopyWith } from "../core/document.js";
+import { escapeHtml } from "../core/html.js";
+import type { Asset, Doc, Note } from "../core/types.js";
+import { type DocStore, StoreError } from "../server/store.js";
+import { type AdfDoc, assetLink, htmlToAdf, type PlacedFile, placeAssets } from "./adf.js";
+import type { ConfluenceClient, Page, Person } from "./client.js";
+import { findParent, type PageLink, type PageLinks } from "./links.js";
+
+export interface PublishRequest {
+  path: string;
+  /** Needed the first time only. */
+  spaceId: string | null;
+  /** Null puts the page under the nearest published parent folder, or the space's home page. */
+  parentId: string | null;
+  /** PNGs the app drew, by asset number: diagrams, and pictures Confluence cannot show. */
+  pictures: ReadonlyMap<number, Uint8Array<ArrayBuffer>>;
+  /** Hash of the text the reader approved. Null publishes whatever the file holds now. */
+  baseHash: string | null;
+  /** Replace the page even though somebody edited it in Confluence. */
+  overwrite: boolean;
+}
+export interface PublishResult {
+  url: string;
+  title: string;
+  created: boolean;
+  /** Who Confluence says created the page. */
+  isAuthor: boolean;
+  personName: string;
+  notes: Note[];
+}
+
+export class PublishError extends Error {
+  constructor(
+    readonly code: "needs-space" | "edited-in-confluence" | "changed-locally" | "busy" | "wrong-site",
+    message: string,
+    readonly url = "",
+  ) {
+    super(message);
+    this.name = "PublishError";
+  }
+}
+
+const PICTURE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+};
+
+interface Upload {
+  name: string;
+  type: string;
+  content: Uint8Array<ArrayBuffer>;
+}
+
+export class Publisher {
+  private readonly running = new Set<string>();
+
+  constructor(
+    private readonly client: ConfluenceClient,
+    private readonly person: Person,
+    private readonly site: string,
+    private readonly store: DocStore,
+    private readonly links: PageLinks,
+  ) {}
+
+  async publish(request: PublishRequest): Promise<PublishResult> {
+    // Two clicks must not make two pages.
+    if (this.running.has(request.path)) throw new PublishError("busy", "This doc is already being published.");
+    this.running.add(request.path);
+    try {
+      return await this.run(request);
+    } finally {
+      this.running.delete(request.path);
+    }
+  }
+
+  private async run(request: PublishRequest): Promise<PublishResult> {
+    const doc = await this.store.read(request.path);
+    if (request.baseHash !== null && request.baseHash !== doc.hash) {
+      throw new PublishError("changed-locally", "This doc changed after you opened it. Read the new version, then publish.");
+    }
+    const all = await this.links.all();
+    const existing = await this.findPage(all[request.path], request.overwrite);
+    const { adf, assets, notes } = this.render(doc, all);
+    const uploads = await this.collect(assets, request.pictures, notes);
+
+    let page = existing;
+    if (page === null) {
+      page = await this.create(request, doc, adf, all);
+      // Remembered at once, so a failure below cannot lead to a second page.
+      await this.remember(doc, page, uploads.size === 0);
+    }
+    // Pictures need a page to belong to, so a new page is filled in with a second write.
+    if (existing !== null || uploads.size > 0) {
+      const files = await this.upload(page.id, uploads, notes);
+      page = await this.client.updatePage(page, { title: doc.title, body: JSON.stringify(placeAssets(adf, files)) });
+      await this.remember(doc, page, true);
+    }
+    return {
+      url: page.url,
+      title: doc.title,
+      created: existing === null,
+      isAuthor: page.authorId === this.person.accountId,
+      personName: this.person.displayName,
+      notes,
+    };
+  }
+
+  /** The page to update, or null to create one. */
+  private async findPage(link: PageLink | undefined, overwrite: boolean): Promise<Page | null> {
+    if (!link) return null;
+    if (link.site !== this.site) {
+      throw new PublishError("wrong-site", `This doc was published to ${link.site}, but you are connected to ${this.site}.`, link.url);
+    }
+    const page = await this.client.page(link.pageId);
+    if (page && page.version !== link.version && !overwrite) {
+      throw new PublishError("edited-in-confluence", "Somebody edited this page in Confluence after you last published it.", page.url);
+    }
+    return page;
+  }
+
+  private create(request: PublishRequest, doc: Doc, adf: AdfDoc, all: Record<string, PageLink>): Promise<Page> {
+    const parent = findParent(doc.path, all)?.link;
+    const usable = parent?.site === this.site ? parent : undefined;
+    const spaceId = request.spaceId ?? usable?.spaceId;
+    if (!spaceId) throw new PublishError("needs-space", "Choose the space this page belongs in.");
+    const parentId = request.parentId ?? (usable?.spaceId === spaceId ? usable.pageId : null);
+    return this.client.createPage(spaceId, parentId, { title: doc.title, body: JSON.stringify(placeAssets(adf, new Map())) });
+  }
+
+  private render(doc: Doc, links: Record<string, PageLink>): { adf: AdfDoc; assets: Asset[]; notes: Note[] } {
+    const dialect: Dialect = {
+      ...confluence,
+      asset: (asset) => `<a href="${assetLink(asset.index)}">${escapeHtml(markerFor(asset))}</a>`,
+      resolveLocal: (path) => (links[path]?.site === this.site ? links[path].url : null),
+    };
+    const { html, assets, notes } = buildCopyWith(doc.path, doc.markdown, dialect, { dropTitle: true });
+    return { adf: htmlToAdf(html), assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
+  }
+
+  private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[]): Promise<Map<number, Upload & { alt: string }>> {
+    const uploads = new Map<number, Upload & { alt: string }>();
+    for (const asset of assets) {
+      const upload = await this.toUpload(asset, drawn.get(asset.index));
+      if (upload) uploads.set(asset.index, { ...upload, alt: asset.label });
+      else notes.push({ level: "warning", message: `${markerFor(asset)} was not uploaded. Its marker shows where it belongs.`, line: 1 });
+    }
+    return uploads;
+  }
+
+  private async toUpload(asset: Asset, drawn: Uint8Array<ArrayBuffer> | undefined): Promise<Upload | null> {
+    const path = asset.src ? decodeURIComponent(asset.src.slice("/files/".length)) : "";
+    const name = path ? `${asset.index}-${basename(path).replace(/["\\\p{Cc}]/gu, "-")}` : `diagram-${asset.index}`;
+    if (drawn) return { name: `${name.replace(/\.[^.]+$/, "")}.png`, type: "image/png", content: drawn };
+    const type = PICTURE_TYPES[extname(path).toLowerCase()];
+    if (!type) return null;
+    try {
+      return { name, type, content: new Uint8Array(await this.store.readFile(path)) };
+    } catch (error: unknown) {
+      if (error instanceof StoreError) return null; // Missing or outside the folder; the reader gets a note.
+      throw error;
+    }
+  }
+
+  private async upload(pageId: string, uploads: Map<number, Upload & { alt: string }>, notes: Note[]): Promise<Map<number, PlacedFile>> {
+    if (uploads.size === 0) return new Map();
+    for (const { name, type, content } of uploads.values()) await this.client.upload(pageId, name, type, content);
+    const ids = await this.client.fileIds(pageId);
+    const placed = new Map<number, PlacedFile>();
+    for (const [index, { name, alt }] of uploads) {
+      const fileId = ids.get(name);
+      if (fileId) placed.set(index, { fileId, collection: `contentId-${pageId}`, alt });
+      else notes.push({ level: "warning", message: `Confluence did not list "${name}" after the upload. Its marker shows where it belongs.`, line: 1 });
+    }
+    return placed;
+  }
+
+  private remember(doc: Doc, page: Page, isComplete: boolean): Promise<void> {
+    return this.links.set(doc.path, {
+      pageId: page.id,
+      spaceId: page.spaceId,
+      site: this.site,
+      url: page.url,
+      version: page.version,
+      hash: isComplete ? doc.hash : "",
+    });
+  }
+}

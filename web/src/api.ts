@@ -1,0 +1,189 @@
+import type {
+  Asset,
+  Block,
+  CopyResult,
+  CopyTarget,
+  Doc,
+  DocEvent,
+  DocSummary,
+  Heading,
+  Note,
+  SearchResult,
+  Template,
+} from "../../src/core/types";
+
+export interface State {
+  name: string;
+  root: string;
+  version: string;
+  templates: Template[];
+}
+
+export type Check<T> = (value: unknown) => value is T;
+export const string = (v: unknown): v is string => typeof v === "string";
+const number = (v: unknown): v is number => Number.isFinite(v);
+export function array<T>(check: Check<T>) {
+  return (v: unknown): v is T[] => Array.isArray(v) && v.every(check);
+}
+export function shape<T>(fields: { [K in keyof T]: Check<T[K]> }): Check<T> {
+  return (v): v is T =>
+    typeof v === "object" &&
+    v !== null &&
+    (Object.keys(fields) as (keyof T)[]).every((k) => fields[k]((v as Partial<T>)[k]));
+}
+const summary = {
+  path: string,
+  title: string,
+  modifiedAt: string,
+  status: (v: unknown): v is string | null => v === null || string(v),
+};
+export const extras = {
+  assets: array(
+    shape<Asset>({
+      index: number,
+      kind: (v): v is Asset["kind"] => v === "diagram" || v === "image",
+      label: string,
+      src: string,
+      code: string,
+    }),
+  ),
+  notes: array(
+    shape<Note>({
+      level: (v): v is Note["level"] => v === "info" || v === "warning",
+      message: string,
+      line: number,
+    }),
+  ),
+};
+const documentCheck = shape<Doc>({
+  ...summary,
+  ...extras,
+  markdown: string,
+  hash: string,
+  words: number,
+  blocks: array(shape<Block>({ key: string, html: string, line: number })),
+  headings: array(shape<Heading>({ level: number, text: string, slug: string })),
+});
+const eventCheck = shape<DocEvent>({
+  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed",
+  path: string,
+});
+
+export class Conflict extends Error {
+  constructor(public current: Doc) {
+    super("The file changed on disk.");
+  }
+}
+
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+    readonly url?: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function request<T>(url: string, check: Check<T>, body?: object, method = "POST") {
+  const response = await fetch(
+    endpoint + url,
+    body
+      ? {
+          method,
+          headers: { "x-galley": "1", "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { cache: "no-store", headers: { "x-galley": "1" } },
+  );
+  const data: unknown = await response.json();
+  if (response.status === 409 && shape({ current: documentCheck })(data)) throw new Conflict(data.current);
+  if (!response.ok) {
+    throw new RequestError(
+      shape({ error: string })(data) ? data.error : "Request failed. Try again.",
+      shape({ code: string })(data) ? data.code : undefined,
+      shape({ url: string })(data) ? data.url : undefined,
+    );
+  }
+  if (!check(data)) throw new Error("Unexpected server response. Check the Galley version.");
+  return data;
+}
+
+export const api = {
+  state: () =>
+    request(
+      "state",
+      shape<State>({
+        name: string,
+        root: string,
+        version: string,
+        templates: array(shape<Template>({ id: string, name: string, description: string })),
+      }),
+    ),
+  tree: () => request("tree", shape({ docs: array(shape<DocSummary>(summary)) })),
+  doc: (path: string) => request("doc?path=" + encodeURIComponent(path), documentCheck),
+  save: (path: string, markdown: string, baseHash: string) =>
+    request("doc", documentCheck, { path, markdown, baseHash }, "PUT"),
+  create: (path: string, template?: string) => request("doc", documentCheck, { path, template }),
+  rename: (from: string, to: string) => request("rename", documentCheck, { from, to }),
+  trash: (path: string) => request("trash", shape({ trashedTo: string }), { path }),
+  search: (query: string) =>
+    request(
+      "search?q=" + encodeURIComponent(query),
+      shape({
+        results: array(
+          shape<SearchResult>({
+            path: string,
+            title: string,
+            matches: array(shape({ line: number, text: string })),
+          }),
+        ),
+      }),
+    ),
+  copy: (path: string, target: CopyTarget) =>
+    request(
+      "copy?" + new URLSearchParams({ path, target }),
+      shape<CopyResult>({ html: string, text: string, ...extras }),
+    ),
+};
+
+export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (value: boolean) => void) {
+  let stream: EventSource;
+  let timer: number | undefined;
+  let delay = 800;
+  let stopped = false;
+  function retry() {
+    if (stopped || timer !== undefined) return;
+    stream.close();
+    offline(true);
+    timer = window.setTimeout(start, delay);
+    delay = Math.min(15000, delay * 2);
+  }
+  function start() {
+    timer = undefined;
+    stream = new EventSource(endpoint + "events");
+    stream.onerror = retry;
+    stream.onopen = () => {
+      sync().then(() => {
+        delay = 800;
+        offline(false);
+      }, retry);
+    };
+    stream.onmessage = (event) => {
+      try {
+        const data: unknown = JSON.parse(event.data);
+        if (eventCheck(data)) void sync(data).catch(retry);
+      } catch {
+        retry();
+      }
+    };
+  }
+  start();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    stream.close();
+  };
+}
+
+const endpoint = import.meta.env.DEV && new URLSearchParams(location.search).has("mock") ? "/__mock/" : "/api/";

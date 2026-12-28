@@ -1,0 +1,222 @@
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { Doc } from "../../src/core/types";
+import { api, Conflict } from "./api";
+import { changes, message, reconcile, type Draft } from "./model";
+
+interface Snapshot {
+  doc?: Doc;
+  draft?: Draft;
+  marks: number[];
+  saving?: boolean;
+  conflict?: Doc;
+  failure?: string;
+  loadError?: string;
+  storageError?: string;
+}
+
+function readKeys(value: unknown) {
+  if (Array.isArray(value) && value.every((key) => typeof key === "string")) return value as string[];
+}
+
+function readDraft(value: unknown) {
+  if (
+    value &&
+    typeof value === "object" &&
+    "text" in value &&
+    "base" in value &&
+    typeof value.text === "string" &&
+    typeof value.base === "string"
+  ) {
+    return { text: value.text, base: value.base };
+  }
+}
+
+// A pending save belongs to the file, even when the reader visits another page.
+export class Proof {
+  private writing?: Promise<void>;
+  private listeners = new Set<() => void>();
+  private state: Snapshot = { marks: [] };
+  private baseline?: string[];
+  private timer?: number;
+  private revision = 0;
+  private refreshPending = false;
+  constructor(
+    private path: string,
+    private key: string,
+  ) {
+    try {
+      this.baseline = readKeys(JSON.parse(localStorage.getItem(key) ?? "null"));
+      this.state.draft = readDraft(JSON.parse(sessionStorage.getItem(key) ?? "null"));
+    } catch {
+      this.storageWarning();
+    }
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  snapshot = () => this.state;
+  private patch(update: Partial<Snapshot>) {
+    this.state = { ...this.state, ...update };
+    this.listeners.forEach((listener) => listener());
+  }
+  private storageWarning() {
+    this.patch({ storageError: "Browser storage unavailable. Save before closing this tab." });
+  }
+  private remember(keys: string[]) {
+    this.baseline = keys;
+    try {
+      localStorage.setItem(this.key, JSON.stringify(keys));
+    } catch {
+      this.storageWarning();
+    }
+  }
+  private persist(draft?: Draft) {
+    try {
+      if (draft) sessionStorage.setItem(this.key, JSON.stringify(draft));
+      else sessionStorage.removeItem(this.key);
+    } catch {
+      this.storageWarning();
+    }
+    this.patch({ draft });
+  }
+  private show(doc: Doc, own = false) {
+    const keys = doc.blocks.map((block) => block.key);
+    if (own) {
+      // A local save acknowledges the edited blocks. Carry untouched agent marks forward.
+      const pending = this.state.marks.map((index) => this.state.doc!.blocks[index]!.key);
+      this.remember(changes(pending, keys).map((index) => keys[index]!));
+    }
+    const marks = changes(this.baseline, keys);
+    if (!own && !marks.length) this.remember(keys);
+    this.patch({ doc, marks, loadError: undefined });
+    try {
+      localStorage.setItem(this.key + ":seen", doc.modifiedAt);
+    } catch {
+      this.storageWarning();
+    }
+  }
+  markRead = () => {
+    if (this.state.doc) this.remember(this.state.doc.blocks.map((block) => block.key));
+    this.patch({ marks: [] });
+  };
+  refresh = async () => {
+    if (this.state.saving) {
+      this.refreshPending = true;
+      return;
+    }
+    const revision = ++this.revision;
+    try {
+      const doc = await api.doc(this.path);
+      if (revision !== this.revision) return;
+      this.show(doc);
+      const draft = this.state.draft;
+      if (!draft) return;
+      if (draft.text === doc.markdown) {
+        this.persist();
+        this.patch({ conflict: undefined, failure: undefined });
+      } else if (draft.base !== doc.hash) this.patch({ conflict: doc });
+      else this.schedule();
+    } catch (error) {
+      if (revision === this.revision) this.patch({ loadError: message(error) });
+    }
+  };
+  type = (text: string) => {
+    const base = this.state.draft?.base ?? this.state.doc?.hash;
+    if (base === undefined) return;
+    this.persist({ text, base });
+    this.patch({ failure: undefined });
+    this.schedule();
+  };
+  private schedule() {
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(this.save, 600);
+  }
+  save = () => {
+    if (this.writing) return this.writing;
+    clearTimeout(this.timer);
+    this.writing = this.writeDraft().finally(() => {
+      this.writing = undefined;
+    });
+    return this.writing;
+  };
+
+  async savedDocument(): Promise<Doc> {
+    while (this.state.draft || this.writing) {
+      if (this.state.conflict) throw new Error("Resolve the file conflict before publishing.");
+      await this.save();
+      if (this.state.failure) throw new Error("Could not save your edits. Retry the save before publishing.");
+    }
+    if (!this.state.doc || this.state.loadError) {
+      throw new Error("Reload this document before publishing.");
+    }
+    return this.state.doc;
+  }
+
+  private async writeDraft() {
+    const { draft, conflict, saving } = this.state;
+    if (!draft || conflict || saving) return;
+    ++this.revision;
+    this.patch({ saving: true, failure: undefined });
+    try {
+      const doc = await api.save(this.path, draft.text, draft.base);
+      const next = reconcile(this.state.draft ?? draft, draft.text, doc.hash);
+      this.persist(next ?? undefined);
+      this.show(doc, true);
+      if (next) this.schedule();
+    } catch (error) {
+      if (error instanceof Conflict) {
+        this.show(error.current);
+        this.patch({ conflict: error.current });
+      } else this.patch({ failure: message(error) });
+    } finally {
+      this.patch({ saving: false });
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        void this.refresh();
+      }
+    }
+  }
+  resolve = (mine: boolean) => {
+    const { conflict, draft } = this.state;
+    if (!conflict || !draft) return;
+    this.persist(mine ? { ...draft, base: conflict.hash } : undefined);
+    this.patch({ conflict: undefined, failure: undefined });
+    if (mine) void this.save();
+  };
+}
+
+const sessions = new Map<string, Proof>();
+function keyFor(root: string, path: string) {
+  return JSON.stringify(["galley", root, path]);
+}
+export function unread(root: string, path: string, modified: string) {
+  try {
+    return localStorage.getItem(keyFor(root, path) + ":seen") !== modified;
+  } catch {
+    return false;
+  }
+}
+export function useProof(root: string, path: string, revision: number) {
+  const proof = useMemo(() => {
+    const key = keyFor(root, path);
+    const session = sessions.get(key) ?? new Proof(path, key);
+    sessions.set(key, session);
+    return session;
+  }, [root, path]);
+  const snapshot = useSyncExternalStore(proof.subscribe, proof.snapshot);
+  useEffect(() => {
+    if (root && path) void proof.refresh();
+  }, [proof, root, path, revision]);
+  useEffect(() => {
+    function warn(event: BeforeUnloadEvent) {
+      if ([...sessions.values()].some((item) => item.snapshot().draft)) event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+  return { proof, ...snapshot };
+}

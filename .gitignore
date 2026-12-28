@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+.galley/
+.playwright-mcp/
+*.tgz
+.DS_Store

@@ -1,0 +1,288 @@
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { buildDoc, summarize } from "../core/document.js";
+import { hashText } from "../core/parse.js";
+import type { Doc, DocSummary, SearchResult } from "../core/types.js";
+
+export type StoreErrorCode = "invalid" | "missing" | "exists" | "conflict" | "unreadable";
+
+export class StoreError extends Error {
+  constructor(
+    readonly code: StoreErrorCode,
+    message: string,
+    readonly current?: Doc,
+  ) {
+    super(message);
+    this.name = "StoreError";
+  }
+}
+
+/** Written for agents, not readers, so they stay out of the library. */
+const AGENT_FILES = new Set(["agents.md", "claude.md", "gemini.md"]);
+const MAX_MATCHES_PER_DOC = 5;
+const MAX_RESULTS = 50;
+
+export function isDocPath(path: string): boolean {
+  const parts = path.split("/");
+  const name = parts.at(-1)?.toLowerCase() ?? "";
+  return name.endsWith(".md") && !AGENT_FILES.has(name) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+
+async function isSameFile(a: string, b: string): Promise<boolean> {
+  const [first, second] = await Promise.all([a, b].map((file) => lstat(file).catch(() => null)));
+  return !!first && !!second && first.ino === second.ino && first.dev === second.dev;
+}
+
+export class DocStore {
+  /** Writes run one at a time, so a save cannot slip between another save's check and its write. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private constructor(readonly root: string) {}
+
+  static async open(folder: string): Promise<DocStore> {
+    return new DocStore(await realpath(folder));
+  }
+
+  async list(): Promise<DocSummary[]> {
+    const paths = await this.walk("");
+    const docs = await Promise.all(paths.map((path) => this.summary(path)));
+    return docs.filter((doc) => doc !== null).sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  async read(path: string): Promise<Doc> {
+    const file = await this.resolveDoc(path);
+    const { markdown, modifiedAt } = await this.load(file, path);
+    const doc = buildDoc(path, markdown, modifiedAt);
+    const missing = await Promise.all(
+      doc.assets.map(async (asset) => {
+        if (asset.kind !== "image") return null;
+        const found = await this.resolveFile(decodeURIComponent(asset.src.slice("/files/".length))).then(() => true, () => false);
+        return found ? null : { level: "warning" as const, message: `The picture "${asset.label}" is missing from this folder.`, line: 1 };
+      }),
+    );
+    return { ...doc, notes: [...doc.notes, ...missing.filter((note) => note !== null)] };
+  }
+
+  create(path: string, markdown: string): Promise<Doc> {
+    return this.exclusive(async () => {
+      const file = await this.resolveDoc(path);
+      await mkdir(dirname(file), { recursive: true });
+      try {
+        await writeFile(file, markdown, { flag: "wx" });
+      } catch (error: unknown) {
+        if (hasCode(error, "EEXIST")) throw new StoreError("exists", `"${path}" already exists. Choose another name.`);
+        throw error;
+      }
+      return this.read(path);
+    });
+  }
+
+  save(path: string, markdown: string, baseHash: string): Promise<Doc> {
+    return this.exclusive(async () => {
+      const file = await this.resolveDoc(path);
+      await this.assertUnchanged(file, path, baseHash);
+      // Write beside the file, then swap, so a crash cannot leave half a document.
+      const target = await this.realInside(file, path);
+      const temporary = join(dirname(target), `.galley-${randomUUID()}.tmp`);
+      try {
+        await writeFile(temporary, markdown, { mode: (await stat(target)).mode });
+        // Agents do not wait for Galley. Checking again right before the swap leaves only an instant to collide in.
+        await this.assertUnchanged(file, path, baseHash);
+        await rename(temporary, target);
+      } catch (error: unknown) {
+        await rm(temporary, { force: true });
+        throw error;
+      }
+      return this.read(path);
+    });
+  }
+
+  rename(from: string, to: string): Promise<Doc> {
+    return this.exclusive(async () => {
+      const source = await this.resolveDoc(from);
+      const target = await this.resolveDoc(to);
+      await this.load(source, from);
+      await mkdir(dirname(target), { recursive: true });
+      await this.moveFile(source, target, to);
+      return this.read(to);
+    });
+  }
+
+  trash(path: string): Promise<string> {
+    return this.exclusive(async () => {
+      const source = await this.resolveDoc(path);
+      await this.realInside(source, path);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const trashedTo = `.galley/trash/${stamp}/${path}`;
+      const target = join(this.root, trashedTo);
+      await this.assertInside(target);
+      await mkdir(dirname(target), { recursive: true });
+      await this.moveFile(source, target, path);
+      return trashedTo;
+    });
+  }
+
+  async search(query: string): Promise<SearchResult[]> {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const results = await Promise.all((await this.list()).map((doc) => this.searchDoc(doc, needle)));
+    return results
+      .filter((result) => result !== null)
+      .sort((a, b) => Number(b.title.toLowerCase().includes(needle)) - Number(a.title.toLowerCase().includes(needle)))
+      .slice(0, MAX_RESULTS);
+  }
+
+  /** Contents of a picture or other file in the folder. */
+  async readFile(path: string): Promise<Buffer<ArrayBuffer>> {
+    return (await this.readInside(await this.resolve(path), path)).bytes;
+  }
+
+  /** Absolute path of an existing file in the folder. */
+  async resolveFile(path: string): Promise<string> {
+    const file = await this.realInside(await this.resolve(path), path);
+    if ((await stat(file)).isFile()) return file;
+    throw new StoreError("missing", `"${path}" was not found.`);
+  }
+
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work);
+    this.queue = result.catch(() => undefined); // The caller gets the error; the queue only needs to move on.
+    return result;
+  }
+
+  private async walk(folder: string): Promise<string[]> {
+    const entries = await readdir(join(this.root, folder), { withFileTypes: true });
+    const found = await Promise.all(
+      entries.map(async (entry) => {
+        const path = folder ? `${folder}/${entry.name}` : entry.name;
+        if (entry.name.startsWith(".") || entry.name === "node_modules") return [];
+        if (entry.isDirectory()) return this.walk(path);
+        return (entry.isFile() || entry.isSymbolicLink()) && isDocPath(path) ? [path] : [];
+      }),
+    );
+    return found.flat();
+  }
+
+  /** Null when the file vanished or points outside the folder: neither belongs in the list. */
+  private async summary(path: string): Promise<DocSummary | null> {
+    try {
+      const { markdown, modifiedAt } = await this.load(await this.resolveDoc(path), path);
+      return summarize(path, markdown, modifiedAt);
+    } catch (error: unknown) {
+      if (!(error instanceof StoreError)) throw error;
+      if (error.code !== "unreadable") return null;
+      const name = path.split("/").pop() ?? path;
+      return { path, title: name.replace(/\.md$/i, ""), modifiedAt: new Date(0).toISOString(), status: null };
+    }
+  }
+
+  private async searchDoc(doc: DocSummary, needle: string): Promise<SearchResult | null> {
+    const loaded = await this.resolveDoc(doc.path).then((file) => this.load(file, doc.path)).catch((error: unknown) => {
+      if (error instanceof StoreError) return { markdown: "" }; // Removed or unreadable since it was listed.
+      throw error;
+    });
+    const matches = loaded.markdown
+      .split("\n")
+      .map((text, index) => ({ line: index + 1, text: text.trim().slice(0, 200) }))
+      .filter(({ text }) => text.toLowerCase().includes(needle))
+      .slice(0, MAX_MATCHES_PER_DOC);
+    const inName = `${doc.title} ${doc.path}`.toLowerCase().includes(needle);
+    return matches.length || inName ? { path: doc.path, title: doc.title, matches } : null;
+  }
+
+  private async load(file: string, path: string): Promise<{ markdown: string; modifiedAt: string }> {
+    const { bytes, modifiedAt } = await this.readInside(file, path);
+    try {
+      return { markdown: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), modifiedAt };
+    } catch {
+      throw new StoreError("unreadable", `"${path}" is not saved as UTF-8 text. Convert it to UTF-8, then open it again.`);
+    }
+  }
+
+  private async readInside(file: string, path: string): Promise<{ bytes: Buffer<ArrayBuffer>; modifiedAt: string }> {
+    const real = await this.realInside(file, path);
+    try {
+      // The path was just checked. Refusing links here stops it being swapped for one that leads outside.
+      const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        return { modifiedAt: (await handle.stat()).mtime.toISOString(), bytes: await handle.readFile() };
+      } finally {
+        await handle.close();
+      }
+    } catch (error: unknown) {
+      if (["ENOENT", "ENOTDIR", "EISDIR", "ELOOP"].some((code) => hasCode(error, code))) {
+        throw new StoreError("missing", `"${path}" was not found.`);
+      }
+      throw error;
+    }
+  }
+
+  private async assertUnchanged(file: string, path: string, baseHash: string): Promise<void> {
+    if (hashText((await this.load(file, path)).markdown) !== baseHash) {
+      throw new StoreError("conflict", "This file changed on disk after you opened it.", await this.read(path));
+    }
+  }
+
+  /** Never replaces an existing file, and an agent still writing to the old name loses nothing. */
+  private async moveFile(source: string, target: string, label: string): Promise<void> {
+    if (await isSameFile(source, target)) return rename(source, target); // Only the letter case changes.
+    if ((await lstat(source)).isSymbolicLink()) {
+      const isTaken = await lstat(target).then(() => true, () => false);
+      if (isTaken) throw new StoreError("exists", `"${label}" already exists. Choose another name.`);
+      return rename(source, target);
+    }
+    try {
+      await link(source, target);
+    } catch (error: unknown) {
+      if (hasCode(error, "EEXIST")) throw new StoreError("exists", `"${label}" already exists. Choose another name.`);
+      if (!["EPERM", "ENOTSUP", "ENOSYS", "EXDEV"].some((code) => hasCode(error, code))) throw error;
+      await copyFile(source, target, constants.COPYFILE_EXCL); // This disk has no hard links.
+    }
+    await unlink(source);
+  }
+
+  private resolveDoc(path: string): Promise<string> {
+    if (!isDocPath(path)) throw new StoreError("invalid", `"${path}" is not a document name. Use a name that ends in .md.`);
+    return this.resolve(path);
+  }
+
+  private async resolve(path: string): Promise<string> {
+    const parts = path.split("/");
+    const isPlain = parts.every((part) => part !== "" && !part.startsWith(".") && !part.includes("\0") && (sep === "/" || !part.includes(sep)));
+    if (!path || isAbsolute(path) || !isPlain) throw new StoreError("invalid", `"${path}" is not a path inside this folder.`);
+    const file = join(this.root, ...parts);
+    await this.assertInside(file);
+    return file;
+  }
+
+  /** Follows symlinks on the nearest part of the path that exists, and refuses anything that leads outside. */
+  private async assertInside(file: string): Promise<void> {
+    let existing = file;
+    while (!(await lstat(existing).then(() => true, () => false))) existing = dirname(existing);
+    this.assertReal(await realpath(existing).catch(() => null));
+  }
+
+  private async realInside(file: string, path: string): Promise<string> {
+    try {
+      const real = await realpath(file);
+      this.assertReal(real);
+      return real;
+    } catch (error: unknown) {
+      if (hasCode(error, "ENOENT") || hasCode(error, "ENOTDIR")) throw new StoreError("missing", `"${path}" was not found.`);
+      throw error;
+    }
+  }
+
+  private assertReal(real: string | null): void {
+    const fromRoot = real === null ? ".." : relative(this.root, real);
+    if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+      throw new StoreError("invalid", "That path leads outside this folder.");
+    }
+  }
+}

@@ -1,0 +1,92 @@
+import type { ServerResponse } from "node:http";
+import type { Doc } from "../../src/core/types";
+
+let connected = false;
+const site = "example.atlassian.net";
+const personName = "Alex Morgan";
+const spaces = [
+  { id: "1", key: "ENG", name: "Engineering" },
+  { id: "2", key: "OPS", name: "Operations" },
+];
+const links = new Map<string, { url: string; hash: string; id: string; spaceId: string }>();
+const urlFor = (id: string) => "https://" + site + "/wiki/pages/" + id;
+links.set("Engineering.md", { id: "100", spaceId: "1", url: urlFor("100"), hash: "old" });
+const edited = new Set(["Engineering.md"]);
+
+function pageInfo(path: string, files: Map<string, Doc>) {
+  const link = links.get(path);
+  const parts = path.split("/").slice(0, -1);
+  let suggestedParent = null;
+  while (parts.length && !suggestedParent) {
+    const folder = parts.join("/");
+    for (const candidate of [folder + ".md", folder + "/index.md"]) {
+      const match = links.get(candidate);
+      if (match && candidate !== path) {
+        suggestedParent = { path: candidate, pageId: match.id, spaceId: match.spaceId };
+        break;
+      }
+    }
+    parts.pop();
+  }
+  return {
+    page: link ? { url: link.url, isCurrent: link.hash === files.get(path)?.hash } : null,
+    suggestedParent,
+  };
+}
+
+function publish(data: Record<string, unknown>, files: Map<string, Doc>, response: ServerResponse) {
+  const path = String(data.path);
+  const file = files.get(path);
+  const previous = links.get(path);
+  if (!file || !connected) {
+    response.statusCode = 400;
+    return { error: "Check the file and connection." };
+  }
+  if (previous && edited.has(path) && data.overwrite !== true) {
+    response.statusCode = 409;
+    return { code: "edited-in-confluence", url: previous.url, error: "Page changed." };
+  }
+  if (!previous && !data.spaceId) {
+    response.statusCode = 409;
+    return { code: "needs-space", error: "Choose a space." };
+  }
+  edited.delete(path);
+  const id = previous?.id ?? String(100 + links.size);
+  const url = urlFor(id);
+  links.set(path, { url, hash: file.hash, id, spaceId: previous?.spaceId ?? String(data.spaceId) });
+  return { url, title: file.title, created: !previous, isAuthor: true, personName, notes: file.notes };
+}
+
+export function mockConfluence(
+  url: URL,
+  action: string,
+  data: Record<string, unknown>,
+  files: Map<string, Doc>,
+  response: ServerResponse,
+) {
+  switch (action) {
+    case "confluence/connect":
+      if (typeof data.token !== "string" || data.token.length < 8) {
+        response.statusCode = 400;
+        return { error: "Check your token and try again." };
+      }
+      connected = true;
+      break;
+    case "confluence/disconnect":
+      connected = false;
+      break;
+    case "confluence/spaces":
+      return { spaces };
+    case "confluence/pages": {
+      const pages = [...links]
+        .filter(([, link]) => link.spaceId === url.searchParams.get("space"))
+        .map(([path, link]) => ({ id: link.id, title: files.get(path)?.title ?? path }));
+      return { pages };
+    }
+    case "confluence/page":
+      return pageInfo(url.searchParams.get("path") ?? "", files);
+    case "confluence/publish":
+      return publish(data, files, response);
+  }
+  return connected ? { connected, site, personName } : { connected };
+}

@@ -1,0 +1,80 @@
+export interface DocSummary {
+  path: string;
+  title: string;
+  /** ISO timestamp. */
+  modifiedAt: string;
+  /** From frontmatter `status`, when present. */
+  status: string | null;
+}
+
+/** One top-level block. `key` changes when its content does, so clients can mark what changed. */
+export interface Block {
+  key: string;
+  /** Safe to insert as HTML: built from the parsed tree, every string escaped. */
+  html: string;
+  /** 1-based line in the Markdown file. */
+  line: number;
+}
+
+export interface Heading {
+  level: number;
+  text: string;
+  slug: string;
+}
+
+/** Something that cannot travel inside one paste and is copied on its own. */
+export interface Asset {
+  /** Matches the marker left in the pasted text, e.g. "[Image 1: …]". */
+  index: number;
+  kind: "image" | "diagram";
+  label: string;
+  /** Local URL for images (`/files/…`), or the remote URL. Empty for diagrams. */
+  src: string;
+  /** Mermaid source for diagrams. Empty for images. */
+  code: string;
+}
+
+/** Something the reader should know before pasting. */
+export interface Note {
+  level: "info" | "warning";
+  message: string;
+  line: number;
+}
+
+export interface Doc extends DocSummary {
+  markdown: string;
+  hash: string;
+  blocks: Block[];
+  headings: Heading[];
+  assets: Asset[];
+  notes: Note[];
+  words: number;
+}
+
+export type CopyTarget = "confluence" | "google" | "markdown";
+
+export interface CopyResult {
+  /** For the clipboard's text/html slot. Empty for the markdown target. */
+  html: string;
+  /** For the clipboard's text/plain slot. */
+  text: string;
+  assets: Asset[];
+  notes: Note[];
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface SearchResult {
+  path: string;
+  title: string;
+  matches: { line: number; text: string }[];
+}
+
+export interface DocEvent {
+  type: "added" | "changed" | "removed";
+  path: string;
+}

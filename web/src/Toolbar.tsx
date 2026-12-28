@@ -1,0 +1,214 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ExternalLink,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Ellipsis,
+  FilePenLine,
+  FileText,
+  Link2,
+  PanelLeft,
+  Pencil,
+  Trash2,
+  BookOpen,
+} from "lucide-react";
+import type { CopyTarget } from "../../src/core/types";
+import type { Operation } from "./Dialogs";
+import { folderOf } from "./model";
+
+function Menu({
+  label,
+  icon,
+  children,
+  disabled,
+}: {
+  label: string;
+  icon: ReactNode;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  return (
+    <div
+      className="menu"
+      ref={root}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        disabled={disabled}
+        aria-expanded={open}
+        aria-label={label}
+        title={label}
+        onClick={() => setOpen(!open)}
+      >
+        {icon}
+      </button>
+      {open && (
+        <div
+          className="popup"
+          onClick={() => {
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface Props {
+  page?: { url: string; isCurrent: boolean } | null;
+  publish: () => void;
+  path: string;
+  show?: () => void;
+  count: number;
+  position?: number;
+  step: (delta: number) => void;
+  clear: () => void;
+  edit: () => void;
+  editing: boolean;
+  status: string;
+  copy: (target: CopyTarget) => void;
+  busy: boolean;
+  dirty: boolean;
+  operation: (mode: Operation) => void;
+  file: () => void;
+  commands: () => void;
+}
+
+export function Toolbar(p: Props) {
+  const folder = folderOf(p.path);
+  return (
+    <header>
+      {p.show && (
+        <button aria-label="Show library" onClick={p.show}>
+          <PanelLeft />
+        </button>
+      )}
+      <button className="crumb" title={p.path || "Commands"} onClick={p.commands}>
+        {folder && (
+          <>
+            <span>{folder}</span>
+            <ChevronRight size={14} />
+          </>
+        )}
+        <b>{p.path.split("/").pop() || "Galley"}</b>
+      </button>
+      <div className="spacer" />
+      {p.page && (
+        <a
+          className="page-link"
+          href={p.page.url}
+          target="_blank"
+          rel="noreferrer"
+          title={p.page.isCurrent && !p.dirty ? "Published. Open page" : "Open page"}
+        >
+          <span>{p.page.isCurrent && !p.dirty ? "Published" : "Open page"}</span>
+          <ExternalLink />
+        </a>
+      )}
+      <span className="save" role="status">
+        {p.status}
+      </span>
+      {p.path && (
+        <>
+          {p.count > 0 && <ChangeControls {...p} />}
+          <button className="edit" aria-label={p.editing ? "Read" : "Edit"} onClick={p.edit}>
+            {p.editing ? <BookOpen /> : <Pencil />}
+            <span>{p.editing ? "Read" : "Edit"}</span>
+          </button>
+          <CopyButton {...p} />
+          <button className="primary send" onClick={p.publish}>
+            {p.page ? "Update page" : "Publish"}
+          </button>
+          <Menu label="Document menu" icon={<Ellipsis />}>
+            <button disabled={p.dirty} onClick={() => p.operation("rename")}>
+              <FilePenLine />
+              Rename or move
+            </button>
+            <button onClick={p.file}>
+              <Link2 />
+              Copy file path
+            </button>
+            <button disabled={p.dirty} onClick={() => p.operation("trash")}>
+              <Trash2 />
+              Move to trash
+            </button>
+          </Menu>
+        </>
+      )}
+    </header>
+  );
+}
+
+function CopyButton(p: Props) {
+  return (
+    <div className="split">
+      <button
+        onClick={() => p.copy("confluence")}
+        disabled={p.dirty || p.busy}
+        aria-label="Copy for Confluence"
+      >
+        <Copy />
+        {p.busy ? "Copying…" : <span>Copy</span>}
+      </button>
+      <Menu label="Copy options" icon={<ChevronDown />} disabled={p.dirty || p.busy}>
+        <button onClick={() => p.copy("google")}>
+          <FileText />
+          Google Docs or Word
+        </button>
+        <button onClick={() => p.copy("markdown")}>
+          <Copy />
+          Markdown
+        </button>
+      </Menu>
+    </div>
+  );
+}
+
+function ChangeControls(p: Props) {
+  return (
+    <div className="changes">
+      <button
+        onClick={() => p.step(1)}
+        aria-label={p.count + (p.count === 1 ? " change" : " changes") + ", next change"}
+      >
+        {p.position === undefined
+          ? p.count + " change" + (p.count === 1 ? "" : "s")
+          : p.position + 1 + " / " + p.count}
+        <ChevronDown />
+      </button>
+      <button onClick={() => p.step(-1)} aria-label="Previous change">
+        <ChevronUp />
+      </button>
+      <button onClick={p.clear} aria-label="Mark as read" title="Mark as read">
+        <CheckCheck />
+        <span>Mark as read</span>
+      </button>
+    </div>
+  );
+}

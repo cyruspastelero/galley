@@ -1,0 +1,124 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join, posix, relative, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { configFolder } from "./config-folder.js";
+
+/** Which Confluence page a doc became. */
+export interface PageLink {
+  pageId: string;
+  spaceId: string;
+  site: string;
+  url: string;
+  /** Page version Galley wrote last. A higher one in Confluence means somebody edited the page there. */
+  version: number;
+  /** Hash of the Markdown that was fully published. Empty while a publish is unfinished. */
+  hash: string;
+}
+export type Links = Record<string, PageLink>;
+
+const LOCK_ATTEMPTS = 100;
+const LOCK_WAIT_MS = 50;
+const STALE_LOCK_MS = 10_000;
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+
+/**
+ * Kept in the user's config folder, by absolute file path. It decides which page gets overwritten, so it must not sit
+ * among the docs, where any agent could change it.
+ */
+export class PageLinks {
+  private readonly folder = configFolder();
+  private readonly file = join(this.folder, "pages.json");
+  private readonly lock = join(this.folder, "pages.lock");
+
+  /** `root` is the real path of the docs folder. */
+  constructor(private readonly root: string) {}
+
+  /** The links of docs in this folder, by path relative to it. */
+  async all(): Promise<Links> {
+    const inside = Object.entries(await this.read()).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
+    return Object.fromEntries(inside.filter(([path]) => !path.startsWith("../")));
+  }
+
+  set(path: string, link: PageLink): Promise<void> {
+    return this.change((links) => ({ ...links, [this.key(path)]: link }));
+  }
+
+  move(from: string, to: string): Promise<void> {
+    return this.change((links) => {
+      const { [this.key(from)]: link, ...rest } = links;
+      return link ? { ...rest, [this.key(to)]: link } : links;
+    });
+  }
+
+  remove(path: string): Promise<void> {
+    const key = this.key(path);
+    return this.change((links) => {
+      const { [key]: removed, ...rest } = links;
+      return removed ? rest : links;
+    });
+  }
+
+  private key(path: string): string {
+    return join(this.root, ...path.split("/"));
+  }
+
+  private async read(): Promise<Links> {
+    try {
+      const data: unknown = JSON.parse(await readFile(this.file, "utf8"));
+      return typeof data === "object" && data !== null ? (data as Links) : {};
+    } catch (error: unknown) {
+      if (hasCode(error, "ENOENT")) return {};
+      // Treating a damaged file as empty would publish every doc a second time.
+      throw new Error(`Could not read ${this.file}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async change(update: (links: Links) => Links): Promise<void> {
+    await mkdir(this.folder, { recursive: true, mode: 0o700 });
+    await this.acquire();
+    try {
+      const before = await this.read();
+      const after = update(before);
+      if (after === before) return;
+      const temporary = join(this.folder, `.pages-${randomUUID()}.tmp`);
+      await writeFile(temporary, `${JSON.stringify(after, null, 2)}\n`, { mode: 0o600 });
+      await rename(temporary, this.file);
+    } finally {
+      await rm(this.lock, { recursive: true, force: true });
+    }
+  }
+
+  /** The app and the command line can publish at the same time. Creating a folder is an atomic lock on every system. */
+  private async acquire(): Promise<void> {
+    for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
+      try {
+        await mkdir(this.lock);
+        return;
+      } catch (error: unknown) {
+        if (!hasCode(error, "EEXIST")) throw error;
+      }
+      const age = await stat(this.lock).then((info) => Date.now() - info.mtimeMs, () => 0);
+      if (age > STALE_LOCK_MS) await rm(this.lock, { recursive: true, force: true });
+      else await sleep(LOCK_WAIT_MS);
+    }
+    throw new Error(`Another Galley is holding ${this.lock}. Close it, or delete that folder if none is running.`);
+  }
+}
+
+/**
+ * Folders mirror the page tree: `plans.md` or `plans/index.md` is the parent page of everything in `plans/`.
+ * Returns the nearest one that is already published.
+ */
+export function findParent(path: string, links: Links): { path: string; link: PageLink } | null {
+  for (let folder = posix.dirname(path); folder !== "."; folder = posix.dirname(folder)) {
+    for (const candidate of [`${folder}.md`, `${folder}/index.md`]) {
+      const link = links[candidate];
+      if (link && candidate !== path) return { path: candidate, link };
+    }
+  }
+  return null;
+}

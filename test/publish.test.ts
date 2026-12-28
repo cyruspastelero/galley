@@ -1,0 +1,149 @@
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { type AdfNode, htmlToAdf } from "../src/confluence/adf.js";
+import { ConfluenceClient, parseSite } from "../src/confluence/client.js";
+import { PageLinks } from "../src/confluence/links.js";
+import { Publisher, type PublishRequest, type PublishResult } from "../src/confluence/publish.js";
+import { DocStore } from "../src/server/store.js";
+import { startFakeConfluence } from "./fake-confluence.js";
+
+const require = createRequire(import.meta.url);
+const Ajv = (require("ajv-draft-04") as { default: new (options: object) => { compile(schema: unknown): ((data: unknown) => boolean) & { errors?: unknown } } }).default;
+const isValidAdf = new Ajv({ strict: false }).compile(require("@atlaskit/adf-schema/dist/json-schema/v1/full.json"));
+
+const PNG = new Uint8Array(Buffer.from("89504e470d0a1a0a", "hex"));
+let root: string;
+let fake: Awaited<ReturnType<typeof startFakeConfluence>>;
+let publisher: Publisher;
+let links: PageLinks;
+
+// The first call loads Atlassian's whole schema package, which takes seconds on a busy machine.
+beforeAll(() => void htmlToAdf("<p>warm up</p>"), 60_000);
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "galley-publish-"));
+  await cp("examples/handbook", root, { recursive: true });
+  fake = await startFakeConfluence();
+  const client = new ConfluenceClient({ site: "acme.atlassian.net", email: "sam@example.com", token: "secret-token" }, fake.url);
+  const store = await DocStore.open(root);
+  links = new PageLinks(store.root);
+  publisher = new Publisher(client, await client.me(), "acme.atlassian.net", store, links);
+});
+afterEach(async () => {
+  await fake.close();
+  await rm(root, { recursive: true });
+});
+
+const publish = (path: string, options: Partial<PublishRequest> = {}): Promise<PublishResult> =>
+  publisher.publish({ path, spaceId: "7", parentId: null, pictures: new Map(), overwrite: false, baseHash: null, ...options });
+const find = (nodes: AdfNode[], type: string): AdfNode[] =>
+  nodes.flatMap((node) => [...(node.type === type ? [node] : []), ...find(node.content ?? [], type)]);
+const only = () => [...fake.pages.values()][0]!;
+
+describe("publishing", () => {
+  it("creates the page as the connected person, with a body Atlassian's schema accepts", async () => {
+    const result = await publish("plans/instant-refunds.md", { pictures: new Map([[1, PNG]]) });
+    expect(result).toMatchObject({ created: true, isAuthor: true, personName: "Sam Reyes", title: "Instant refunds" });
+    expect(result.url).toBe("https://acme.atlassian.net/wiki/spaces/ENG/pages/100");
+    expect(isValidAdf(only().body), JSON.stringify(isValidAdf.errors)).toBe(true);
+    expect(new Set(fake.requests.map((request) => request.authorization))).toEqual(
+      new Set([`Basic ${Buffer.from("sam@example.com:secret-token").toString("base64")}`]),
+    );
+    for (const [type, amount] of [["panel", 2], ["status", 5], ["taskItem", 6], ["table", 1], ["expand", 1], ["decisionItem", 1]] as const) {
+      expect(find(only().body.content, type), type).toHaveLength(amount);
+    }
+  });
+
+  it.each(["runbooks/refund-timeouts.md", "decisions/partial-refunds.md"])("sends a valid body for %s", async (path) => {
+    await publish(path);
+    expect(isValidAdf(only().body), JSON.stringify(isValidAdf.errors)).toBe(true);
+  });
+
+  it("puts uploaded diagrams and pictures where their markers were", async () => {
+    await publish("plans/instant-refunds.md", { pictures: new Map([[1, PNG]]) });
+    expect(fake.attachments.get("100")).toEqual(["diagram-1.png"]);
+    expect(find(only().body.content, "media")[0]?.attrs).toMatchObject({ id: "file-diagram-1.png", collection: "contentId-100" });
+    expect(JSON.stringify(only().body)).not.toContain("galley.invalid");
+  });
+
+  it("keeps a marker and warns when a diagram was not drawn", async () => {
+    const { notes } = await publish("plans/instant-refunds.md");
+    expect(notes.map((note) => note.message).join()).toContain("[Diagram 1] was not uploaded");
+    expect(JSON.stringify(only().body)).toContain('"text":"[Diagram 1]","marks":[{"type":"strong"}]');
+  });
+
+  it("updates the same page the second time", async () => {
+    await publish("decisions/partial-refunds.md");
+    await writeFile(join(root, "decisions/partial-refunds.md"), "# New title\n\nShorter.");
+    expect((await publish("decisions/partial-refunds.md", { spaceId: null })).created).toBe(false);
+    expect(fake.pages.size).toBe(1);
+    expect(only()).toMatchObject({ title: "New title", version: 2 });
+  });
+
+  it("does not overwrite an edit made in Confluence unless told to", async () => {
+    await publish("decisions/partial-refunds.md");
+    fake.pages.set("100", { ...only(), version: 5, title: "Edited there" });
+    await expect(publish("decisions/partial-refunds.md")).rejects.toMatchObject({ code: "edited-in-confluence" });
+    expect(only().title).toBe("Edited there");
+    await publish("decisions/partial-refunds.md", { overwrite: true });
+    expect(only().version).toBe(6);
+  });
+
+  it("makes one page when the button is pressed twice", async () => {
+    const results = await Promise.allSettled([publish("decisions/partial-refunds.md"), publish("decisions/partial-refunds.md")]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(fake.pages.size).toBe(1);
+  });
+
+  it("nests pages like folders and links to docs already published", async () => {
+    await writeFile(join(root, "decisions.md"), "# Decisions");
+    await publish("decisions.md");
+    await publish("decisions/partial-refunds.md", { spaceId: null });
+    expect(fake.pages.get("101")?.parentId).toBe("100");
+    await publish("plans/instant-refunds.md");
+    expect(JSON.stringify(fake.pages.get("102")?.body)).toContain("https://acme.atlassian.net/wiki/spaces/ENG/pages/101");
+  });
+
+  it("ignores page links planted in the docs folder", async () => {
+    await publish("decisions/partial-refunds.md");
+    await mkdir(join(root, ".galley"), { recursive: true });
+    const planted = { pageId: "100", spaceId: "7", site: "acme.atlassian.net", url: "javascript:alert(1)", version: 1, hash: "" };
+    await writeFile(join(root, ".galley/confluence.json"), JSON.stringify({ "plans/instant-refunds.md": planted, "runbooks.md": planted }));
+    await publish("plans/instant-refunds.md");
+    await expect(publish("runbooks/refund-timeouts.md", { spaceId: null })).rejects.toMatchObject({ code: "needs-space" });
+    expect(fake.pages.get("100")?.title).toBe("Partial refunds use the standard route");
+  });
+
+  it("does not publish text the reader has not seen", async () => {
+    await expect(publish("decisions/partial-refunds.md", { baseHash: "older" })).rejects.toMatchObject({ code: "changed-locally" });
+    expect(fake.pages.size).toBe(0);
+  });
+
+  it("keeps every link when two writers save at once", async () => {
+    const link = { pageId: "1", spaceId: "7", site: "acme.atlassian.net", url: "", version: 1, hash: "" };
+    const others = Array.from({ length: 8 }, (_, index) => new PageLinks(links["root"]).set(`${index}.md`, link));
+    await Promise.all(others);
+    expect(Object.keys(await links.all())).toHaveLength(8);
+  });
+
+  it("asks for a space the first time and writes nothing into the docs folder", async () => {
+    await expect(publish("decisions/partial-refunds.md", { spaceId: null })).rejects.toMatchObject({ code: "needs-space" });
+    await publish("decisions/partial-refunds.md");
+    expect(await readdir(root)).not.toContain(".galley");
+    const config = join(process.env["XDG_CONFIG_HOME"] ?? "", "galley/pages.json");
+    expect(await readFile(config, "utf8")).not.toContain("secret-token");
+  });
+});
+
+describe("connecting", () => {
+  it("only accepts Atlassian's own addresses", () => {
+    expect(parseSite("acme")).toBe("acme.atlassian.net");
+    expect(parseSite("https://acme.atlassian.net/wiki/spaces/ENG")).toBe("acme.atlassian.net");
+    for (const site of ["evil.example", "acme.atlassian.net.evil.example", "https://evil.example/acme.atlassian.net", "http://acme.atlassian.net", ""]) {
+      expect(parseSite(site), site).toBeNull();
+    }
+  });
+});

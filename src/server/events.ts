@@ -1,0 +1,58 @@
+import type { ServerResponse } from "node:http";
+import { relative, sep } from "node:path";
+import { type FSWatcher, watch } from "chokidar";
+import type { DocEvent } from "../core/types.js";
+import { SECURITY_HEADERS } from "./http.js";
+import { isDocPath } from "./store.js";
+
+const HEARTBEAT_MS = 25_000;
+
+/** Watches the folder and tells every open page what changed. */
+export class DocEvents {
+  private readonly clients = new Set<ServerResponse>();
+  private readonly heartbeat = setInterval(() => this.broadcast(": keep-alive\n\n"), HEARTBEAT_MS);
+
+  private constructor(private readonly watcher: FSWatcher) {
+    this.heartbeat.unref();
+  }
+
+  static async start(root: string): Promise<DocEvents> {
+    const toPath = (file: string): string => relative(root, file).split(sep).join("/");
+    const watcher = watch(root, {
+      ignoreInitial: true,
+      followSymlinks: false,
+      ignored: (file) => toPath(file).split("/").some((part) => part === "node_modules" || (part.startsWith(".") && part !== "..")),
+      awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
+    });
+    const events = new DocEvents(watcher);
+    const forward = (type: DocEvent["type"]) => (file: string) => {
+      const path = toPath(file);
+      if (isDocPath(path)) events.send({ type, path });
+    };
+    watcher.on("add", forward("added")).on("change", forward("changed")).on("unlink", forward("removed"));
+    watcher.on("error", (error) => process.stderr.write(`galley: watching the folder failed: ${String(error)}\n`));
+    await new Promise<void>((resolve) => watcher.once("ready", resolve));
+    return events;
+  }
+
+  subscribe(response: ServerResponse): void {
+    response.writeHead(200, { ...SECURITY_HEADERS, "content-type": "text/event-stream", "cache-control": "no-store" });
+    response.write("retry: 1000\n\n");
+    this.clients.add(response);
+    response.on("close", () => this.clients.delete(response));
+  }
+
+  async close(): Promise<void> {
+    clearInterval(this.heartbeat);
+    for (const client of this.clients) client.end();
+    await this.watcher.close();
+  }
+
+  private send(event: DocEvent): void {
+    this.broadcast(`data: ${JSON.stringify(event)}\n\n`);
+  }
+
+  private broadcast(message: string): void {
+    for (const client of this.clients) client.write(message);
+  }
+}

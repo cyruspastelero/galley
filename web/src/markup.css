@@ -1,0 +1,100 @@
+article {
+  --blue: light-dark(oklch(43% 0.136 252), oklch(82% 0.09 252));
+  --green: light-dark(oklch(41% 0.105 157), oklch(84% 0.111 157));
+  --yellow: light-dark(oklch(42% 0.091 70), oklch(88% 0.124 84));
+  --red: light-dark(oklch(44% 0.15 26), oklch(81% 0.108 26));
+  --purple: light-dark(oklch(43% 0.13 300), oklch(83% 0.1 300));
+  --tone: var(--muted);
+}
+.status,
+.panel {
+  --tone: var(--muted);
+  --tint: var(--tone);
+}
+.status-green,
+.panel-success {
+  --tone: var(--green);
+}
+.status-yellow,
+.panel-warning {
+  --tone: var(--yellow);
+  --tint: oklch(82% 0.16 88);
+}
+.status-red,
+.panel-error {
+  --tone: var(--red);
+}
+.status-blue,
+.panel-info {
+  --tone: var(--blue);
+}
+.status-purple,
+.panel-note {
+  --tone: var(--purple);
+}
+.status,
+.date {
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: 1px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--tint) 13%, var(--page));
+  color: var(--tone);
+  font-size: 12px;
+  padding: 1px 7px;
+  line-height: 1.65;
+}
+.date {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 450;
+  background: var(--hover);
+  font-variant-numeric: tabular-nums;
+}
+.panel,
+.decision {
+  position: relative;
+  padding: 14px 18px 14px 48px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--tint) 11%, var(--page));
+}
+.panel::before,
+.decision::before {
+  content: "i";
+  width: 16px;
+  height: 16px;
+  position: absolute;
+  top: 18px;
+  left: 16px;
+  display: grid;
+  place-content: center;
+  color: var(--tone);
+  font: 700 13px/1 system-ui;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+.panel-success::before {
+  content: "✓";
+}
+.panel-note::before {
+  content: "✦";
+  border: 0;
+  font-size: 20px;
+}
+.panel-warning::before {
+  content: "!";
+}
+.panel-error::before {
+  content: "×";
+}
+.decision {
+  --tone: var(--action);
+  background: none;
+  border: 1px solid var(--rule);
+}
+.decision::before {
+  content: "↳";
+  border: none;
+  font-size: 22px;
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" font-family="system-ui, sans-serif" font-size="15">
+  <rect width="960" height="360" fill="#fff"/>
+  <g stroke="#dfe3e8"><path d="M70 60H920M70 140H920M70 220H920M70 300H920"/></g>
+  <g fill="#59636e"><text x="22" y="65">6%</text><text x="22" y="145">4%</text><text x="22" y="225">2%</text><text x="22" y="305">0%</text><text x="70" y="335">14:00</text><text x="345" y="335">14:20</text><text x="620" y="335">14:40</text><text x="880" y="335">15:00</text></g>
+  <path d="M70 220H920" stroke="#c0362c" stroke-dasharray="6 6"/><text x="800" y="211" fill="#a82c23">Alert at 2%</text>
+  <path d="M70 288L140 284L210 290L280 282L340 240L400 130L460 84L520 92L580 150L640 232L710 278L780 286L850 283L920 288" fill="none" stroke="#1f5fbf" stroke-width="3" stroke-linejoin="round"/>
+</svg>
