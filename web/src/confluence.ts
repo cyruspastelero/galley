@@ -68,13 +68,13 @@ export const confluence = {
     { path, hash }: Pick<Doc, "path" | "hash">,
     pictures: Record<number, string>,
     destination?: Destination,
-    overwrite = false,
+    overwrite?: string,
   ) =>
     request("confluence/publish", publication, {
       path,
       baseHash: hash,
       pictures,
       ...destination,
-      ...(overwrite ? { overwrite: true } : {}),
+      ...(overwrite ? { overwrite } : {}),
     }),
 };

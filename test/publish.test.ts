@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type AdfNode, htmlToAdf } from "../src/confluence/adf.js";
 import { ConfluenceClient, parseSite } from "../src/confluence/client.js";
 import { PageLinks } from "../src/confluence/links.js";
-import { Publisher, type PublishRequest, type PublishResult } from "../src/confluence/publish.js";
+import { type PublishError, Publisher, type PublishRequest, type PublishResult } from "../src/confluence/publish.js";
 import { DocStore } from "../src/server/store.js";
 import { startFakeConfluence } from "./fake-confluence.js";
 
@@ -38,7 +38,15 @@ afterEach(async () => {
 });
 
 const publish = (path: string, options: Partial<PublishRequest> = {}): Promise<PublishResult> =>
-  publisher.publish({ path, spaceId: "7", parentId: null, pageId: null, pictures: new Map(), overwrite: false, baseHash: null, ...options });
+  publisher.publish({ path, spaceId: "7", parentId: null, pageId: null, pictures: new Map(), overwrite: null, baseHash: null, ...options });
+/** Publishes, reads what it asks, and agrees to exactly that. */
+const approve = async (path: string, options: Partial<PublishRequest> = {}): Promise<PublishResult> =>
+  publish(path, { ...options, overwrite: await approvalFor(path, options) });
+const approvalFor = (path: string, options: Partial<PublishRequest> = {}): Promise<string> =>
+  publish(path, options).then(
+    () => Promise.reject(new Error("It did not ask.")),
+    (error: unknown) => (error as PublishError).approval,
+  );
 const find = (nodes: AdfNode[], type: string): AdfNode[] =>
   nodes.flatMap((node) => [...(node.type === type ? [node] : []), ...find(node.content ?? [], type)]);
 const only = () => [...fake.pages.values()][0]!;
@@ -88,7 +96,7 @@ describe("publishing", () => {
     fake.pages.set("100", { ...only(), version: 5, title: "Edited there" });
     await expect(publish("decisions/partial-refunds.md")).rejects.toMatchObject({ code: "edited-in-confluence" });
     expect(only().title).toBe("Edited there");
-    await publish("decisions/partial-refunds.md", { overwrite: true });
+    await approve("decisions/partial-refunds.md");
     expect(only().version).toBe(6);
   });
 
@@ -153,10 +161,41 @@ describe("a doc whose page is already in Confluence", () => {
 
   it("updates that page once the reader agrees, and remembers it", async () => {
     existing();
-    expect(await publish(DOC, { overwrite: true })).toMatchObject({ created: false });
+    expect(await approve(DOC)).toMatchObject({ created: false });
     expect(only().version).toBe(4);
     expect((await publish(DOC, { spaceId: null })).created).toBe(false);
     expect(fake.pages.size).toBe(1);
+  });
+
+  it("asks again when the page changed after the reader agreed", async () => {
+    existing();
+    const overwrite = await approvalFor(DOC);
+    fake.pages.set("500", { ...only(), version: 4 });
+    await expect(publish(DOC, { overwrite })).rejects.toMatchObject({ code: "page-exists" });
+    expect(only().version).toBe(4);
+  });
+
+  it("does not use a yes about one page to replace another", async () => {
+    await publish(DOC);
+    fake.pages.set("100", { ...only(), version: 2 });
+    const overwrite = await approvalFor(DOC);
+    fake.pages.delete("100");
+    existing();
+    await expect(publish(DOC, { overwrite })).rejects.toMatchObject({ code: "page-exists" });
+    expect(only().version).toBe(3);
+  });
+
+  it("does not hand a doc the page of a file that used to have its name", async () => {
+    await publish(DOC);
+    await rm(join(root, DOC));
+    await links.move("plans/instant-refunds.md", DOC);
+    expect((await links.all())[DOC]).toBeUndefined();
+  });
+
+  it("keeps the page when a doc is moved onto itself", async () => {
+    await publish(DOC);
+    await links.move(DOC, DOC);
+    expect((await links.all())[DOC]?.pageId).toBe("100");
   });
 
   it("is not stopped by a page with that title in another space", async () => {
@@ -169,19 +208,19 @@ describe("a doc whose page is already in Confluence", () => {
     existing("Old name");
     const error: unknown = await publish(DOC, { spaceId: null, pageId: "500" }).catch((reason: unknown) => reason);
     expect(error).toMatchObject({ code: "page-exists", message: expect.stringContaining("Old name") as string });
-    await publish(DOC, { spaceId: null, pageId: "500", overwrite: true });
+    await approve(DOC, { spaceId: null, pageId: "500" });
     expect(only()).toMatchObject({ title: TITLE, version: 4 });
   });
 
   it("makes no page when the page it was pointed at is gone", async () => {
-    await expect(publish(DOC, { pageId: "999", overwrite: true })).rejects.toThrow("could not find");
+    await expect(publish(DOC, { pageId: "999", overwrite: "999@1" })).rejects.toThrow("could not find");
     expect(fake.pages.size).toBe(0);
   });
 
   it("never takes over the page of another doc, even when told to replace it", async () => {
     await publish(DOC);
     await writeFile(join(root, "copy.md"), `# ${TITLE}\n\nOther text.`);
-    await expect(publish("copy.md", { overwrite: true })).rejects.toMatchObject({ code: "page-taken", message: expect.stringContaining(DOC) as string });
+    await expect(publish("copy.md", { overwrite: "100@1" })).rejects.toMatchObject({ code: "page-taken", message: expect.stringContaining(DOC) as string });
     expect(only().version).toBe(1);
   });
 
@@ -189,7 +228,7 @@ describe("a doc whose page is already in Confluence", () => {
     await publish(DOC);
     await rename(join(root, DOC), join(root, "moved.md"));
     await expect(publish("moved.md")).rejects.toMatchObject({ code: "page-exists" });
-    expect((await publish("moved.md", { overwrite: true })).created).toBe(false);
+    expect((await approve("moved.md")).created).toBe(false);
     expect(fake.pages.size).toBe(1);
   });
 });

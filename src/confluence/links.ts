@@ -52,9 +52,12 @@ export class PageLinks {
   }
 
   move(from: string, to: string): Promise<void> {
+    if (from === to) return Promise.resolve();
     return this.change((links) => {
-      const { [this.key(from)]: link, ...rest } = links;
-      return link ? { ...rest, [this.key(to)]: link } : links;
+      // A link left behind by an earlier file with this name must not hand its page to the doc that moves in.
+      const { [this.key(from)]: link, [this.key(to)]: stale, ...rest } = links;
+      if (link) return { ...rest, [this.key(to)]: link };
+      return stale ? rest : links;
     });
   }
 

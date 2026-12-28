@@ -58,7 +58,7 @@ interface PublishFlags {
   space: string | undefined;
   parent: string | undefined;
   page: string | undefined;
-  overwrite: boolean;
+  overwrite: string | undefined;
   isJson: boolean;
 }
 
@@ -74,7 +74,7 @@ export async function publish(file: string, flags: PublishFlags): Promise<void> 
     pageId: flags.page === undefined ? null : pageIdOf(flags.page, site),
     baseHash: null,
     pictures: new Map(),
-    overwrite: flags.overwrite,
+    overwrite: flags.overwrite ?? null,
   });
   if (flags.isJson) return printJson(result);
   print(`${result.created ? "Created" : "Updated"} "${result.title}" as ${result.personName}: ${result.url}`);

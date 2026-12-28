@@ -78,11 +78,11 @@ test("publishing uses the suggested parent and reports an undrawable diagram", a
 
 test("an edited page requires a second explicit click before overwrite", async () => {
   await openExistingPage();
-  const attempts: boolean[] = [];
+  const attempts: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.endsWith("/publish")) {
       const data = JSON.parse(String(init?.body));
-      attempts.push(data.overwrite === true);
+      attempts.push(data.overwrite);
     }
     return transport(url, init);
   });
@@ -90,11 +90,11 @@ test("an edited page requires a second explicit click before overwrite", async (
   const update = await waitFor(() => panelButton("Update page"));
   update.click();
   const replace = await waitFor(() => panelButton("Replace it with this version"));
-  expect(attempts).toEqual([false]);
+  expect(attempts).toEqual([undefined]);
   expect(document.querySelector(".publish a")?.textContent).toContain("Open the page");
   replace.click();
   await waitFor(() => expect(document.querySelector(".publish")?.textContent).toContain("Page updated"));
-  expect(attempts).toEqual([false, true]);
+  expect(attempts).toEqual([undefined, "100@2"]);
   button("Close publish panel").click();
 });
 
@@ -106,7 +106,7 @@ test("a page that already exists is updated only after a second click, in the sp
     const data = JSON.parse(String(init?.body));
     sent.push(data);
     if (data.overwrite) return transport(url, init);
-    const body = { code: "page-exists", url: "https://example.atlassian.net/wiki/pages/9", error: "Already there." };
+    const body = { code: "page-exists", url: "https://example.atlassian.net/wiki/pages/9", error: "Already there.", approval: "9@3" };
     return Response.json(body, { status: 409 });
   });
   location.hash = "#/README.md";
@@ -121,7 +121,7 @@ test("a page that already exists is updated only after a second click, in the sp
   panelButton("Create page").click();
   (await waitFor(() => panelButton("Replace it with this version"))).click();
   await waitFor(() => expect(document.querySelector(".publish [role=status]")?.textContent).toMatch(/Page (created|updated)/));
-  expect(sent.map((data) => data.overwrite === true)).toEqual([false, false, true]);
+  expect(sent.map((data) => data.overwrite)).toEqual([undefined, undefined, "9@3"]);
   expect(sent[2]?.spaceId).toBe(sent[0]?.spaceId);
   button("Close publish panel").click();
 });

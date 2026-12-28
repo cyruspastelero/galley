@@ -79,7 +79,7 @@ export function sendError(response: ServerResponse, error: unknown): void {
   if (error instanceof StoreError) {
     return sendJson(response, STATUS[error.code], { error: error.message, ...(error.current ? { current: error.current } : {}) });
   }
-  if (error instanceof PublishError) return sendJson(response, 409, { error: error.message, code: error.code, url: error.url });
+  if (error instanceof PublishError) return sendJson(response, 409, { error: error.message, code: error.code, url: error.url, ...(error.approval ? { approval: error.approval } : {}) });
   if (error instanceof ConfluenceError) return sendJson(response, 502, { error: error.message, code: "confluence" });
   if (error instanceof SettingsError) return sendJson(response, 400, { error: error.message });
   process.stderr.write(`galley: request failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);

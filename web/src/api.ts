@@ -81,6 +81,7 @@ export class RequestError extends Error {
     message: string,
     readonly code?: string,
     readonly url?: string,
+    readonly approval?: string,
   ) {
     super(message);
   }
@@ -104,6 +105,7 @@ export async function request<T>(url: string, check: Check<T>, body?: object, me
       shape({ error: string })(data) ? data.error : "Request failed. Try again.",
       shape({ code: string })(data) ? data.code : undefined,
       shape({ url: string })(data) ? data.url : undefined,
+      shape({ approval: string })(data) ? data.approval : undefined,
     );
   }
   if (!check(data)) throw new Error("Unexpected server response. Check the Galley version.");

@@ -73,7 +73,7 @@ export class ConfluenceRoutes {
       pageId: null,
       baseHash: requireString(body, "baseHash"),
       pictures: parsePictures(body["pictures"]),
-      overwrite: body["overwrite"] === true,
+      overwrite: optional("overwrite"),
     });
     sendJson(response, 200, result);
   }

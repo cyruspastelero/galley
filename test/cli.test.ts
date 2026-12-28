@@ -101,6 +101,7 @@ it.each([
   [["check", "none.md"], "missing"],
   [["new", "a.md"], "exists"],
   [["import"], "usage"],
+  [["publish", "a.md", "--overwrite"], "usage"],
   [["list", "--nope"], "usage"],
 ])("answers %j with the code %s", async (args, code) => {
   await writeFile(join(root, "a.md"), "# A\n");
@@ -114,6 +115,6 @@ it("does not let text from a page control the terminal", () => {
 });
 
 it("passes on why Confluence was left alone, with the page to look at", () => {
-  const error = new PublishError("would-lose-content", "jira macro", "https://acme.atlassian.net/wiki/x");
-  expect(describeError(error)).toEqual({ code: "would-lose-content", message: "jira macro", url: "https://acme.atlassian.net/wiki/x" });
+  const error = new PublishError("would-lose-content", "jira macro", "https://acme.atlassian.net/wiki/x", "9@4");
+  expect(describeError(error)).toEqual({ code: "would-lose-content", message: "jira macro", url: "https://acme.atlassian.net/wiki/x", approval: "9@4" });
 });

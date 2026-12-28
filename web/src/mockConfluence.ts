@@ -42,9 +42,9 @@ function publish(data: Record<string, unknown>, files: Map<string, Doc>, respons
     response.statusCode = 400;
     return { error: "Check the file and connection." };
   }
-  if (previous && edited.has(path) && data.overwrite !== true) {
+  if (previous && edited.has(path) && data.overwrite !== "100@2") {
     response.statusCode = 409;
-    return { code: "edited-in-confluence", url: previous.url, error: "Page changed." };
+    return { code: "edited-in-confluence", url: previous.url, approval: "100@2", error: "Page changed." };
   }
   if (!previous && !data.spaceId) {
     response.statusCode = 409;

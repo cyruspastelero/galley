@@ -67,5 +67,6 @@ prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 | \`page-taken\` | Another doc owns that page. Ask the reader for another title |
 | \`exists\`, \`missing\`, \`invalid\` | Fix the path |
 
-Use \`--overwrite\` only when the reader has seen the message and says so.
+When the reader has seen the message and agrees, run it again with \`--overwrite\` and the \`approval\` from that error. It
+covers one version of one page. If the page changes first, you get a new error, and the reader decides again.
 `;

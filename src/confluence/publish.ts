@@ -22,8 +22,8 @@ export interface PublishRequest {
   pictures: ReadonlyMap<number, Uint8Array<ArrayBuffer>>;
   /** Hash of the text the reader approved. Null publishes whatever the file holds now. */
   baseHash: string | null;
-  /** Replace the page even though somebody edited it in Confluence. */
-  overwrite: boolean;
+  /** The `approval` of the error the reader agreed to. It covers one version of one page, so a later change asks again. */
+  overwrite: string | null;
 }
 export interface PublishResult {
   url: string;
@@ -48,6 +48,8 @@ export class PublishError extends Error {
       | "wrong-site",
     message: string,
     readonly url = "",
+    /** Set when the reader may agree. Send it back as `overwrite`. */
+    readonly approval = "",
   ) {
     super(message);
     this.name = "PublishError";
@@ -67,6 +69,10 @@ interface Upload {
   name: string;
   type: string;
   content: Uint8Array<ArrayBuffer>;
+}
+
+function approvalOf(page: Page): string {
+  return `${page.id}@${page.version}`;
 }
 
 /** Pictures are links to `assetLink(n)` until `placeAssets` swaps them for uploaded files. */
@@ -162,25 +168,25 @@ export class Publisher {
       const advice = request.pageId === null ? "Give this doc another title." : "Choose another page.";
       throw new PublishError("page-taken", `The page "${page.title}" belongs to ${owner}. ${advice}`, page.url);
     }
-    if (request.overwrite) return page;
+    if (request.overwrite === approvalOf(page)) return page;
     const rename = page.title === doc.title ? "" : ` and rename it to "${doc.title}"`;
     const message = `The page "${page.title}" is already in Confluence. Publishing will replace what is on it${rename}. Confluence keeps the old version in the page history.`;
-    throw new PublishError("page-exists", message, page.url);
+    throw new PublishError("page-exists", message, page.url, approvalOf(page));
   }
 
-  private async findLinked(link: PageLink | undefined, overwrite: boolean): Promise<Page | null> {
+  private async findLinked(link: PageLink | undefined, overwrite: string | null): Promise<Page | null> {
     if (!link) return null;
     if (link.site !== this.site) {
       throw new PublishError("wrong-site", `This doc was published to ${link.site}, but you are connected to ${this.site}.`, link.url);
     }
     const page = await this.client.page(link.pageId);
-    if (!page || overwrite) return page;
+    if (!page || overwrite === approvalOf(page)) return page;
     const isEdited = page.version !== link.version;
     const reasons = [
       ...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []),
       ...(link.lost?.length ? [`This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] : []),
     ];
-    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join(" "), page.url);
+    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join(" "), page.url, approvalOf(page));
     return page;
   }
 

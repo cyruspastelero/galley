@@ -163,7 +163,7 @@ async function publishSaved(
   progress: (value: string) => void,
   active: () => boolean,
   destination?: Destination,
-  overwrite = false,
+  overwrite?: string,
 ) {
   progress("Saving edits…");
   const doc = await proof.savedDocument();
@@ -196,7 +196,7 @@ const NEEDS_CONSENT = new Set(["edited-in-confluence", "would-lose-content", "pa
 function usePublisher({ proof, root, page, activation }: PanelProps) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<Publication>();
-  const [edited, setEdited] = useState<{ url: string; reason: string; destination?: Destination }>();
+  const [edited, setEdited] = useState<{ url: string; reason: string; approval?: string; destination?: Destination }>();
   const [error, setError] = useState("");
   const [needsSpace, setNeedsSpace] = useState(false);
   const active = useRef(true);
@@ -213,7 +213,7 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
   function fail(reason: unknown, destination?: Destination) {
     if (reason instanceof RequestError) {
       if (reason.code && NEEDS_CONSENT.has(reason.code) && pageUrl(reason.url)) {
-        setEdited({ url: reason.url, reason: reason.message, destination });
+        setEdited({ url: reason.url, reason: reason.message, approval: reason.approval, destination });
         return;
       }
       if (reason.code === "needs-space") setNeedsSpace(true);
@@ -225,7 +225,7 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
     setError(message(reason));
   }
 
-  async function publish(destination?: Destination, overwrite = false) {
+  async function publish(destination?: Destination, overwrite?: string) {
     setError("");
     setEdited(undefined);
     try {
@@ -279,7 +279,7 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
               <a href={edited.url} target="_blank" rel="noreferrer">
                 Open the page <ExternalLink />
               </a>
-              <button className="danger" onClick={() => publish(edited.destination, true)}>
+              <button className="danger" onClick={() => publish(edited.destination, edited.approval)}>
                 Replace it with this version
               </button>
               <button className="secondary" onClick={goBack}>

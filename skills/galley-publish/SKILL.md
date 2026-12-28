@@ -32,7 +32,10 @@ A stop means a person has to decide. Report the message and the `url`, ask the q
 | `would-lose-content` | "The page has parts the doc can't hold: … Publishing removes them. Go ahead?" |
 | `page-taken` | "Another doc owns that page. What should this one be called?" |
 
-`--overwrite` is the reader's answer to one of those questions about this page. "Publish it" at the start was not that
+When the reader says yes, add `--overwrite` with the `approval` from that error, such as `--overwrite 500@3`. If the page
+changed in the meantime you get a new error, so ask again.
+
+The approval is the reader's answer to one of those questions about this page. "Publish it" at the start was not that
 answer, because the reader didn't know about the page yet.
 
 ## Import

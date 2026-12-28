@@ -6,7 +6,7 @@ import { type AdfNode, htmlToAdf } from "../src/confluence/adf.js";
 import { ConfluenceClient } from "../src/confluence/client.js";
 import { Importer, parsePageLink } from "../src/confluence/import.js";
 import { PageLinks } from "../src/confluence/links.js";
-import { Publisher } from "../src/confluence/publish.js";
+import { type PublishError, Publisher } from "../src/confluence/publish.js";
 import { adfToMarkdown } from "../src/confluence/to-markdown.js";
 import { DocStore } from "../src/server/store.js";
 import { startFakeConfluence } from "./fake-confluence.js";
@@ -40,8 +40,12 @@ const cell = (type: string, ...content: AdfNode[]): AdfNode => ({ type, attrs: {
 const addPage = (id: string, title: string, content: AdfNode[], parentId?: string): void =>
   void fake.pages.set(id, { id, title, spaceId: "7", version: 3, body: { type: "doc", version: 1, content }, ...(parentId ? { parentId } : {}) });
 const bring = (page = "200", children = true) => importer.run(page, { folder: "", children });
-const publish = (path: string, overwrite = false) =>
+const publish = (path: string, overwrite: string | null = null) =>
   publisher.publish({ path, spaceId: null, parentId: null, pageId: null, pictures: new Map(), overwrite, baseHash: null });
+const approve = async (path: string) => {
+  const error: unknown = await publish(path).catch((reason: unknown) => reason);
+  return publish(path, (error as PublishError).approval);
+};
 
 const RICH: AdfNode[] = [
   p(text("Plain "), text("bold", "strong"), text(" both", "strong", "em"), text(" and "), text("a|b", "code"), text(". 5 * 3 < 20 & [x] {status:red:no}")),
@@ -122,7 +126,7 @@ describe("importing", () => {
     expect(item?.lost).toContain(lost);
     await expect(publish("page.md")).rejects.toMatchObject({ code: "would-lose-content", message: expect.stringContaining(lost) as string });
     expect(fake.pages.get("200")?.version).toBe(3);
-    await publish("page.md", true);
+    await approve("page.md");
     expect(fake.pages.get("200")?.version).toBe(4);
     await expect(publish("page.md")).resolves.toMatchObject({ created: false });
   });
@@ -165,7 +169,7 @@ describe("what the import review found", () => {
   it("does not replace a doc written here with the plainer copy from its page", async () => {
     const source = "---\nowner: Mara\n---\n\n# Plan\n\n<!-- private -->\n\n```mermaid\nflowchart LR\n  A --> B\n```\n";
     await writeFile(join(root, "plan.md"), source);
-    await publisher.publish({ path: "plan.md", spaceId: "7", parentId: null, pageId: null, pictures: new Map(), overwrite: false, baseHash: null });
+    await publisher.publish({ path: "plan.md", spaceId: "7", parentId: null, pageId: null, pictures: new Map(), overwrite: null, baseHash: null });
     fake.pages.get("100")!.version += 1;
     expect((await bring("100"))[0]).toMatchObject({ result: "skipped" });
     expect(await readFile(join(root, "plan.md"), "utf8")).toBe(source);
@@ -276,7 +280,7 @@ describe("a hostile page", () => {
     addPage("200", "Page", content);
     await bring();
     expect((await store.read("page.md")).assets).toEqual([]);
-    await publish("page.md", true);
+    await approve("page.md");
     expect(fake.attachments.get("200") ?? []).toEqual([]);
   });
 

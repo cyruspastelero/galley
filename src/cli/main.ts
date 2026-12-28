@@ -33,7 +33,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Connect your Confluence account (the token goes in the macOS Keychain)
   galley publish <file.md>    Create or update the Confluence page, as you
-                              --space KEY  --parent <page id>  --page <page link>  --overwrite
+                              --space KEY  --parent <page id>  --page <page link>  --overwrite <approval>
   galley import <page link>   Save a Confluence page and the pages under it as docs
                               --into <folder>  --no-children
   galley guide                Print the writing guide for an agent
@@ -128,7 +128,7 @@ async function main(): Promise<void> {
       space: { type: "string" },
       parent: { type: "string" },
       page: { type: "string" },
-      overwrite: { type: "boolean", default: false },
+      overwrite: { type: "string" },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -178,6 +178,9 @@ main().catch((error: unknown) => {
   const problem = describeError(error);
   // An agent reading JSON gets its answer in one place, whatever happens.
   if (process.argv.includes("--json")) printJson({ error: problem });
-  else process.stderr.write(`galley: ${printable(problem.message)}\n`);
+  else {
+    process.stderr.write(`galley: ${printable(problem.message)}\n`);
+    if (problem.approval) process.stderr.write(`${printable(problem.url ?? "")}\nTo go ahead, run it again with --overwrite ${problem.approval}\n`);
+  }
   process.exitCode = 1;
 });

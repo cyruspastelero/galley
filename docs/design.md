@@ -81,10 +81,10 @@ Types are in `src/core/types.ts`.
 | `POST /api/confluence/publish` `{ path, baseHash, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
 
 `pictures` maps an asset's `index` to a base64 PNG. Send one for every diagram and every SVG; other pictures are read
-from the folder. A 409 from publish carries `code`: `needs-space`, `edited-in-confluence` (with `url`; retry with
-`overwrite: true` if the reader agrees) `changed-locally` (the file is not the version in `baseHash`), `busy`
-or `wrong-site`. `page-exists` (with `url`) means an unlinked page has the same title: retry with `overwrite: true` if the
-reader agrees. `page-taken` means that page belongs to another doc in the folder, and `overwrite` does not help.
+from the folder. A 409 from publish carries `code`: `needs-space`, `edited-in-confluence` (with `url`; if the reader
+agrees, retry with the error's `approval` as `overwrite`; it covers one version of one page), `changed-locally` (the file is not the version in `baseHash`), `busy`
+or `wrong-site`. `page-exists` (with `url`) means an unlinked page has the same title: the reader
+can agree in the same way. `page-taken` means that page belongs to another doc in the folder, and `overwrite` does not help.
 
 The page body is Atlassian Document Format, made by running the clipboard HTML through `@atlaskit/adf-schema`. Copying
 and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remembers which page
