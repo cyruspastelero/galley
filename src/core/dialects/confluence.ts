@@ -45,6 +45,13 @@ export const confluence: Dialect = {
     `<ol data-node-type="decisionList" data-decision-list-local-id="${LOCAL_ID}"><li data-decision-local-id="${LOCAL_ID}" data-decision-state="DECIDED">${inner}</li></ol>`,
   expand: (title, inner, isNested) =>
     `<div data-node-type="${isNested ? "nestedExpand" : "expand"}" data-title="${escapeHtml(title)}" data-expanded="true">${inner}</div>`,
+  columns: (inners) => {
+    const width = Math.floor(10_000 / inners.length) / 100;
+    const column = (inner: string): string => `<div data-layout-column="true" data-column-width="${width}"><div data-layout-content="true">${inner}</div></div>`;
+    return `<div data-layout-section="true">${inners.map(column).join("")}</div>`;
+  },
+  macro: (macro) =>
+    `<div data-node-type="extension" data-extension-type="com.atlassian.confluence.macro.core" data-extension-key="${macro}" data-layout="default" data-parameters="${escapeHtml('{"macroParams":{}}')}"></div>`,
   taskList,
   looseCheckbox: (done) => (done ? "☑ " : "☐ "),
   table: (header, rows, columns) => {

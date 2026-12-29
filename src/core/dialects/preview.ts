@@ -15,6 +15,9 @@ export const preview: Dialect = {
   panel: (kind, inner) => `<div class="panel panel-${kind}">${inner}</div>`,
   decision: (inner) => `<div class="decision">${inner}</div>`,
   expand: (title, inner) => `<details class="expand"><summary>${escapeHtml(title)}</summary>${inner}</details>`,
+  columns: (inners) => `<div class="columns">${inners.map((inner) => `<div>${inner}</div>`).join("")}</div>`,
+  macro: (macro) =>
+    `<div class="macro">${macro === "toc" ? "Table of contents" : "Child pages"}<small>Confluence fills this in</small></div>`,
   taskList: (items) =>
     `<ul class="tasks">${items
       .map(

@@ -50,8 +50,8 @@ function escapeText(value: string): string {
   return (
     value
       .replace(/[\\`*_[\]<>~|&!]/g, "\\$&")
-      // Galley reads {status:…} and {date:…} after Markdown has removed backslashes. An empty comment keeps them apart.
-      .replace(/\{(?=(status|date):)/gi, "{<!-- -->")
+      // Galley reads {status:…}, {toc} and the like after Markdown has removed backslashes. An empty comment keeps them apart.
+      .replace(/\{(?=(status|date):|(toc|children|\/?columns|column)\})/gi, "{<!-- -->")
   );
 }
 
@@ -95,13 +95,49 @@ function decodeTitle(url: string): string {
   }
 }
 
+const CORE_MACROS = "com.atlassian.confluence.macro.core";
+const MACROS: Record<string, string> = { toc: "table of contents", children: "child page list" };
+
+/** What somebody chose for a macro. Confluence adds the rest itself. */
+export function macroSettings(attrs: Record<string, unknown>): Record<string, unknown> {
+  const { macroParams } = (attrs["parameters"] ?? {}) as { macroParams?: Record<string, unknown> };
+  return macroParams ?? {};
+}
+
+const RULES: Record<string, string> = { end: "---:", center: ":---:" };
+
+function alignmentOf({ content = [] }: AdfNode): string {
+  const [first = "", ...others] = content.map(({ marks }) => String(marks?.find(({ type }) => type === "alignment")?.attrs?.["align"] ?? ""));
+  return others.every((other) => other === first) ? first : "";
+}
+
+function withoutAlignment(node: AdfNode): AdfNode {
+  const marks = node.marks?.filter(({ type }) => type !== "alignment");
+  return marks?.length ? { ...node, marks } : { type: node.type, ...(node.attrs ? { attrs: node.attrs } : {}), ...(node.content ? { content: node.content } : {}) };
+}
+
+/** Markdown aligns whole columns, so only a column whose cells all agree can keep its alignment. */
+function columnAlignments(rows: AdfNode[]): { columns: string[]; kept: ReadonlySet<AdfNode> } {
+  const cells = rows.map(({ content = [] }) => content);
+  const width = Math.max(0, ...cells.map((row) => row.length));
+  const columns = Array.from({ length: width }, (_, column) => {
+    const [first = "", ...others] = cells.map((row) => (row[column] ? alignmentOf(row[column]) : ""));
+    return others.every((other) => other === first) ? first : "";
+  });
+  return { columns, kept: new Set(cells.flatMap((row) => row.filter((_, column) => columns[column]))) };
+}
+
 class Writer {
   readonly lost = new Set<string>();
   private isInTable = false;
+  private keepsAlignment: (cell: AdfNode) => boolean = () => false;
+  /** 1 while writing top-level blocks, and in columns. */
+  private depth = 0;
 
   constructor(private readonly targets: MarkdownTargets) {}
 
   blocks(nodes: AdfNode[]): string {
+    this.depth += 1;
     let text = "";
     let previous = "";
     for (const node of nodes) {
@@ -112,6 +148,7 @@ class Writer {
       text += (text ? gap : "") + block;
       previous = node.type;
     }
+    this.depth -= 1;
     return text;
   }
 
@@ -149,9 +186,33 @@ class Writer {
         return this.blocks(content);
       case "media":
         return this.picture(node);
+      case "extension":
+        return this.macro(node);
+      case "layoutSection":
+        return this.columns(node);
       default:
         return this.unknown(node);
     }
+  }
+
+  /** Galley writes these at the top level and in columns, which is all `{toc}` works in. */
+  private macro(node: AdfNode): string {
+    const { extensionType, extensionKey } = node.attrs ?? {};
+    const name = extensionType === CORE_MACROS ? MACROS[String(extensionKey)] : undefined;
+    if (!name || this.depth > 1) return this.unknown(node);
+    if (Object.keys(macroSettings(node.attrs ?? {})).length) this.lost.add(`${name} settings`);
+    return `{${String(extensionKey)}}`;
+  }
+
+  private columns(node: AdfNode): string {
+    const columns = node.content ?? [];
+    if (columns.length < 2 || columns.length > 3 || this.depth > 1) return this.unknown(node);
+    const widths = columns.map(({ attrs }) => Number(attrs?.["width"]) || 0);
+    if (Math.max(...widths) - Math.min(...widths) > 1) this.lost.add("column widths");
+    this.depth -= 1;
+    const parts = columns.map(({ content = [] }) => this.blocks(content));
+    this.depth += 1;
+    return `{columns}\n\n${parts.join("\n\n{column}\n\n")}\n\n{/columns}`;
   }
 
   private unknown({ type, attrs = {}, content = [] }: AdfNode): string {
@@ -192,6 +253,8 @@ class Writer {
 
   private table(rows: AdfNode[]): string {
     this.isInTable = true;
+    const aligned = columnAlignments(rows);
+    this.keepsAlignment = (cell) => aligned.kept.has(cell);
     const cells = rows.map((row) => (row.content ?? []).map((cell) => this.cell(cell)));
     this.isInTable = false;
     const width = Math.max(1, ...cells.map((row) => row.length));
@@ -201,11 +264,12 @@ class Writer {
       cells.unshift([]);
     }
     const line = (row: string[]): string => `| ${Array.from({ length: width }, (_, column) => row[column] ?? "").join(" | ")} |`;
-    return [line(cells[0] ?? []), `|${"---|".repeat(width)}`, ...cells.slice(1).map(line)].join("\n");
+    return [line(cells[0] ?? []), `|${Array.from({ length: width }, (_, column) => `${RULES[aligned.columns[column] ?? ""] ?? "---"}|`).join("")}`, ...cells.slice(1).map(line)].join("\n");
   }
 
   /** A Markdown cell holds one line, so paragraphs and list items are joined with line breaks. */
-  private cell({ content = [] }: AdfNode): string {
+  private cell(cell: AdfNode): string {
+    const content = this.keepsAlignment(cell) ? (cell.content ?? []).map(withoutAlignment) : (cell.content ?? []);
     if (content.length > 1 || content.some((node) => node.type !== "paragraph" && node.type !== "mediaSingle")) {
       this.lost.add("lists or several paragraphs in table cells");
     }

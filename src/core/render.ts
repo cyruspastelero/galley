@@ -1,8 +1,8 @@
 import type { FootnoteDefinition, List, ListItem, PhrasingContent, Table } from "mdast";
 import { toString } from "mdast-util-to-string";
-import type { Dialect, StatusColor, TaskItem } from "./dialect.js";
+import type { Dialect, Macro, StatusColor, TaskItem } from "./dialect.js";
 import { classifyLink, encodePath, escapeHtml, slugify } from "./html.js";
-import { type FlowNode, type ParsedDoc, recogniseAll, type References } from "./parse.js";
+import { type FlowNode, markerIn, type ParsedDoc, recogniseAll, type References } from "./parse.js";
 import { cellText, columnWidths } from "./table-width.js";
 import type { Asset, Heading, Note } from "./types.js";
 
@@ -19,17 +19,27 @@ export interface Rendered {
 interface Place {
   /** Inside a panel, list, quote, table or another expand, where only the nested kind of expand is allowed. */
   isNested: boolean;
+  /** Inside a column, which is narrower than the page. */
+  isInColumn?: boolean;
   line: number;
 }
 
 const MOST_COLUMNS = 7;
 const INLINE_TOKEN = /\{status:(?:(neutral|purple|blue|red|yellow|green):)?([^{}\n]+)\}|\{date:(\d{4}-\d{2}-\d{2})\}/gi;
+const MACROS: Record<Macro, string> = { toc: "table of contents", children: "list of child pages" };
+/** Words in braces that only mean something alone on a line. */
+const BLOCK_MARKER = /\{(?:toc|children|\/?columns|column)\}/gi;
 const PAIRED_TAGS = new Set(["kbd", "sub", "sup", "u"]);
 
 export function renderDoc(doc: ParsedDoc, docPath: string, dialect: Dialect): Rendered {
   const renderer = new Renderer(doc.references, docPath, dialect);
   const blocks = doc.blocks.map(({ node, line }) => renderer.flow([node], { isNested: false, line }));
   return { blocks, footnotes: renderer.footnoteList(), headings: renderer.headings, assets: renderer.assets, notes: renderer.notes };
+}
+
+function misplaced(marker: string): string {
+  const where = `"${marker}" is shown as text. Put it alone on a line with blank lines around it, outside lists, tables, panels and expands.`;
+  return marker.includes("column") ? `${where} Columns need {columns}, one or two {column} lines and {/columns}.` : where;
 }
 
 function isRealDate(iso: string): boolean {
@@ -76,8 +86,11 @@ class Renderer {
 
   private block(node: FlowNode, place: Place): string {
     switch (node.type) {
-      case "paragraph":
+      case "paragraph": {
+        const marker = place.isNested ? null : markerIn(node);
+        if (marker === "toc" || marker === "children") return this.macro(marker, place);
         return this.dialect.paragraph(this.inline(node.children, place));
+      }
       case "heading": {
         const text = toString(node);
         const slug = slugify(text, this.slugs);
@@ -100,6 +113,8 @@ class Renderer {
         return this.dialect.decision(this.lines(node.children, place));
       case "expand":
         return this.dialect.expand(node.title, this.nested(node.children, place) || "<p></p>", place.isNested);
+      case "columns":
+        return this.dialect.columns(node.columns.map((column) => this.flow(column, { ...place, isInColumn: true }) || "<p></p>"));
       case "footnoteDefinition":
         this.footnotes.set(node.identifier, node);
         return "";
@@ -108,6 +123,12 @@ class Renderer {
       default:
         return "";
     }
+  }
+
+  private macro(macro: Macro, place: Place): string {
+    const html = this.dialect.macro(macro);
+    if (!html) this.note("info", `The ${MACROS[macro]} only works in Confluence, so it is left out here.`, place);
+    return html;
   }
 
   private rawHtml(value: string, place: Place): string {
@@ -197,7 +218,7 @@ class Renderer {
     if (width > MOST_COLUMNS) {
       this.note("info", `This table has ${width} columns, which is hard to read on a page. Split it, or turn rows into columns.`, place);
     }
-    const columns = place.isNested ? [] : columnWidths(texts);
+    const columns = place.isNested || place.isInColumn ? [] : columnWidths(texts);
     return this.dialect.table(rows[0] ?? [], rows.slice(1).map((row) => [...row, ...pad].slice(0, width)), columns);
   }
 
@@ -260,7 +281,10 @@ class Renderer {
     }
   }
 
-  private text(value: string, place: Place): string {
+  private text(source: string, place: Place): string {
+    // Where a line wraps in the file means nothing, but Atlassian's schema would keep it as a line break.
+    const value = source.replace(/[ \t]*\n[ \t]*/g, " ");
+    for (const [marker] of value.matchAll(BLOCK_MARKER)) this.warn(misplaced(marker), place);
     let html = "";
     let end = 0;
     for (const match of value.matchAll(INLINE_TOKEN)) {

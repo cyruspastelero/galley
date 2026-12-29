@@ -1,5 +1,5 @@
 import type { AdfNode } from "./adf.js";
-import { splitEnds } from "./to-markdown.js";
+import { macroSettings, splitEnds } from "./to-markdown.js";
 
 /** Looks only: column widths, ids and similar. Losing one does not change what the page says. */
 const COSMETIC = new Set(["localId", "layout", "width", "widthType", "colwidth", "displayMode", "style", "uniqueId", "wrap", "hideLineNumbers"]);
@@ -61,6 +61,7 @@ function simplify(node: AdfNode, canonical: Canonical): AdfNode {
 }
 
 function simplifyAttrs({ type, attrs = {} }: AdfNode): Attrs {
+  if (type === "extension") return { type: attrs["extensionType"], key: attrs["extensionKey"], settings: macroSettings(attrs) };
   const kept = Object.entries(attrs).filter(
     ([name, value]) => !COSMETIC.has(name) && !name.startsWith("__") && value !== null && value !== undefined && value !== DEFAULTS[name],
   );

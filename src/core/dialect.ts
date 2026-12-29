@@ -5,6 +5,9 @@ import type { Asset } from "./types.js";
 export type StatusColor = "neutral" | "purple" | "blue" | "red" | "yellow" | "green";
 export type Align = "left" | "right" | "center" | null | undefined;
 
+/** Blocks that Confluence fills in by itself. */
+export type Macro = "toc" | "children";
+
 export interface Cell {
   html: string;
   align: Align;
@@ -27,6 +30,9 @@ export interface Dialect {
   panel(kind: PanelKind, inner: string): string;
   decision(inner: string): string;
   expand(title: string, inner: string, isNested: boolean): string;
+  columns(inners: string[]): string;
+  /** Empty when the target has nothing like it. */
+  macro(macro: Macro): string;
   taskList(items: TaskItem[]): string;
   /** An item with a checkbox inside a list that also has plain items. */
   looseCheckbox(done: boolean): string;

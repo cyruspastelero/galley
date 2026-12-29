@@ -23,8 +23,12 @@ export interface Expand {
   title: string;
   children: FlowNode[];
 }
-/** Standard Markdown blocks plus the three Galley recognises on top. */
-export type FlowNode = RootContent | BlockContent | DefinitionContent | Panel | Decision | Expand;
+export interface Columns {
+  type: "columns";
+  columns: FlowNode[][];
+}
+/** Standard Markdown blocks plus the ones Galley recognises on top. */
+export type FlowNode = RootContent | BlockContent | DefinitionContent | Panel | Decision | Expand | Columns;
 
 export interface SourceBlock {
   node: FlowNode;
@@ -122,7 +126,7 @@ function collectReferences(node: Root | FlowNode, found: References): void {
 /** Groups top-level nodes into blocks. A `<details>` run spans several nodes but is one block. */
 function toSourceBlocks(nodes: RootContent[], markdown: string, references: References): SourceBlock[] {
   const seen = new Map<string, number>();
-  return groupDetails(nodes, references)
+  return groupBlocks(nodes, references, true)
     .filter(({ node }) => node.type !== "definition")
     .map(({ node, first, last }) => {
       const source = markdown.slice(first.position?.start.offset ?? 0, last.position?.end.offset ?? 0);
@@ -139,10 +143,18 @@ interface Group {
   last: FlowNode & { position?: Root["position"] };
 }
 
-function groupDetails(nodes: FlowNode[], references: References): Group[] {
+/** Confluence allows columns only at the top level of a page. */
+function groupBlocks(nodes: FlowNode[], references: References, isTopLevel: boolean): Group[] {
   const groups: Group[] = [];
   for (let index = 0; index < nodes.length; index += 1) {
     const node = nodes[index] as FlowNode;
+    const layout = isTopLevel ? findColumns(nodes, index) : null;
+    if (layout) {
+      const columns = layout.parts.map((part) => recogniseAll(part, references));
+      groups.push({ node: { type: "columns", columns }, first: node, last: nodes[layout.end] as FlowNode });
+      index = layout.end;
+      continue;
+    }
     const end = node.type === "html" ? findDetailsEnd(nodes, index) : -1;
     if (end === -1) {
       groups.push({ node: recognise(node, references), first: node, last: node });
@@ -152,6 +164,29 @@ function groupDetails(nodes: FlowNode[], references: References): Group[] {
     index = end;
   }
   return groups;
+}
+
+/** The word in a paragraph that holds nothing but `{word}`. */
+export function markerIn(node: FlowNode): string | null {
+  const only = node.type === "paragraph" && node.children.length === 1 ? node.children[0] : undefined;
+  return only?.type === "text" ? (/^\{(\/?[a-z]+)\}$/i.exec(only.value.trim())?.[1]?.toLowerCase() ?? null) : null;
+}
+
+const MOST_LAYOUT_COLUMNS = 3;
+
+/** The blocks between `{columns}` and `{/columns}`, split at each `{column}`. Null unless that makes a layout Confluence has. */
+function findColumns(nodes: FlowNode[], start: number): { parts: FlowNode[][]; end: number } | null {
+  if (markerIn(nodes[start] as FlowNode) !== "columns") return null;
+  const parts: FlowNode[][] = [[]];
+  for (let index = start + 1; index < nodes.length; index += 1) {
+    const node = nodes[index] as FlowNode;
+    const marker = markerIn(node);
+    if (marker === "columns") return null;
+    if (marker === "/columns") return parts.length > 1 && parts.length <= MOST_LAYOUT_COLUMNS ? { parts, end: index } : null;
+    if (marker === "column") parts.push([]);
+    else parts.at(-1)?.push(node);
+  }
+  return null;
 }
 
 function countMatches(text: string, pattern: RegExp): number {
@@ -201,7 +236,7 @@ function parseInner(markdown: string, references: References): FlowNode[] {
 }
 
 export function recogniseAll(nodes: FlowNode[], references: References): FlowNode[] {
-  return groupDetails(nodes, references).map((group) => group.node);
+  return groupBlocks(nodes, references, false).map((group) => group.node);
 }
 
 function recognise(node: FlowNode, references: References): FlowNode {

@@ -65,6 +65,8 @@ const KEPT: Record<string, readonly string[]> = {
   table: ["layout", "width"],
   tableHeader: ["colwidth"],
   tableCell: ["colwidth"],
+  layoutColumn: ["width"],
+  extension: ["layout", "extensionType", "extensionKey", "parameters"],
 };
 
 function cleanAttrs({ type, attrs }: AdfNode): Record<string, unknown> | null {
@@ -97,7 +99,7 @@ export interface PlacedFile {
   isDiagram: boolean;
 }
 
-const HOLDS_PICTURES = new Set(["doc", "tableCell", "tableHeader", "listItem", "expand", "nestedExpand"]);
+const HOLDS_PICTURES = new Set(["doc", "layoutColumn", "tableCell", "tableHeader", "listItem", "expand", "nestedExpand"]);
 
 /** Swaps each marker for its uploaded picture. A marker with no upload stays as bold text. */
 export function placeAssets(doc: AdfDoc, files: ReadonlyMap<number, PlacedFile>): AdfDoc {
