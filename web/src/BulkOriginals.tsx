@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Folder, TriangleAlert } from "lucide-react";
-import { canUpdate, reviewOriginals, updateCopy, type OriginalPlan, type OriginalRow } from "./bulk-originals";
+import { Check, ChevronRight, Folder, LoaderCircle, TriangleAlert } from "lucide-react";
+import { canUpdate, reviewOriginals, updateCopy, type OriginalPlan, type OriginalProgress, type OriginalRow } from "./bulk-originals";
 import { Dialog } from "./Dialogs";
 import { message } from "./model";
 import { PageComparison } from "./PageComparison";
@@ -13,11 +13,6 @@ interface Props {
   open: (path: string) => void;
   connect: (site: string) => void;
 }
-interface Progress {
-  index: number;
-  total: number;
-  title: string;
-}
 
 function useOriginals({ root, folder }: Props) {
   const [attempt, setAttempt] = useState(0);
@@ -25,7 +20,7 @@ function useOriginals({ root, folder }: Props) {
   const [error, setError] = useState("");
   const [focus, setFocus] = useState("");
   const [selected, choose] = useState(new Set<string>());
-  const [progress, setProgress] = useState<Progress>();
+  const [progress, setProgress] = useState<OriginalProgress>();
   const [finished, finish] = useState(false);
   const [stopping, setStopping] = useState(false);
   const stop = useRef(false);
@@ -36,7 +31,7 @@ function useOriginals({ root, folder }: Props) {
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
-    void reviewOriginals(root, folder, signal, (index, total, title) => setProgress({ index, total, title })).then(
+    void reviewOriginals(root, folder, signal, setProgress).then(
       (result) => {
         if (signal.aborted) return;
         const ready = result.rows.filter(canUpdate);
@@ -45,7 +40,11 @@ function useOriginals({ root, folder }: Props) {
         setFocus(ready[0]?.path ?? result.rows[0]?.path ?? "");
         setProgress(undefined);
       },
-      (error) => { if (!signal.aborted) setError(message(error)); },
+      (error) => {
+        if (signal.aborted) return;
+        controller.abort();
+        setError(message(error));
+      },
     );
     return () => controller.abort();
   }, [attempt, root, folder]);
@@ -73,7 +72,7 @@ function useOriginals({ root, folder }: Props) {
           rows[rows.indexOf(row)] = { ...row, stopped: true };
           continue;
         }
-        setProgress({ index: index + 1, total: queue.length, title: row.title });
+        setProgress({ phase: "updating", completed: index, total: queue.length, title: row.title });
         rows[rows.indexOf(row)] = await updateCopy(root, row, signal);
         if (signal.aborted) return;
         setPlan({ ...plan, rows: [...rows] });
@@ -98,7 +97,7 @@ function useOriginals({ root, folder }: Props) {
   const ready = plan?.rows.filter(canUpdate) ?? [];
   return {
     plan, error, focus, setFocus, selected, select, progress, finished, stopping, update, checkAgain, ready,
-    writing: !!(plan && progress),
+    writing: progress?.phase === "updating",
     mixed: !!plan && multipleSpaces(plan.rows),
     toggleAll: () => choose(new Set(selected.size === ready.length ? [] : ready.map((row) => row.path))),
     halt: () => { stop.current = true; setStopping(true); },
@@ -111,15 +110,30 @@ function multipleSpaces(rows: OriginalRow[]) {
   return new Set(rows.filter(canUpdate).map(({ copy }) => copy!.source.site + "/" + copy!.source.spaceId)).size > 1;
 }
 
-function Summary({ review }: { review: Review }) {
-  const { plan, ready, progress, finished } = review;
-  if (progress) return (
-    <div className="originals-progress" role="status">
-      <progress max={progress.total} value={progress.index - 1} />
-      <span>{plan ? "Updating" : "Comparing"} {progress.index} of {progress.total} · {progress.title}</span>
+const stages = {
+  checking: "Checking local copies",
+  comparing: "Comparing with Confluence",
+  updating: "Updating originals",
+};
+
+function ReviewProgress({ progress }: { progress?: OriginalProgress }) {
+  const label = stages[progress?.phase ?? "checking"];
+  const count = progress && progress.completed + " of " + progress.total;
+  return (
+    <div className="originals-progress" role="status" data-phase={progress?.phase}>
+      <span><LoaderCircle aria-hidden="true" />{label}</span>
+      <span aria-live="off">{count}</span>
+      <progress aria-label={label} aria-valuetext={count} max={progress?.total ?? 1} value={progress?.completed} />
+      <small aria-live="off" translate={progress ? "no" : undefined} title={progress?.title}>
+        {progress ? <bdi>{progress.title}</bdi> : "Finding documents linked to Confluence…"}
+      </small>
     </div>
   );
-  if (!plan) return <span role="status">Checking local copies…</span>;
+}
+
+function Summary({ review }: { review: Review }) {
+  const { plan, ready, progress, finished } = review;
+  if (!plan || progress) return <ReviewProgress progress={progress} />;
   const blocked = plan.rows.filter((row) => row.issue).length;
   const updated = plan.rows.filter((row) => row.updated).length;
   const counts = [

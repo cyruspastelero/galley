@@ -22,14 +22,22 @@ export interface OriginalPlan {
   unchanged: number;
 }
 
-export type Progress = (index: number, total: number, title: string) => void;
+export interface OriginalProgress {
+  phase: "checking" | "comparing" | "updating";
+  completed: number;
+  total: number;
+  title: string;
+}
+
+function inFolder(folder: string, path: string) {
+  return path.startsWith(folder) && !path.includes("\\") && path.split("/").every((part) => part && part !== "." && part !== "..");
+}
 
 function validate(folder: string, { copies, problems }: FolderOriginals) {
   const paths = new Set<string>();
   const pages = new Set<string>();
   for (const { path } of [...copies, ...problems]) {
-    const outside = !path.startsWith(folder) || path.includes("\\") || path.split("/").some((part) => !part || part === "." || part === "..");
-    if (outside || paths.has(path)) throw new Error("The list of copies does not match this folder. Check again.");
+    if (!inFolder(folder, path) || paths.has(path)) throw new Error("The list of copies does not match this folder. Check again.");
     paths.add(path);
   }
   for (const { hash, source } of copies) {
@@ -74,16 +82,23 @@ async function reviewCopy(root: string, copy: OriginalCopy, accounts: Map<string
 }
 
 /** Nothing in a review writes to disk or Confluence. Only locally changed copies need a live comparison. */
-export async function reviewOriginals(root: string, folder: string, signal: AbortSignal, progress: Progress): Promise<OriginalPlan> {
+export async function reviewOriginals(
+  root: string, folder: string, signal: AbortSignal, progress: (value: OriginalProgress) => void,
+): Promise<OriginalPlan> {
   if (!root || !folder.endsWith("/") || folder === "/") throw new Error("Choose a folder in My docs.");
-  const plan = await confluence.originals(folder, signal);
+  const plan = await confluence.originals(folder, signal, ({ completed, total, path }) => {
+    signal.throwIfAborted();
+    if (!inFolder(folder, path)) throw new Error("This copy is outside the selected folder.");
+    progress({ phase: "checking", completed, total, title: path.slice(folder.length) });
+  });
+  signal.throwIfAborted();
   validate(folder, plan);
   const accounts = new Map<string, Connection>();
   const rows: OriginalRow[] = [];
   let unchanged = plan.unchanged;
   for (const [index, copy] of plan.copies.entries()) {
     signal.throwIfAborted();
-    progress(index + 1, plan.copies.length, copy.title);
+    progress({ phase: "comparing", completed: index, total: plan.copies.length, title: copy.title });
     const row = await reviewCopy(root, copy, accounts, signal);
     const diff = row.comparison;
     if (!row.issue && diff && !diff.notes.length && diff.before === diff.after && diff.beforeTitle === diff.afterTitle) {

@@ -67,7 +67,11 @@ function conflicts(links: Links, paths: string[]) {
 }
 
 /** No sign-in or network work here. A page still needs its own comparison and confirmation before an update. */
-export async function changedOriginals(store: DocStore, query: URLSearchParams) {
+export async function changedOriginals(
+  store: DocStore,
+  query: URLSearchParams,
+  checking: (completed: number, total: number, path: string) => boolean,
+) {
   const index = await scope(store, query);
   const conflict = conflicts(index.links, index.paths);
   const copies = [];
@@ -75,7 +79,8 @@ export async function changedOriginals(store: DocStore, query: URLSearchParams) 
   let unchanged = 0;
   // One file at a time keeps a large folder's Markdown and pictures out of memory between rows.
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  for (const path of index.paths) {
+  for (const [completed, path] of index.paths.entries()) {
+    if (!checking(completed, index.paths.length, path)) return;
     const link = index.links[path]!;
     const reason = conflict(link);
     if (reason || !verified(link)) {

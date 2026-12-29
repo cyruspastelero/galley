@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type PageLink, PageLinks } from "../src/confluence/links.js";
 import { Mirrors } from "../src/confluence/mirrors.js";
 import { hashText } from "../src/core/parse.js";
+import { DocStore } from "../src/server/store.js";
+import { keyOf } from "./key-of.js";
 import { type Kit, openKit, SITE } from "./mirror-kit.js";
 
 interface Copy {
@@ -31,6 +33,68 @@ const bring = async (id = "201") => {
 
 beforeEach(async () => { kit = await openKit(); });
 afterEach(() => kit.close());
+
+function stream(folder = "plans/") {
+  const server = kit.server();
+  return fetch(server.url + endpoint + "?folder=" + encodeURIComponent(folder), {
+    headers: { "x-galley": keyOf(server), accept: "application/x-ndjson" },
+  });
+}
+
+it("counts the linked local copies in this folder before returning the same review as a normal request", async () => {
+  await bring();
+  await kit.put("plans/me.md", "# Unlinked");
+  await kit.edit(refunds, "refund text", "edited here");
+  const before = kit.fake.requests.length;
+  const response = await stream();
+  expect(response.headers.get("content-type")).toContain("application/x-ndjson");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const frames = (await response.text()).trimEnd().split("\n").map((line) => JSON.parse(line));
+  expect(frames).toEqual([
+    { completed: 0, total: 2, path: payouts },
+    { completed: 1, total: 2, path: refunds },
+    (await discover()).body,
+  ]);
+  expect(kit.fake.requests).toHaveLength(before);
+});
+
+it("rejects a bad folder before starting progress and finishes a folder without linked copies", async () => {
+  await kit.put("empty/notes.md", "# Notes");
+  const invalid = await stream("../");
+  expect(invalid.status).toBe(400);
+  expect(invalid.headers.get("content-type")).toContain("application/json");
+  const empty = await stream("empty/");
+  expect(await empty.json()).toEqual({ copies: [], problems: [], unchanged: 0 });
+});
+
+it("shows a slow middle file even if the preceding copy finished immediately", async () => {
+  kit.addPage("350", "Quarterly", "quarterly summary", "201");
+  await bring();
+  const read = DocStore.prototype.readFile;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  vi.spyOn(DocStore.prototype, "readFile").mockImplementation(async function (this: DocStore, path) {
+    if (path === "plans/quarterly.md") await pending;
+    return read.call(this, path);
+  });
+  let received = "";
+  const scan = stream().then(async (response) => {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      received += value;
+    }
+  });
+  try {
+    await vi.waitFor(() => expect(received).toContain("plans/quarterly.md"), { timeout: 3000 });
+    expect(received).not.toContain(refunds);
+  } finally {
+    release();
+    await scan;
+  }
+  expect(received).toContain(refunds);
+});
 
 it("lists only changed originals beneath the requested folder, offline and in one pass over the records", async () => {
   kit.addPage("350", "Details", "old details", "202");

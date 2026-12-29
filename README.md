@@ -27,10 +27,10 @@ plain Markdown and skip the connection entirely.
 ## Get started
 
 Use [Node.js](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install [Galley 0.8.0](https://github.com/cyruspastelero/galley/releases/tag/v0.8.0) from GitHub.
+Install [Galley 0.8.1](https://github.com/cyruspastelero/galley/releases/tag/v0.8.1) from GitHub.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.8.0/galley-docs-0.8.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.8.1/galley-docs-0.8.1.tgz
 galley init ~/docs
 galley ~/docs
 ```
@@ -251,8 +251,10 @@ here that hold more than their page can, such as diagram source.
 
 1. In **My docs**, click a folder name. If the row also has a page, click the folder icon beside its title.
    The arrow expands or collapses the tree.
-2. Choose **Bulk update originals**. Galley looks for local edits in that folder and its subfolders.
-   Click a document to see the current page on the left and your proposed text on the right.
+2. Choose **Bulk update originals**. The progress bar shows how many linked copies Galley has checked
+   in that folder and its subfolders. The filename below it tells you which copy Galley is reading.
+   Galley then compares changed copies with Confluence. Click a document to see the current page on
+   the left and your proposed text on the right.
 3. Check the destination and select the pages to send. Choose **Update 2 originals** for two selected pages.
    **Stop after this page** leaves the rest unsent.
 

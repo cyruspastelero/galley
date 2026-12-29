@@ -113,8 +113,12 @@ export class RequestError extends Error {
 // The key can change when Galley restarts. A tab's folder stays the same until the tab reloads.
 let openedRoot: string | undefined;
 
-export async function request<T>(url: string, check: Check<T>, body?: object, method = "POST", signal?: AbortSignal) {
+export async function request<T>(
+  url: string, check: Check<T>, body?: object, method = "POST", signal?: AbortSignal,
+  readStream?: (response: Response) => Promise<unknown>,
+) {
   const headers: Record<string, string> = { "x-galley": accessKey() };
+  if (readStream) headers.Accept = "application/x-ndjson";
   if (openedRoot !== undefined) headers["x-galley-root"] = encodeURIComponent(openedRoot);
   const response = await fetch(
     endpoint + url,
@@ -126,7 +130,8 @@ export async function request<T>(url: string, check: Check<T>, body?: object, me
         }
       : { cache: "no-store", headers, signal },
   );
-  const data: unknown = await response.json();
+  const data: unknown = readStream && response.ok && response.headers.get("content-type")?.split(";")[0] === "application/x-ndjson"
+    ? await readStream(response) : await response.json();
   if (response.status === 409 && shape({ current: documentCheck })(data)) throw new Conflict(unlockFiles(data.current));
   if (!response.ok) {
     throw new RequestError(

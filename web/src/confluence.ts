@@ -156,6 +156,54 @@ const originals = shape<FolderOriginals>({
   problems: array(shape({ path: string, reason: string })),
   unchanged: (value): value is number => number(value) && Number.isSafeInteger(value) && value >= 0,
 });
+
+interface CopyProgress {
+  completed: number;
+  total: number;
+  path: string;
+}
+const copyProgress = shape<CopyProgress>({ completed: number, total: number, path: string });
+
+/** A local scan ends with exactly one complete plan. Never compare a partial list of copies. */
+async function readOriginals(response: Response, report: (progress: CopyProgress) => void) {
+  const interrupted = new Error("Galley couldn’t finish checking local copies. Check again.");
+  const reader = response.body?.pipeThrough(new TextDecoderStream("utf-8", { fatal: true })).getReader();
+  if (!reader) throw interrupted;
+  let pending = "";
+  let previous: CopyProgress | undefined;
+  let result: FolderOriginals | undefined;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = value.split("\n");
+      lines[0] = pending + lines[0];
+      pending = lines.pop()!;
+      for (const line of lines) {
+        if (result) throw interrupted;
+        const item: unknown = JSON.parse(line);
+        if (originals(item)) {
+          if (previous && item.copies.length + item.problems.length + item.unchanged !== previous.total) throw interrupted;
+          result = item;
+          continue;
+        }
+        if (!copyProgress(item) || !Number.isSafeInteger(item.total) || !Number.isSafeInteger(item.completed) ||
+            item.completed < 0 || item.completed >= item.total ||
+            (previous && (previous.total !== item.total || previous.completed >= item.completed))) throw interrupted;
+        previous = item;
+        report(item);
+      }
+    }
+    if (pending || !result) throw interrupted;
+    return result;
+  } catch (error) {
+    if (error !== interrupted) throw new Error(interrupted.message, { cause: error });
+    throw interrupted;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 const preview = shape<OriginalPreview>({
   ...originalLocation,
   pageId: (value): value is string => string(value) && /^\d+$/.test(value),
@@ -246,8 +294,8 @@ function query(values: Record<string, string | undefined>) {
 
 export const confluence = {
   page: (path: string) => request("confluence/page?path=" + encodeURIComponent(path), pageInfo),
-  originals: (folder: string, signal: AbortSignal) =>
-    request("confluence/originals" + query({ folder }), originals, undefined, "GET", signal),
+  originals: (folder: string, signal: AbortSignal, report: (progress: CopyProgress) => void) =>
+    request("confluence/originals" + query({ folder }), originals, undefined, "GET", signal, (response) => readOriginals(response, report)),
   linkOriginal: ({ path, hash }: Pick<Doc, "path" | "hash">, url: string, approval?: string) =>
     request(
       "confluence/original/link",

@@ -9,7 +9,7 @@ dialog.bulk-originals:has(.originals-review) {
   flex-direction: column;
   max-height: 87dvh;
 }
-.originals-summary, .originals-summary > span:first-child, .originals-progress, .originals-source,
+.originals-summary, .originals-summary > span:first-child, .originals-progress > span:first-child, .originals-source,
 .originals-problem, .originals-issue, .originals-done {
   display: flex;
   align-items: center;
@@ -33,13 +33,74 @@ dialog.bulk-originals:has(.originals-review) {
   min-width: 0;
   max-width: 100%;
 }
-.originals-progress progress {
-  width: 84px;
-  height: 6px;
-  flex-shrink: 0;
-  accent-color: var(--ink);
+.originals-progress {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 16px;
 }
-.originals-progress span, .originals-summary [translate], .originals-source [translate], .originals-list button > :is(span, small) {
+.originals-progress > span:first-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+.originals-progress .lucide {
+  color: var(--muted);
+  animation: turn .9s linear infinite;
+}
+.originals-progress progress, .originals-progress small {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.originals-progress progress {
+  height: 6px;
+  appearance: none;
+  overflow: hidden;
+  background: var(--rule);
+  border: none;
+  border-radius: 6px;
+}
+.originals-progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+.originals-progress progress::-webkit-progress-value {
+  background: var(--link);
+}
+.originals-progress progress::-moz-progress-bar {
+  background: var(--link);
+}
+.originals-progress progress:indeterminate {
+  background: linear-gradient(var(--link) 0 0) center / 30% 100% no-repeat var(--rule);
+  animation: originals-search 1.2s ease-in-out infinite alternate;
+}
+@keyframes originals-search {
+  from { background-position: left; }
+  to { background-position: right; }
+}
+.originals-progress small {
+  min-height: 16px;
+}
+.originals-progress[data-phase="checking"] small {
+  direction: rtl;
+  text-align: left;
+}
+@media (min-width: 821px) {
+  .originals-progress[data-phase="updating"] {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    margin: 0;
+    white-space: nowrap;
+  }
+  .originals-progress[data-phase="updating"] progress {
+    flex: 0 0 100px;
+  }
+  .originals-progress[data-phase="updating"] small {
+    width: auto;
+    max-width: 30vw;
+  }
+}
+.originals-summary [translate], .originals-source [translate], .originals-list button > :is(span, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

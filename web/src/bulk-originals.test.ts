@@ -104,6 +104,132 @@ function check(path: string) {
   return [...container.querySelectorAll<HTMLInputElement>("input[type=checkbox]")].find((entry) => entry.ariaLabel === "Include " + path)!;
 }
 
+function startScan() {
+  let output!: ReadableStreamDefaultController<Uint8Array>;
+  let request: RequestInit | undefined;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { output = controller; } });
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (!input.includes("confluence/originals")) return transport(input, init);
+    request = init;
+    return new Response(body, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8" } });
+  });
+  const write = (line: string) => output.enqueue(new TextEncoder().encode(line));
+  const send = (record: object) => write(JSON.stringify(record) + "\n");
+  show();
+  return { send, write, end: () => output.close(), request: () => request };
+}
+
+it("shows progress immediately, then counts checked copies and names the current file before any comparison", async () => {
+  const scan = startScan();
+  const bar = () => container.querySelector("progress");
+  await waitFor(() => expect(bar()).toBeTruthy());
+  expect(bar()!.hasAttribute("value")).toBe(false);
+  expect(bar()!.getAttribute("aria-label")).toContain("Checking local copies");
+  await waitFor(() => expect(new Headers(scan.request()?.headers).get("accept")).toBe("application/x-ndjson"));
+  scan.send({ completed: 0, total: 5, path: first.path });
+  await waitFor(() => expect(text()).toContain("Design.md"));
+  expect(bar()!.max).toBe(5);
+  expect(bar()!.value).toBe(0);
+  scan.write('{"completed":3,"total":5,');
+  scan.write('"path":"Release notes/Guides/Delivery.md"}\n');
+  await waitFor(() => expect(text()).toContain("3 of 5"));
+  expect(text()).toContain("Guides/Delivery.md");
+  expect(bar()!.value).toBe(3);
+  expect(reviewed).toEqual([]);
+  expect(updates).toEqual([]);
+  scan.send({ completed: 4, total: 5, path: folder + "Other.md" });
+  scan.send({ copies, unchanged, problems });
+  scan.end();
+  await waitFor(() => button("Update 2 originals"));
+  expect(bar()).toBeNull();
+  expect(text()).toContain("3 unchanged");
+  expect(reviewed).toEqual([first.path, second.path]);
+  expect(updates).toEqual([]);
+});
+
+it("lets the reader retry an interrupted local scan without sending partial results", async () => {
+  const scan = startScan();
+  scan.send({ completed: 1, total: 5, path: first.path });
+  scan.end();
+  await waitFor(() => button("Check again"));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Check again");
+  expect(reviewed).toEqual([]);
+  expect(updates).toEqual([]);
+  vi.stubGlobal("fetch", transport);
+  button("Check again").click();
+  await waitFor(() => button("Update 2 originals"));
+  expect(container.querySelector("progress")).toBeNull();
+});
+
+it.each([
+  { completed: 1, total: 5, path: "../sibling.md" },
+  { completed: 5, total: 5, path: first.path },
+  { completed: 1.5, total: 5, path: first.path },
+  { completed: 1, total: 6, path: first.path },
+  { completed: 0, total: 5, path: first.path },
+])("rejects invalid scan progress ($completed of $total, $path) before contacting Confluence", async (frame) => {
+  const scan = startScan();
+  scan.send({ completed: 0, total: 5, path: second.path });
+  scan.send(frame);
+  scan.send({ copies, unchanged, problems });
+  scan.end();
+  await waitFor(() => button("Check again"));
+  expect(text()).not.toContain("../sibling");
+  expect(reviewed).toEqual([]);
+});
+
+it("stops before comparing when the final review omits a checked copy", async () => {
+  const scan = startScan();
+  scan.send({ completed: 0, total: 5, path: first.path });
+  scan.send({ copies, unchanged: 2, problems });
+  scan.end();
+  await waitFor(() => button("Check again"));
+  expect(reviewed).toEqual([]);
+});
+
+it("aborts local discovery when the dialog closes", async () => {
+  const scan = startScan();
+  scan.send({ completed: 1, total: 5, path: first.path });
+  await waitFor(() => expect(text()).toContain("1 of 5"));
+  root.render(null);
+  await waitFor(() => expect(scan.request()?.signal?.aborted).toBe(true));
+  scan.end();
+  expect(reviewed).toEqual([]);
+  expect(updates).toEqual([]);
+});
+
+it("counts only completed work and keeps an activity indicator during a single comparison and update", async () => {
+  copies = [first];
+  let compare!: () => void;
+  let send!: () => void;
+  const waiting = new Promise<void>((resolve) => { compare = resolve; });
+  const writing = new Promise<void>((resolve) => { send = resolve; });
+  hold = () => writing;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (input.includes("confluence/compare")) await waiting;
+    return transport(input, init);
+  });
+  show();
+  const expectBusy = (label: string) => {
+    const status = container.querySelector('[role="status"]')!;
+    expect(status.textContent).toContain(label);
+    expect(status.textContent).toContain("0 of 1");
+    expect(status.textContent).toContain(first.title);
+    expect(status.querySelector("progress")?.value).toBe(0);
+    expect(status.querySelector("svg")).toBeTruthy();
+  };
+  try {
+    await waitFor(() => expectBusy("Comparing with Confluence"));
+    compare();
+    (await waitFor(() => button("Update 1 original"))).click();
+    await waitFor(() => expectBusy("Updating originals"));
+  } finally {
+    compare();
+    send();
+  }
+  await waitFor(() => expect(text()).toContain("1 updated"));
+});
+
 it("shows the diff for each copy and sends only the selected original with its own approval", async () => {
   show();
   await waitFor(() => button("Update 2 originals"));

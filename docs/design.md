@@ -141,6 +141,12 @@ this scope. The server checks recorded sources and picture hashes, skips unchang
 space mirrors. It reports missing, ambiguous and unfinished copies individually. A Markdown file cannot
 designate its own remote target.
 
+The dialog requests `application/x-ndjson` from `GET /api/confluence/originals`. Each progress line gives
+the number of copies already checked (`completed`), the total linked copies (`total`) and the current
+workspace-relative file (`path`). The last line contains the complete review. Progress goes only to the
+requesting tab. Closing it stops the scan between files. Empty folders and plain JSON clients get the
+usual single JSON response. The browser rejects an interrupted scan before starting comparisons.
+
 Each changed copy gets its own live comparison. The browser submits selected updates in order using the
 same endpoint as **Update original**. It never supplies an overwrite approval or starts a replacement.
 A mismatch blocks that page. Stopping waits for the in-flight request and leaves remaining pages untouched.

@@ -14,7 +14,7 @@ import { Replacer } from "../confluence/replace.js";
 import { Pusher, type PushOptions } from "../confluence/push.js";
 import { credentialsOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
 import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
-import { HttpError, requireString, sendJson } from "./http.js";
+import { HttpError, requireString, SECURITY_HEADERS, sendJson } from "./http.js";
 import { changedOriginals } from "./bulk-originals.js";
 import { warn } from "./warnings.js";
 import { folderSession, importedFolders, importPages, syncImportedFolder } from "./imported-folders.js";
@@ -104,7 +104,31 @@ export class ConfluenceRoutes {
   }
 
   async originals(query: URLSearchParams, response: ServerResponse): Promise<void> {
-    sendJson(response, 200, await changedOriginals(this.store, query));
+    // Send progress only to this dialog. Keep the latest path even when a slow file follows a fast one.
+    const stream = response.req.headers.accept === "application/x-ndjson";
+    let latest: { completed: number; total: number; path: string } | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    function report() {
+      clearTimeout(timer);
+      timer = undefined;
+      if (!latest || response.destroyed || response.writableNeedDrain) return;
+      if (!response.headersSent) response.writeHead(200, {
+        ...SECURITY_HEADERS, "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store",
+      });
+      response.write(JSON.stringify(latest) + "\n");
+      latest = undefined;
+    }
+    const plan = await changedOriginals(this.store, query, (completed, total, path) => {
+      if (response.destroyed) return false;
+      if (!stream) return true;
+      latest = { completed, total, path };
+      if (completed === 0 || completed + 1 === total) report();
+      else timer ??= setTimeout(report, 100);
+      return true;
+    }).finally(() => clearTimeout(timer));
+    if (!plan || response.destroyed) return;
+    if (response.headersSent) response.end(JSON.stringify(plan) + "\n");
+    else sendJson(response, 200, plan);
   }
 
   private original(path: string, key: string): Promise<OriginalContext> {
