@@ -4,6 +4,12 @@
   "description": "A local home for docs your agents write. Read them, fix them, then publish or paste them into Confluence as real Confluence blocks.",
   "license": "Apache-2.0",
   "author": "Cyrus David Pastelero",
+  "homepage": "https://github.com/cyruspastelero/galley#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cyruspastelero/galley.git"
+  },
+  "bugs": "https://github.com/cyruspastelero/galley/issues",
   "type": "module",
   "bin": {
     "galley": "dist/cli/main.js"
