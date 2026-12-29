@@ -86,6 +86,19 @@ header > :not(.crumb) {
   border-radius: 0 6px 6px 0;
   border-left: 1px solid var(--rule);
 }
+.copy-here {
+  padding-inline: 10px;
+}
+@container workspace (width < 960px) {
+  header:has(.changes) .copy-here span {
+    display: none;
+  }
+}
+@container workspace (width < 680px) {
+  .copy-here span {
+    display: none;
+  }
+}
 .menu {
   position: relative;
 }

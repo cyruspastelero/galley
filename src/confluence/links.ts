@@ -49,7 +49,7 @@ export interface PageLink {
   /** Hash of the Markdown that was fully published. Empty while a publish is unfinished. */
   hash: string;
   /** Only explicit imports and local copies remember an original. Detached copies are never published by a push. */
-  source?: { accountId: string; title: string; trail: string[]; detached: boolean };
+  source?: { accountId: string; title: string; trail: string[]; detached: boolean; reviewOnly?: true };
   /** What the page has that this doc could not hold when it was imported. Publishing would delete it. */
   lost?: string[];
   /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
@@ -216,18 +216,18 @@ export class PageLinks {
     await this.write(path, page, originals);
   }
 
-  /** Like `set`, but only while the doc still has the link that was `seen`. Answers with the new link, or null. */
-  swap(path: string, seen: PageLink, page: PageLink, originals?: Originals): Promise<PageLink | null> {
+  /** Like `set`, but only while the doc still has the link that was `seen`. Null requires an unused path. */
+  swap(path: string, seen: PageLink | null, page: PageLink, originals?: Originals): Promise<PageLink | null> {
     return this.write(path, page, originals, seen);
   }
 
-  private async write(path: string, page: PageLink, originals?: Originals, seen?: PageLink): Promise<PageLink | null> {
+  private async write(path: string, page: PageLink, originals?: Originals, seen?: PageLink | null): Promise<PageLink | null> {
     const saved = originals ? pack(originals) : null;
     const link = saved && originals ? { ...page, originals: saved.id, hasPictures: Object.values(originals.targets).some((target) => target.startsWith("picture:")) } : page;
     let written: PageLink | null = null;
     await this.change((links) => {
-      if (seen && JSON.stringify(links[this.key(path)]) !== JSON.stringify(seen)) return links;
       const existing = links[this.key(path)];
+      if (seen !== undefined && JSON.stringify(existing ?? null) !== JSON.stringify(seen)) return links;
       const before = isLink(existing) ? existing : undefined;
       const sameSpace = before?.site === link.site && before.spaceId === link.spaceId;
       const samePage = sameSpace && before.pageId === link.pageId;
@@ -236,7 +236,9 @@ export class PageLinks {
       if (before?.source && link.source && ((!samePage && !handoff) || before.source.accountId !== link.source.accountId)) {
         throw new StoreError("conflict", "This document already has a different original. Check its source before continuing.");
       }
-      const source = link.source ?? (samePage || handoff ? before?.source : undefined);
+      const origin = link.source ?? (samePage || handoff ? before?.source : undefined);
+      // A later import refreshes the trail. It cannot make a manually linked draft eligible for a folder push.
+      const source = origin && before?.source?.reviewOnly ? { ...origin, reviewOnly: true as const } : origin;
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
       const known = samePage ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
       // An update in between must not lose sight of the new page.

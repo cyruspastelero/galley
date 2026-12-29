@@ -321,6 +321,12 @@ export function ImportDialog({ close, connect, hasMirror, select }: ImportProps)
   const [pages, setPages] = useState<ImportedPage[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; code?: string }>();
+  const first = pages?.[0];
+  function openCopy(path: string) {
+    select(path);
+    location.hash = link(path);
+    close();
+  }
   async function submit(form: FormData) {
     setBusy(true);
     setError(undefined);
@@ -361,9 +367,10 @@ export function ImportDialog({ close, connect, hasMirror, select }: ImportProps)
             ))}
           </ul>
           <div className="actions">
-            <button className="primary" onClick={close}>
-              Done
-            </button>
+            <button onClick={close}>Done</button>
+            {first && first.result !== "skipped" && (
+              <button className="primary" onClick={() => openCopy(first.path)}>Open in My docs</button>
+            )}
           </div>
         </div>
       ) : (

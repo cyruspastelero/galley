@@ -16,7 +16,7 @@ import { MirrorRoutes } from "./mirror-routes.js";
 import { createFromTemplate } from "./new-doc.js";
 import { DocStore, StoreError } from "./store.js";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.6.1";
 /** A stable label for links, never a credential. The root is the canonical path from DocStore. */
 export const workspaceId = (root: string) => createHash("sha256").update(root).digest("hex").slice(0, 24);
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));
@@ -110,6 +110,8 @@ const routes: Record<string, Handler> = {
     confluence.compare(requireQuery(url, "path"), requireQuery(url, "mode"), url.searchParams.get("sourceKey"), response),
   "POST /api/confluence/original": async ({ confluence, request, response }) =>
     confluence.sendOriginal("update", await readJson(request, MAX_PUBLISH_BYTES), response),
+  "POST /api/confluence/original/link": async ({ confluence, request, response }) =>
+    confluence.linkOriginal(await readJson(request), response),
   "GET /api/confluence/original/replace": ({ confluence, response, url }) =>
     confluence.originalPlan(requireQuery(url, "path"), requireQuery(url, "sourceKey"), false, url.searchParams.get("changeAuthor") === "true", response),
   "POST /api/confluence/original/replace": async ({ confluence, request, response }) =>

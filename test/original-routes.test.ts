@@ -55,6 +55,31 @@ it("identifies the exact original beside a mirror without exposing private accou
   expect(kit.writes()).toBe(0);
 });
 
+it("keeps source actions on older mirror pages without a saved block snapshot, even offline", async () => {
+  kit.addPage("202", "Refunds", "", "201", [
+    { type: "paragraph", content: [{ type: "text", text: "refund text" }] },
+    { type: "extension", attrs: { extensionKey: "jira", extensionType: "com.atlassian" } },
+  ]);
+  await kit.start();
+  const links = new PageLinks(kit.root);
+  const { originals, ...legacy } = (await links.all())[mirrorPath]!;
+  expect(originals).toBeTruthy();
+  expect(legacy.lost).toContain("jira macro");
+  await links.set(mirrorPath, legacy);
+  const calls = kit.fake.requests.length;
+  const path = await copy();
+  expect((await page(path)).body).toMatchObject({ source: { pageId: "202", title: "Refunds" }, page: null });
+  expect(await kit.read(path)).toContain("{kept:");
+  expect(kit.fake.requests).toHaveLength(calls);
+  await kit.edit(path, "refund text", "new draft");
+  const approved = await request(path);
+  const sent = await post(approved);
+  expect(sent.status, sent.body.error).toBe(200);
+  expect(kit.bodyOf("202")).toContain("new draft");
+  expect(kit.bodyOf("202")).toContain("jira");
+  expect(kit.writes()).toBe(1);
+});
+
 it("compares live text and titles with the proposed page, then updates only the selected page", async () => {
   await kit.start();
   const path = await copy();

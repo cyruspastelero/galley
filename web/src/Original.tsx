@@ -1,15 +1,15 @@
 import { ExternalLink } from "lucide-react";
-import type { OriginalPage } from "./confluence";
+import type { OriginalLocation, OriginalPage } from "./confluence";
 import "./original.css";
 
 /** Show the original title, even if the Markdown heading or the local path has changed. */
-export function SourceLocation({ source }: { source: OriginalPage }) {
+export function SourceLocation({ source, label = "Copied from" }: { source: OriginalLocation; label?: string }) {
   const title = source.title || "Page " + source.pageId;
   const trail = [source.site, ...source.trail].join(" / ");
   return (
     <div className="source-location">
       <div>
-        Copied from
+        {label}
         <a href={source.url} target="_blank" rel="noreferrer" title={trail + " / " + title}>
           <span>{title}</span>
           <ExternalLink />

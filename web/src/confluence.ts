@@ -13,8 +13,7 @@ export interface Sites {
   /** True when no other site can be chosen. */
   isFixed: boolean;
 }
-/** The page a local copy came from. Never a suggested destination for creating a page. */
-export interface OriginalPage {
+export interface OriginalLocation {
   site: string;
   spaceId: string;
   pageId: string;
@@ -22,6 +21,12 @@ export interface OriginalPage {
   url: string;
   trail: string[];
   version: number;
+}
+export interface OriginalPreview extends OriginalLocation {
+  approval: string;
+}
+/** The page a local copy came from. Never a suggested destination for creating a page. */
+export interface OriginalPage extends OriginalLocation {
   isCurrent: boolean;
   key: string;
   isReplacing: boolean;
@@ -106,7 +111,7 @@ export function pageUrl(value: unknown): value is string {
   return url.protocol === "https:" && url.hostname.endsWith(".atlassian.net") && !url.username && !url.password;
 }
 
-const original = shape<OriginalPage>({
+const originalLocation = {
   site: string,
   spaceId: string,
   pageId: string,
@@ -114,10 +119,28 @@ const original = shape<OriginalPage>({
   url: pageUrl,
   trail: array(string),
   version: number,
+};
+const original = shape<OriginalPage>({
+  ...originalLocation,
   isCurrent: boolean,
   key: (value): value is string => string(value) && value.length > 0,
   isReplacing: boolean,
 });
+const preview = shape<OriginalPreview>({
+  ...originalLocation,
+  pageId: (value): value is string => string(value) && /^\d+$/.test(value),
+  spaceId: (value): value is string => string(value) && value.length > 0,
+  version: (value): value is number => number(value) && Number.isSafeInteger(value) && value > 0,
+  approval: (value): value is string => string(value) && value.length > 0,
+});
+/** A page may have a new title or a canonical URL. Its site and ID must agree. */
+function samePage(address: string, page: OriginalPreview) {
+  const url = new URL(address);
+  const id = url.pathname.endsWith("/pages/viewpage.action")
+    ? url.searchParams.get("pageId")
+    : /\/pages\/(\d+)(?:\/|$)/.exec(url.pathname)?.[1];
+  return url.host === page.site && id === page.pageId;
+}
 const pageInfo = shape<PageInfo>({
   page: nullable(shape({ url: pageUrl, isCurrent: boolean })),
   suggestedParent: nullable(shape({ path: string, pageId: string, spaceId: string, site: string })),
@@ -170,6 +193,12 @@ function query(values: Record<string, string | undefined>) {
 
 export const confluence = {
   page: (path: string) => request("confluence/page?path=" + encodeURIComponent(path), pageInfo),
+  linkOriginal: ({ path, hash }: Pick<Doc, "path" | "hash">, url: string, approval?: string) =>
+    request(
+      "confluence/original/link",
+      (value): value is OriginalPreview => preview(value) && samePage(url, value) && samePage(value.url, value),
+      { path, baseHash: hash, url, approval },
+    ),
   /** The account for this doc, or without one for the open folder. `site` is the one the reader chose. */
   status: (path?: string, site?: string) => request("confluence" + query({ path, site }), connection),
   /** Asks nothing of Confluence. */

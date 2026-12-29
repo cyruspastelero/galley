@@ -159,12 +159,43 @@ test("adding a doc asks for the page above it, moves it and shows the plan befor
   button("Done").click();
 });
 
+test("empty My docs explains how to make a linked copy of the open Confluence page", async () => {
+  await open(week, "Week 52");
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const response = await transport(url, init);
+    if (!url.endsWith("/tree")) return response;
+    const data = await response.json();
+    return Response.json({ docs: data.docs.filter((doc: { path: string }) => doc.path.startsWith("confluence/")) });
+  });
+  try {
+    await arrive("synced");
+    tab("My docs").click();
+    await waitFor(() => expect(text(".library nav")).toContain("Copy to My docs"));
+    expect(text(".library nav")).toContain("Update original");
+    (await waitFor(() => button("Import a page"))).click();
+    await waitFor(() => button("Import"));
+    button("Cancel").click();
+  } finally {
+    vi.stubGlobal("fetch", transport);
+    await arrive("synced");
+    tab("Confluence").click();
+  }
+});
+
 test("a page can be copied to My docs, and the copy opens there", async () => {
   await open(week, "Week 52");
+  expect(text("header")).toContain("Copy to My docs");
+  expect(button("Copy for Confluence").title).toContain("clipboard");
   button("Document menu").click();
-  (await waitFor(() => button("Copy to My docs"))).click();
+  await waitFor(() => expect(text("header .popup")).toContain("Copy to My docs"));
+  button("Document menu").click();
+  await waitFor(() => expect(document.querySelector("header .popup")).toBeNull());
+  button("Copy to My docs").click();
   await waitFor(() => expect(location.hash).toBe("#/Week%2052.md"));
   await waitFor(() => expect(selected()).toBe("My docs"));
+  await waitFor(() => button("Update original"));
+  button("Replace original…");
+  expect(text("header")).not.toContain("Copy to My docs");
   expect(text(".toast")).toBe("Copied to My docs");
 });
 

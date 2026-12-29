@@ -17,7 +17,7 @@ import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } fr
 import { HttpError, requireString, sendJson } from "./http.js";
 import type { Doc } from "../core/types.js";
 import { DocStore } from "./store.js";
-import { originalInfo, openLinked, openOriginal, type OriginalContext, writeOriginal } from "./original.js";
+import { linkOriginal, originalInfo, openLinked, openOriginal, type OriginalContext, writeOriginal } from "./original.js";
 
 interface Connection {
   client: ConfluenceClient;
@@ -100,6 +100,18 @@ export class ConfluenceRoutes {
 
   private original(path: string, key: string): Promise<OriginalContext> {
     return openOriginal(this.store, path, key);
+  }
+
+  async linkOriginal(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const allowed = ["path", "baseHash", "url", "approval"];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) throw new HttpError(400, "Unexpected field for an original page.");
+    const preview = await linkOriginal(this.store, {
+      path: requireString(body, "path"),
+      baseHash: requireString(body, "baseHash"),
+      url: requireString(body, "url"),
+      approval: body["approval"] === undefined ? undefined : requireString(body, "approval"),
+    });
+    sendJson(response, 200, preview);
   }
 
   async compare(path: string, mode: string, sourceKey: string | null, response: ServerResponse): Promise<void> {

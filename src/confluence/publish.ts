@@ -8,6 +8,7 @@ import { type DocStore, StoreError } from "../server/store.js";
 import { addressesIn, hashFiles, pictureHash } from "./addresses.js";
 import type { AdfNode, PlacedFile } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "./client.js";
+import { originalsForLink } from "./import-body.js";
 import { assertMaySend, type MirrorRecord } from "./mirrors.js";
 import { findParent, type PageLink, type PageLinks } from "./links.js";
 import { type Originals, summarizeLosses } from "./originals.js";
@@ -243,6 +244,9 @@ export class Publisher {
 
   /** The route chose this record before we took the document claim. */
   assertOriginalLink(link: PageLink | undefined, expected = this.original?.link): void {
+    if (!this.original && link?.source?.reviewOnly) {
+      throw new PublishError("source-changed", "Open this copy in My docs to review changes to the original page.");
+    }
     if (this.original && JSON.stringify(expected) !== JSON.stringify(link)) throw sourceChanged();
   }
 
@@ -377,13 +381,29 @@ export class Publisher {
     const link = linked?.site === this.site ? linked : null;
     const saved = link ? await this.links.originals(link) : null;
     const isSamePage = page !== null && page.id === link?.pageId;
-    const originals = saved && isSamePage && page.version === link.version ? await this.refreshed(saved, page) : saved;
+    let originals = saved;
+    if (isSamePage && !saved && link.source) originals = await this.recoverBlocks(doc.path, page);
+    if (isSamePage && saved && page.version === link.version) originals = await this.refreshed(saved, page);
     const pictures = await this.pictureHashes(doc, reviewed);
     const pageOf = (path: string): string | null => (all[path]?.site === this.site ? `${this.site}/${all[path].pageId}` : null);
-    const drafted = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
+    const drafted = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, originals?.targets) });
     const draft = isSamePage && link?.former?.length ? { ...drafted, finish: (files: Parameters<Draft["finish"]>[0]) => withoutFormer(drafted.finish(files), link.former ?? [], page) } : drafted;
-    if (saved || !isSamePage || !link?.lost?.length) return draft;
-    return { ...draft, losses: [...draft.losses, `This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] };
+    if (!isSamePage || (saved && (!link.source || link.hash))) return draft;
+    // An older copy might never have contained a placeholder for a macro or picture.
+    // Ask about missing blocks, but spare any that were recovered from the verified page.
+    const missing = new Set(draft.removed);
+    if (!saved) {
+      const recovered = new Set(originals?.blocks.flatMap((block) => block.lost));
+      for (const name of link.lost ?? []) if (!recovered.has(name)) missing.add(name);
+    }
+    if (!missing.size) return draft;
+    return { ...draft, losses: [...draft.losses, `This page has parts that Galley could not import: ${[...missing].join(", ")}. Publishing will remove them from the page.`] };
+  }
+
+  private async recoverBlocks(path: string, page: Page): Promise<Originals> {
+    const live = await this.client.body(page.id);
+    if (live.page.version !== page.version || live.page.spaceId !== page.spaceId) throw sourceChanged();
+    return originalsForLink(live, path, this.store.root, this.site).originals;
   }
 
   private async refreshed(originals: Originals, { id, version }: Page): Promise<Originals> {
@@ -415,8 +435,8 @@ export class Publisher {
 
   /** The page this doc is linked to. Null when it has none, it is gone, or the reader chose another one. */
   private async findLinked(request: PublishRequest, link: PageLink | undefined): Promise<Page | null> {
+    this.assertOriginalLink(link);
     if (this.original) {
-      this.assertOriginalLink(link);
       if (!link || (request.pageId !== null && request.pageId !== link.pageId) ||
           (request.spaceId !== null && request.spaceId !== link.spaceId) || request.parentId !== null) throw sourceChanged();
       if (link.replacement) throw new PublishError("source-changed", "Finish or cancel the replacement before updating this page.");

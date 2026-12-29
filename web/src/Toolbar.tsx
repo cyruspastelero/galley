@@ -101,6 +101,8 @@ interface Props {
   copyHere?: () => void;
   /** Only for a doc that has a page. */
   replace?: () => void;
+  /** Recover a page for an older copy in My docs. */
+  linkOriginal?: () => void;
   copyLink?: () => void;
   path: string;
   show?: () => void;
@@ -167,6 +169,24 @@ export function Toolbar(p: Props) {
             <span>{p.editing ? "Read" : "Edit"}</span>
           </button>
           <CopyButton {...p} />
+          {p.copyHere && (
+            <button
+              className="secondary copy-here"
+              title="Copy to My docs to edit privately and review changes before sending them back"
+              aria-label="Copy to My docs"
+              disabled={p.dirty || p.busy}
+              onClick={p.copyHere}
+            >
+              <Files />
+              <span>Copy to My docs</span>
+            </button>
+          )}
+          {p.linkOriginal && (
+            <button className="link-original" title="Link original…" aria-label="Link original…" onClick={p.linkOriginal}>
+              <Link2 />
+              <span>Link original…</span>
+            </button>
+          )}
           {p.send?.run && (
             <button
               className={(p.send.isQuiet ? "secondary" : "primary") + " send"}
@@ -203,6 +223,12 @@ export function Toolbar(p: Props) {
               <button disabled={p.dirty} onClick={p.copyHere}>
                 <Files />
                 Copy to My docs
+              </button>
+            )}
+            {p.linkOriginal && (
+              <button onClick={p.linkOriginal}>
+                <Link2 />
+                Link original…
               </button>
             )}
             <button onClick={p.file}>
@@ -244,9 +270,10 @@ function CopyButton(p: Props) {
         disabled={p.dirty || p.busy}
         aria-busy={p.busy}
         aria-label="Copy for Confluence"
+        title="Copy formatted text to the clipboard for Confluence"
       >
         <Copy />
-        <span>Copy</span>
+        {!p.copyHere && <span>Copy</span>}
       </button>
       <Menu label="Copy options" icon={<ChevronDown />} disabled={p.dirty || p.busy}>
         <button onClick={() => p.copy("google")}>

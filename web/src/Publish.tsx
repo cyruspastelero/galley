@@ -63,14 +63,18 @@ interface PanelProps {
   close: () => void;
 }
 
-export function ConnectForm({ connect, site: wanted }: { connect: (request: Promise<Connection>) => void; site?: string }) {
+export function ConnectForm({ connect, site: wanted, fixedSite }: {
+  connect: (request: Promise<Connection>) => void;
+  site?: string;
+  fixedSite?: boolean;
+}) {
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const token = form.elements.namedItem("token") as HTMLInputElement;
     const site = form.elements.namedItem("site") as HTMLInputElement;
     const email = form.elements.namedItem("email") as HTMLInputElement;
-    const request = confluence.connect(site.value.trim(), email.value.trim(), token.value);
+    const request = confluence.connect(fixedSite && wanted ? wanted : site.value.trim(), email.value.trim(), token.value);
     token.value = "";
     connect(request);
   }
@@ -78,7 +82,7 @@ export function ConnectForm({ connect, site: wanted }: { connect: (request: Prom
     <form onSubmit={submit} autoComplete="off">
       <label>
         Confluence address
-        <input name="site" placeholder="team.atlassian.net" defaultValue={wanted} required />
+        <input name="site" placeholder="team.atlassian.net" defaultValue={wanted} readOnly={fixedSite} required />
       </label>
       <label>
         Email

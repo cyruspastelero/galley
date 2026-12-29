@@ -7,6 +7,7 @@ import { rememberKey } from "./access";
 import type { State } from "./api";
 import { DesktopLibrary, Library } from "./Library";
 import { useReaderJump } from "./LibrarySearch";
+import { LinkOriginal } from "./LinkOriginal";
 import { trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
@@ -39,7 +40,7 @@ import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
 type SyncModal = "import" | "push" | "bulk" | "added";
-type Modal = Operation | MirrorModal | SyncModal | "replace" | "history" | "commands" | "help" | "drawer";
+type Modal = Operation | MirrorModal | SyncModal | "link-original" | "replace" | "history" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
 
@@ -118,6 +119,7 @@ function useDesk() {
     ...output,
     replacing,
     original,
+    linkOriginal: views.place === "mine" && session.doc && ready && !source ? () => show("link-original") : undefined,
     views,
     workspace,
     session,
@@ -177,6 +179,7 @@ function paletteActions(desk: Desk) {
       { label: "Copy Markdown", run: () => copy("markdown") },
       { label: "Copy for Google Docs or Word", run: () => copy("google") },
     );
+  if (desk.linkOriginal) actions.push({ label: "Link original…", run: desk.linkOriginal });
   if (desk.original?.update) actions.push({ label: "Update original", run: desk.original.update });
   if (desk.original?.replace) actions.push({
     label: desk.original.source.isReplacing ? "Continue replacement…" : "Replace original…",
@@ -294,6 +297,9 @@ function SaveAlerts({ desk }: { desk: Desk }) {
         </div>
       )}
       {storageError && <div role="alert">{storageError}</div>}
+      {session.doc && desk.views.place === "mine" && !desk.original && desk.page.error && (
+        <div role="alert">Couldn’t check the Confluence link. {desk.page.error} <button onClick={desk.page.reload}>Retry</button></div>
+      )}
       {isGone && (
         <div role="alert">
           This page is not in Confluence any more. Its doc went to{" "}
@@ -342,6 +348,7 @@ function Header({ desk }: { desk: Desk }) {
       copyHere={desk.views.place === "confluence" ? desk.views.copy : undefined}
       page={desk.original ? undefined : desk.page.info?.page}
       replace={desk.replacing.start}
+      linkOriginal={desk.linkOriginal}
       copyLink={desk.copyLink}
       path={doc || path.endsWith("/") ? path : ""}
       show={visible ? undefined : toggleLibrary}
@@ -434,6 +441,9 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
       {(modal === "import" || modal === "push" || modal === "bulk" || modal === "added") && <SyncDialog desk={desk} modal={modal} />}
       {modal === "replace" && desk.replacing.job && (
         <ReplaceDialog job={desk.replacing.job} connect={desk.replacing.connect} titleOf={desk.replacing.titleOf} close={close} />
+      )}
+      {modal === "link-original" && doc && desk.views.place === "mine" && (
+        <LinkOriginal doc={doc} proof={proof} page={desk.page} close={close} />
       )}
       {modal === "history" && doc && <HistoryDialog path={path} title={doc.title} proof={proof} hash={doc.hash} notify={desk.notify} close={close} />}
       {state && modal === "new" && <NewDialog desk={desk} state={state} complete={complete} />}

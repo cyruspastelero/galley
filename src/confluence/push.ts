@@ -123,6 +123,7 @@ interface Gone {
 }
 
 const AT_ONCE = 6;
+const REVIEW_ONLY = "Folder pushes leave this original alone. Open its copy in My docs to review and send changes.";
 const AMBIGUOUS = "More than one file or page matches this move. Keep a single matching file, or move the original with Galley.";
 const ORDER: Record<PushAction, number> = { create: 0, move: 1, update: 2, delete: 3, blocked: 4 };
 
@@ -231,7 +232,7 @@ export class Pusher {
     // Everything in the copy of a space belongs to that space.
     const elsewhere = record ? new Map<string, LeftOut>() : await this.findElsewhere(all, docs);
     const tracked = all.filter(({ doc }) => selected(doc.path, options.scope) && !elsewhere.has(doc.path));
-    const spaceId = record?.spaceId ?? options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site ? [link.spaceId] : [])));
+    const spaceId = record?.spaceId ?? options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site && !link.source?.reviewOnly ? [link.spaceId] : [])));
     const spaces = new Map<string, ReturnType<ConfluenceClient["space"]>>();
     const spaceOf: Context["spaceOf"] = (id) => {
       const space = spaces.get(id) ?? this.client.space(id);
@@ -323,7 +324,7 @@ export class Pusher {
   }
 
   private async findAbove(): Promise<Pick<Context, "above" | "isNested">> {
-    const links = await this.links.above(this.site);
+    const links = (await this.links.above(this.site)).filter((link) => !link.source?.reviewOnly);
     for (const link of links) {
       const page = await this.client.page(link.pageId);
       if (page) return { above: { link, title: page.title }, isNested: true };
@@ -407,6 +408,7 @@ export class Pusher {
   private async planDoc(tracked: Tracked, context: Context): Promise<Work[]> {
     const { doc, link } = tracked;
     const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, assets: doc.assets, run: null };
+    if (link?.source?.reviewOnly) return [blocked(work, REVIEW_ONLY)];
     if (context.ambiguous.has(doc.path)) return [blocked(work, AMBIGUOUS)];
     if (context.scope && await this.store.isLink(doc.path)) return [blocked(work, "This file is a link to another doc. Use the original doc instead.")];
     const problem = link && context.scope?.problem(link, tracked.from);
@@ -540,7 +542,7 @@ export class Pusher {
     const current = await this.client.page(page.id);
     const link = (await this.links.all())[doc.path];
     if (current?.id !== page.id || current.spaceId !== page.spaceId || current.parentId !== page.parentId || current.version !== page.version ||
-        link?.site !== this.site || link.pageId !== page.id || (await this.store.read(doc.path)).hash !== doc.hash) {
+        link?.site !== this.site || link.pageId !== page.id || link.source?.reviewOnly || (await this.store.read(doc.path)).hash !== doc.hash) {
       throw new PublishError("plan-changed", "The doc or its page changed during the push. Review the changes again.", page.url);
     }
     await this.client.movePage(page.id, target);
@@ -552,6 +554,7 @@ export class Pusher {
   private async planDeletes(gone: Gone[], work: Work[], { spaceOf, ambiguous, scope, docs }: Context, report: (path: string) => void): Promise<Work[]> {
     const moving = work.filter(({ step }) => step.action === "move").map(({ page }) => page?.id ?? "");
     const checked = await inChunks(gone, async (item) => {
+      if (item.link.source?.reviewOnly) return { ...item, children: [], problem: REVIEW_ONLY };
       const children = await this.client.children("pages", item.page.id);
       const problem = (ambiguous.has(item.path) && AMBIGUOUS) || scope?.problem(item.link, null) || await scope?.locationProblem(this.client, item.page) ||
         (item.page.version !== item.link.version

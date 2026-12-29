@@ -57,6 +57,43 @@
   padding-inline: 10px;
   font-size: 13px;
 }
+header .link-original {
+  color: var(--muted);
+  font-size: 13px;
+  padding-inline: 8px;
+}
+.link-preview {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--subtle);
+}
+.link-preview .source-location > div {
+  flex-wrap: wrap;
+}
+.link-page small {
+  display: block;
+  margin-top: 6px;
+}
+@container workspace (width < 1060px) {
+  header:has(.changes) .link-original span {
+    display: none;
+  }
+}
+@container workspace (width < 840px) {
+  header:has(.page-link) .link-original span {
+    display: none;
+  }
+}
+@container workspace (width < 760px) {
+  header .link-original span {
+    display: none;
+  }
+}
+@container workspace (width < 420px) {
+  header .link-original {
+    display: none;
+  }
+}
 @container workspace (width < 560px) {
   .original {
     padding-inline: 12px;

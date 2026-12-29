@@ -130,10 +130,10 @@ This is the sample plan after one paste into Atlassian's editor:
 ## Get started
 
 Use [Node](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install Galley 0.6.0 from the GitHub release.
+Install Galley 0.6.1 from the GitHub release.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.6.0/galley-docs-0.6.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.6.1/galley-docs-0.6.1.tgz
 galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```
@@ -234,7 +234,8 @@ here that hold more than their page can, such as diagram source.
 
 ### Send a local edit back to its source
 
-1. Import a page or choose **Copy to My docs** in the Confluence tab. Open the copy in **My docs**.
+1. Open the page in **Confluence** and click **Copy to My docs** in the toolbar. The copy opens automatically.
+   If you imported a page by URL, click **Open in My docs** on the results screen.
    **Copied from** shows the original page, site, space and any parent pages Galley could read. Click the title to open it.
 2. Edit the copy, then choose **Update original**. Compare the current Confluence page on the left with the proposed
    title and text on the right. The arrows jump between changes. Confirm to keep the existing address, author and history.
@@ -245,8 +246,10 @@ here that hold more than their page can, such as diagram source.
 You can update a shared page you have permission to edit. Bulk sync stays in your personal space. If the source or copy
 changes during review, reopen the comparison. Resolve any unsent changes in the Confluence tab first.
 
-An older copy may have no **Copied from** link. Import the original again and transfer your edits to the linked copy.
-Galley never picks an original from a matching title.
+If an older copy has no **Copied from** link, open it in **My docs** and choose **Link original…**.
+Paste the full page address from your browser and click **Check page**. Check the site, page and location, then
+choose **Link original**. Your draft stays in place. Linking saves the page address locally and leaves Confluence
+unchanged. Use **Update original** or **Replace original…** to review what you want to send.
 
 Markdown can't hold everything a Confluence page can, such as macros, text colours and inline comments. Galley remembers
 those, and shows a macro as a card with its name (`{kept:jira macro}` in the file). When you publish, every block you didn't

@@ -1,16 +1,14 @@
 import { join, posix } from "node:path";
 import { encodePath } from "../core/html.js";
-import { summarize } from "../core/document.js";
 import type { SyncProgress } from "../core/progress.js";
 import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
-import { type AdfDoc, type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
+import type { AdfNode } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
-import { type Addresses, addressesIn, changedPictures, pictureHash } from "./addresses.js";
-import { saysTheSame } from "./compare.js";
+import { changedPictures, pictureHash } from "./addresses.js";
 import { type SavedDiagram, saveDiagrams } from "./drawio.js";
-import { type Original, type Originals, pack, pairUp } from "./originals.js";
-import { type BodyBlock, toPageBody } from "./page-body.js";
+import { type Converted, convertPage, pageIdIn, type Pictures, type Source } from "./import-body.js";
+import { toPageBody } from "./page-body.js";
 import { fileName, fitsPath, shortened } from "./file-name.js";
 import type { ImportSources } from "./import-source.js";
 import { type PageLink, PageLinks } from "./links.js";
@@ -45,24 +43,6 @@ export interface ImportedPage {
 }
 export class ImportError extends Error {}
 
-interface Source {
-  page: Page;
-  body: AdfDoc;
-}
-
-interface Converted {
-  markdown: string;
-  lost: string[];
-  originals: Originals;
-  retryPictures: boolean;
-}
-
-interface Pictures {
-  paths: Map<string, string>;
-  hashes: Map<string, string>;
-  retry: boolean;
-}
-
 export interface PlannedPage {
   id: string;
   title: string;
@@ -78,25 +58,6 @@ type BringOptions = Pick<ImportOptions, "onPage" | "onProgress"> & {
   spaceId?: string;
   parents?: ReadonlyMap<string, string>;
 };
-
-/** Only plain page links can become local paths. A preview, a particular version or an attachment list is a distinct destination. */
-function pageIdIn(href: string, site: string, direct = false): string | null {
-  if (!URL.canParse(href)) return null;
-  const url = new URL(href);
-  if (url.hostname !== site || url.hash) return null;
-  if (/\/pages\/viewpage\.action$/.test(url.pathname)) {
-    if (!direct && url.searchParams.size !== 1) return null;
-    return /^\d+$/.exec(url.searchParams.get("pageId") ?? "")?.[0] ?? null;
-  }
-  if (!direct && url.search) return null;
-  return /^\/(?:wiki\/)?(?:spaces\/[^/]+\/)?pages\/(\d+)(?:\/[^/]*)?\/?$/.exec(url.pathname)?.[1] ?? null;
-}
-
-/** A relative link on a page leads somewhere on its site. Kept as it is, it would lead to a file in the docs folder. */
-function absolute(href: string, pageUrl: string): string {
-  if (href.startsWith("#")) return href;
-  return URL.canParse(href) ? href : URL.canParse(href, pageUrl) ? new URL(href, pageUrl).href : "#";
-}
 
 export function parsePageLink(input: string, site: string): { pageId: string } | { spaceKey: string } {
   const text = input.trim();
@@ -283,7 +244,8 @@ export class Importer {
       if (link && current && !link.isImported && !isPlain(current)) {
         return { ...item, result: "skipped", reason: "It was written here, and the page cannot hold all of it. Copy the changes over by hand." };
       }
-      const converted = await this.convert(page, body.content, path, paths);
+      const pictures = await this.downloadPictures(page, body.content, posix.dirname(path));
+      const converted = convertPage({ page, body, path, root: this.store.root, site: this.site, paths, pictures });
       const { markdown, lost } = converted;
       const diagrams = await saveSources();
       const doc = current ? await this.store.save(path, markdown, current.hash, "synced") : await this.store.create(path, markdown, "synced");
@@ -298,47 +260,8 @@ export class Importer {
     }
   }
 
-  private async convert(page: Page, raw: AdfNode[], path: string, paths: ReadonlyMap<string, string>): Promise<Converted> {
-    const content = unifyLines(raw);
-    const folder = posix.dirname(path);
-    const pictures = await this.downloadPictures(page, content, folder);
-    const { markdown, blocks: converted } = adfToMarkdown(page.title, content, {
-      picture: (fileId) => pictures.paths.get(fileId) ?? null,
-      link: (href) => {
-        const target = paths.get(pageIdIn(absolute(href, page.url), this.site) ?? "");
-        return target ? encodePath(posix.relative(folder, target)) : absolute(href, page.url);
-      },
-    });
-    const ids = new Map([...paths].map(([id, file]) => [file, id]));
-    const { address, targets }: Addresses = addressesIn(this.store.root, (file) => (ids.has(file) ? `${this.site}/${ids.get(file)}` : null), pictures.hashes);
-    const { blocks, assets } = toPageBody({ path, markdown }, (file) => (ids.has(file) ? `https://${this.site}/wiki/pages/${ids.get(file)}` : null), address);
-    const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "", size: null, isDiagram: false }]));
-    const pairs = pairUp(content, converted, blocks);
-    let next = 0;
-    const kept = pairs.map(({ blocks: own, ...pair }): Original => {
-      const rebuilt = own.map((index) => blocks[index] as BodyBlock).flatMap(({ nodes }) => nodes);
-      if (pair.lost.length === 0 && !this.survives(pair.nodes, page.url, rebuilt, placed)) pair.lost.push("some formatting");
-      // What goes back is what Confluence sent, not the copy with its line ends made the same.
-      return { ...pair, nodes: raw.slice(next, (next += pair.nodes.length)) };
-    });
-    const title = summarize(path, markdown, "").title;
-    const lost = [...(title === page.title.replace(/\s+/g, " ").trim() ? [] : ["the exact title"]), ...kept.flatMap((block) => block.lost)];
-    const originals: Originals = { format: 1, title: { page: page.title, doc: title }, targets: targets(), blocks: kept };
-    // Before the doc is written: a page nested too deeply to remember fails here, and leaves nothing half done.
-    pack(originals);
-    return { markdown, lost: [...new Set(lost)], originals, retryPictures: pictures.retry };
-  }
-
-  /** Compares a block with what its Markdown turns back into. This catches losses the converter does not know about. */
-  private survives(content: AdfNode[], pageUrl: string, rebuilt: AdfNode[], placed: ReadonlyMap<number, PlacedFile>): boolean {
-    return saysTheSame(content, placeAssets({ type: "doc", version: 1, content: rebuilt }, placed).content, (href) => {
-      const address = absolute(href, pageUrl);
-      return pageIdIn(address, this.site) ?? address;
-    });
-  }
-
   private async downloadPictures(page: Page, content: AdfNode[], folder: string): Promise<Pictures> {
-    const wanted = new Set(findPictures(content));
+    const wanted = new Set(unifyLines(findPictures(content)));
     const saved: Pictures = { paths: new Map(), hashes: new Map(), retry: false };
     if (wanted.size === 0) return saved;
     for (const { id, name, fileId } of await this.client.attachments(page.id)) {

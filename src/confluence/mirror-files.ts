@@ -115,10 +115,10 @@ export async function copyFromMirror(store: DocStore, links: PageLinks, record: 
   const originals = link && source ? await links.originals(link) : null;
   const relocated = relink(doc.markdown, path, target, new Map());
   await links.remove(target);
-  if (link && source && originals) {
+  if (link && source) {
     const copy = await store.create(target, relocated);
-    // Local edits copied along with the page must still count as edits.
-    await links.set(target, { ...link, hash: link.hash === doc.hash ? copy.hash : link.hash, source }, originals);
+    // Older mirrors may know the exact page but lack its saved blocks. Fetch those only during review.
+    await links.set(target, { ...link, hash: link.hash === doc.hash ? copy.hash : link.hash, source }, originals ?? undefined);
     return { path: target, leftOut: 0 };
   }
   const { markdown, count } = withoutKept(relocated);
@@ -142,7 +142,7 @@ function copiedSource(link: PageLink, record: MirrorRecord): PageLink["source"] 
 /** `confluence`, or the next name that is free. A folder with nothing in it but pages of this space is used as it is. */
 export async function chooseFolder(store: DocStore, links: PageLinks, space: Pick<MirrorRecord, "site" | "spaceId">): Promise<string> {
   const [docs, all, entries] = [(await store.list()).map(({ path }) => path), await links.all(), await readdir(store.root, { withFileTypes: true })];
-  const isOwn = (path: string): boolean => all[path]?.site === space.site && all[path].spaceId === space.spaceId;
+  const isOwn = (path: string): boolean => all[path]?.site === space.site && all[path].spaceId === space.spaceId && !all[path].source?.reviewOnly;
   for (let count = 1; ; count += 1) {
     const folder = count === 1 ? DEFAULT_FOLDER : `${DEFAULT_FOLDER}-${count}`;
     // "Confluence" is the same folder on many disks, but its path is not the one that would be remembered.
@@ -156,7 +156,7 @@ export async function chooseFolder(store: DocStore, links: PageLinks, space: Pic
 async function keepSure(store: DocStore, links: PageLinks): Promise<void> {
   const [docs, all] = [await store.listHashed(), await new PageLinks(store.root, "inclusive").all()];
   const present = new Set(docs.map(({ path }) => path));
-  const missing = Object.entries(all).filter(([path, link]) => !link.source?.detached && !present.has(path)).map(([path, link]) => ({ path, link, title: undefined }));
+  const missing = Object.entries(all).filter(([path, link]) => !link.source?.detached && !link.source?.reviewOnly && !present.has(path)).map(([path, link]) => ({ path, link, title: undefined }));
   await keepStrays(links, (await findStrays(store, links, docs.filter(({ path }) => !all[path]), missing)).strays);
 }
 
@@ -175,7 +175,14 @@ export async function adoptLinked(store: DocStore, links: PageLinks, { folder, s
   const pages = new Set<string>();
   const moves = new Map<string, string>();
   const taken = new Set([...present.keys()].map(foldCase));
-  for (const [path, { pageId }] of own) {
+  for (const [path, link] of own) {
+    const { pageId } = link;
+    if (link.source?.reviewOnly) {
+      // Keep a manually linked draft in My docs. The mirror gets its own copy of the page.
+      const source = { ...link.source, detached: true };
+      if (!(await links.swap(path, link, { ...link, source }))) throw new StoreError("conflict", "A linked draft changed. Try syncing again.");
+      continue;
+    }
     // A link without a file, or to a file elsewhere, would plan to delete the page or keep a second doc for it.
     if (!present.has(path) || pages.has(pageId) || (await store.isLink(path))) {
       await links.remove(path);

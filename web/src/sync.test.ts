@@ -19,7 +19,10 @@ test("copies the personal space here and says what is missing", async () => {
   button("Import from Confluence").click();
   (await waitFor(() => button("Import"))).click();
   await waitFor(() => expect(dialog()).toContain("Copied here. Kept in Confluence, not editable here: mentions"));
-  button("Done").click();
+  button("Open in My docs").click();
+  await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+  await waitFor(() => button("Update original"));
+  button("Replace original…");
 });
 
 test("shows every change, and says how many pages it deletes, before it pushes", async () => {

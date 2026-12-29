@@ -154,6 +154,30 @@ export function mockConfluence(
     }
     case "confluence/page":
       return isMirrored(path) ? mirrorPage(path, files) : pageInfo(path, files);
+    case "confluence/original/link": {
+      const doc = files.get(path);
+      const address = typeof data.url === "string" && URL.canParse(data.url) ? new URL(data.url) : undefined;
+      const pageId = address?.pathname.match(/\/pages\/(\d+)(?:\/|$)/)?.[1] ?? address?.searchParams.get("pageId");
+      const site = address?.host;
+      const previous = links.get(path);
+      if (!doc || doc.hash !== data.baseHash || sourceOf(doc) || isMirrored(path) || !site || !pageId ||
+          (previous && (previous.id !== pageId || previous.site !== site))) {
+        response.statusCode = 409;
+        return { code: "source-changed", error: "Check the document and page link." };
+      }
+      const { refusal } = choose(site, path, response);
+      if (refusal) return refusal;
+      const source = { site, pageId, spaceId: previous?.spaceId ?? "1", url: urlFor(pageId, site), trail: ["Engineering"] };
+      const approval = [path, doc.hash, site, pageId].join(":");
+      if (data.approval !== undefined) {
+        if (data.approval !== approval) {
+          response.statusCode = 409;
+          return { code: "plan-changed", error: "The page changed. Check it again." };
+        }
+        rememberSource(doc, source);
+      }
+      return { ...source, title: doc.title, version: 1, approval };
+    }
     case "confluence/compare":
       return compare(path, url.searchParams, files, response);
     case "confluence/import": {
