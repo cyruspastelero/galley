@@ -5,6 +5,7 @@ import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } f
 import { rememberKey } from "./access";
 import type { State } from "./api";
 import { DesktopLibrary, Library } from "./Library";
+import { useSearchJump } from "./LibrarySearch";
 import { placeOf, trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
@@ -427,12 +428,14 @@ function App() {
   useKeys(desk);
   const { workspace, visible, close, mobile, toggleLibrary, theme, create, help, toast } = desk;
   const { state, path } = workspace;
+  const jump = useSearchJump(path, desk.session.doc);
   const library = (
     <Library
       state={state}
       views={desk.views}
       path={path}
-      select={(target) => {
+      select={(target, match) => {
+        jump(target, match);
         desk.views.select(target);
         close();
       }}

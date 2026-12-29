@@ -43,9 +43,9 @@ function PageLink({ doc, props }: { doc: DocSummary; props: TreeProps }) {
   );
 }
 
-function CopyButton({ item, props }: { item: TreeItem; props: TreeProps }) {
+export function CopyButton({ item, reference }: { item: TreeItem; reference: TreeProps["reference"] }) {
   return (
-    <button className="copy-reference" title="Copy link or path" aria-label={"Copy link or path for " + item.title} onClick={() => props.reference(item)}>
+    <button className="copy-reference" title="Copy link or path" aria-label={"Copy link or path for " + item.title} onClick={() => reference(item)}>
       <Link2 />
     </button>
   );
@@ -75,7 +75,7 @@ function Branch({ item, props }: { item: TreeItem; props: TreeProps }) {
             <span translate="no">{title}</span>
           </button>
         )}
-        <CopyButton item={item} props={props} />
+        <CopyButton item={item} reference={props.reference} />
       </div>
       {open && (
         <div className="branch">
@@ -100,7 +100,7 @@ export function DocTree({ items, ...props }: TreeProps & { items: TreeItem[] }) 
                 <small>Empty</small>
               </p>
             )}
-            <CopyButton item={item} props={props} />
+            <CopyButton item={item} reference={props.reference} />
           </div>
         );
       })}

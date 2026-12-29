@@ -107,12 +107,14 @@ test("search covers both views and says which one a result is in", async () => {
   await waitFor(() => expect(text(".library nav")).toContain("Reading list"));
   const place = (title: string) =>
     [...document.querySelectorAll(".result")].find((item) => item.textContent?.startsWith(title));
-  expect(place("Reading list")?.textContent).toContain("Confluence · Overview/Reading list.md");
-  expect(place("Search rollout")?.textContent).toContain("My docs · Plans/search.md");
+  expect(place("Reading list")?.textContent).toContain("Confluence / Overview");
+  expect(place("Search rollout")?.textContent).toContain("My docs / Plans");
+  expect(place("Reading list")?.getAttribute("title")).toBe("confluence/Overview/Reading list.md");
   (place("Reading list") as HTMLElement).click();
   location.hash = (place("Reading list") as HTMLAnchorElement).hash;
-  await waitFor(() => expect(selected()).toBe("Confluence"));
+  await waitFor(() => expect(heading()).toBe("Reading list"));
   fill(search, "");
+  await waitFor(() => expect(selected()).toBe("Confluence"));
 });
 
 test("a doc in My docs offers no publishing, only adding it to Confluence", async () => {

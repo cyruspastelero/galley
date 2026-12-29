@@ -6,14 +6,12 @@ import {
   Moon,
   PanelLeft,
   Plus,
-  Search,
   Sun,
 } from "lucide-react";
-import type { SearchResult } from "../../src/core/types";
-import { api, type State } from "./api";
+import type { State } from "./api";
 import { DocTree, type Mark } from "./DocTree";
-import { docsIn, placeOf } from "./mirror";
-import { link, message } from "./model";
+import { LibrarySearch, type SelectDocument } from "./LibrarySearch";
+import { docsIn } from "./mirror";
 import { isCopyNoted } from "./proof";
 import { SpaceHeader, SpaceSetup, ViewTabs } from "./Space";
 import { tree, type TreeItem } from "./tree";
@@ -109,52 +107,13 @@ interface Props {
   views: Views;
   path: string;
   hide: () => void;
-  select: (path: string) => void;
+  select: SelectDocument;
   create: () => void;
   bring: () => void;
   push: () => void;
   theme: () => void;
   dark: boolean;
   help: () => void;
-}
-
-function Results({ query, select, views }: Pick<Props, "select" | "views"> & { query: string }) {
-  const { docs, mirror } = views;
-  const [results, setResults] = useState<SearchResult[]>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    const timer = setTimeout(
-      () =>
-        api.search(query).then(
-          (data) => {
-            if (active) setResults(data.results);
-          },
-          (reason) => {
-            if (active) setError(message(reason));
-          },
-        ),
-      160,
-    );
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [query, docs]);
-  if (error) return <p role="alert">{error} Try searching again.</p>;
-  if (!results) return <p>Searching…</p>;
-  if (!results.length) return <p>No results. Try a different title or phrase.</p>;
-  return (
-    <>
-      {results.map((result) => (
-        <a className="result" key={result.path} href={link(result.path)} onClick={() => select(result.path)}>
-          <span>{result.title}</span>
-          <small translate="no">{placeOf(result.path, mirror)}</small>
-          {result.matches[0] && <small>{result.matches[0].text}</small>}
-        </a>
-      ))}
-    </>
-  );
 }
 
 interface TreeView {
@@ -210,7 +169,6 @@ function OwnView({ props, reference }: TreeView) {
 }
 
 export function Library(props: Props) {
-  const [query, setQuery] = useState("");
   const [target, reference] = useState<TreeItem>();
   return (
     <aside className="library">
@@ -223,34 +181,16 @@ export function Library(props: Props) {
           <PanelLeft />
         </button>
       </div>
-      <label className="search">
-        <Search />
-        <input
-          type="search"
-          aria-label="Search documents"
-          placeholder="Search documents"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <ViewTabs
-        view={props.views.view}
-        show={(view) => {
-          setQuery("");
-          props.views.showView(view);
-        }}
-      />
-      <div className="view" id="library-view" role="tabpanel" aria-labelledby={"view-" + props.views.view}>
-        {query.trim() ? (
-          <nav aria-label="Search results">
-            <Results key={query} query={query.trim()} views={props.views} select={props.select} />
-          </nav>
-        ) : props.views.view === "confluence" ? (
-          <SpaceView props={props} reference={reference} />
-        ) : (
-          <OwnView props={props} reference={reference} />
-        )}
-      </div>
+      <LibrarySearch views={props.views} path={props.path} select={props.select} reference={reference}>
+        <ViewTabs view={props.views.view} show={props.views.showView} />
+        <div className="view" id="library-view" role="tabpanel" aria-labelledby={"view-" + props.views.view}>
+          {props.views.view === "confluence" ? (
+            <SpaceView props={props} reference={reference} />
+          ) : (
+            <OwnView props={props} reference={reference} />
+          )}
+        </div>
+      </LibrarySearch>
       {props.state && target && <ReferenceDialog state={props.state} item={target} views={props.views} close={() => reference(undefined)} />}
       <footer className="row">
         <button onClick={props.help}>

@@ -232,16 +232,6 @@ dialog.reference [role="status"] {
     width: 4px;
   }
 }
-.library nav .result {
-  display: block;
-  padding-block: 8px;
-}
-.result > * {
-  display: block;
-}
-.result span {
-  color: var(--ink);
-}
 footer {
   padding: 12px 0;
   border-top: 1px solid var(--rule);
