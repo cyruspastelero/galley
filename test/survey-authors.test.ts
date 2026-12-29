@@ -103,12 +103,12 @@ describe("staying polite with a large space", () => {
   });
 
   it("waits longer each time when Confluence does not say how long", async () => {
-    let refusals = 3;
-    meanwhile = () => void ((refusals -= 1) || kit.fake.failures.clear());
+    // By rounds, not by refusals: several requests can be refused together, and then wait equally long.
+    meanwhile = () => void (new Set(waits).size === 3 && kit.fake.failures.clear());
     for (const id of ["200", "201", "202", "203", "204"]) kit.fake.failures.set(`/wiki/api/v2/pages/${id}`, 429);
     expect((await ask()).authors!.unread).toEqual([]);
     const lengths = [...new Set(waits)];
-    expect(lengths.length).toBeGreaterThan(1);
+    expect(lengths).toHaveLength(3);
     expect(lengths).toEqual([...lengths].sort((a, b) => a - b));
   });
 
