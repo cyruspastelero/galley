@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 
 const FOLDER = [".galley", "history"] as const;
@@ -100,15 +100,39 @@ export async function remove(name: string, home: string, inside: string[], isOld
   if (info?.isFile() && (!isOld || Date.now() - info.mtimeMs > UNUSED_MS)) await rm(join(folder, name), { force: true });
 }
 
+async function makeRealFolder(path: string): Promise<boolean> {
+  await mkdir(path, { mode: 0o700 }).catch((error: unknown) => {
+    if (!hasCode(error, "EEXIST")) throw error;
+  });
+  return isFolder(path);
+}
+
+/** Each deletion gets a fresh directory. Protect older trash too when nobody has set their own Git rules. */
+export async function makeTrashEntry(home: string): Promise<string | null> {
+  const local = join(home, ".galley");
+  const trash = join(local, "trash");
+  if (await realpath(home) !== home || !(await makeRealFolder(local)) || !(await makeRealFolder(trash))) return null;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const entry = await mkdtemp(join(trash, stamp + "-"));
+  const ignore = join(trash, ".gitignore");
+  try {
+    await writeFile(ignore, "*\n", { flag: "wx", mode: 0o600 });
+  } catch (error: unknown) {
+    if (!hasCode(error, "EEXIST")) throw error;
+    // A custom file or link belongs to the user. Ignore this new entry from inside it instead.
+    if (!(await lstat(ignore)).isFile() || await readPlain(ignore, 2) !== "*\n") {
+      await writeFile(join(entry, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 });
+    }
+  }
+  return entry;
+}
+
 /** Makes the folder one part at a time, and refuses a link, which could lead out of the docs folder. */
 export async function makeFolder(home: string, ...inside: string[]): Promise<string> {
   let path = home;
   for (const part of [...FOLDER, ...inside]) {
     path = join(path, part);
-    await mkdir(path, { mode: 0o700 }).catch((error: unknown) => {
-      if (!hasCode(error, "EEXIST")) throw error;
-    });
-    if (!(await isFolder(path))) throw new Error(`${path} is not a folder.`);
+    if (!(await makeRealFolder(path))) throw new Error(`${path} is not a folder.`);
     if (part !== FOLDER[1]) continue;
     // A folder from a repository can come with other rules, and git would then take copies of the docs.
     if ((await readPlain(join(path, ".gitignore"))) !== "*\n") await writeWhole(join(path, ".gitignore"), "*\n");

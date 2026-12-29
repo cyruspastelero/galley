@@ -7,6 +7,7 @@ import { hashText } from "../core/parse.js";
 import { matchDoc, rankResults } from "../core/search.js";
 import type { Doc, DocSummary, DocVersion, SearchResult, Writer } from "../core/types.js";
 import { History } from "./history.js";
+import { makeTrashEntry } from "./history-files.js";
 
 export type StoreErrorCode = "invalid" | "missing" | "exists" | "conflict" | "unreadable";
 type IncludeEntry = (path: string, entry: Dirent) => boolean;
@@ -340,10 +341,10 @@ export class DocStore {
   }
 
   private async placeInTrash(path: string): Promise<{ target: string; trashedTo: string }> {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const trashedTo = `.galley/trash/${stamp}/${path}`;
-    const target = join(this.root, trashedTo);
-    this.assertReal(await this.realParent(target));
+    const folder = await makeTrashEntry(this.root);
+    if (!folder) throw new StoreError("invalid", "The trash must be a real folder inside this docs folder.");
+    const trashedTo = `.galley/trash/${basename(folder)}/${path}`;
+    const target = join(folder, path);
     await mkdir(dirname(target), { recursive: true });
     return { target, trashedTo };
   }
