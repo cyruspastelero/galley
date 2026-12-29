@@ -1,11 +1,14 @@
 import { Component, createRef, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Block, Doc } from "../../src/core/types";
+import { addEditButtons, useDiagramEditor } from "./EditDiagram";
 import { diagram } from "./images";
+import type { Proof } from "./proof";
 
 const Content = memo(function Content({ html }: { html: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelectorAll("pre, code, kbd").forEach((node) => node.setAttribute("translate", "no"));
+    if (ref.current) addEditButtons(ref.current);
     let active = true;
     ref.current?.querySelectorAll<HTMLElement>(".diagram pre").forEach(async (source) => {
       try {
@@ -144,8 +147,9 @@ function useActiveHeading(doc: Doc, ref: React.RefObject<HTMLDivElement | null>)
   return active;
 }
 
-export function Reader(props: ReaderProps) {
+export function Reader({ proof, ...props }: ReaderProps & { proof: Proof }) {
   const { doc, step } = props;
+  const diagramEditor = useDiagramEditor(doc, proof);
   const ref = useRef<HTMLDivElement>(null);
   const active = useActiveHeading(doc, ref);
   const headings = doc.headings.filter((h) => h.level !== 1 || doc.headings[0] !== h);
@@ -160,6 +164,7 @@ export function Reader(props: ReaderProps) {
       tabIndex={0}
       aria-label="Document"
       onClick={(event) => {
+        diagramEditor.open(event.target as Element);
         const anchor = (event.target as Element).closest<HTMLAnchorElement>("a[data-anchor]");
         if (anchor) {
           event.preventDefault();
@@ -185,6 +190,7 @@ export function Reader(props: ReaderProps) {
           </nav>
         )}
       </div>
+      {diagramEditor.dialog}
     </div>
   );
 }

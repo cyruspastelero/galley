@@ -176,8 +176,21 @@ article img {
   vertical-align: middle;
 }
 .diagram {
+  position: relative;
   overflow-x: auto;
   border-radius: 6px;
+}
+.diagram > [data-edit-diagram] {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  user-select: none;
+}
+@media (hover: hover) {
+  .diagram:not(:hover, :focus-within) > [data-edit-diagram] {
+    opacity: 0;
+  }
 }
 .diagram img {
   max-width: 100%;

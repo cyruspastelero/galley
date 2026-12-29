@@ -166,7 +166,7 @@ function useKeys(desk: Desk) {
   } = desk;
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (modal || event.isComposing || event.altKey) return;
+      if (modal || document.querySelector("dialog[open]") || event.isComposing || event.altKey) return;
       const key = event.key.toLowerCase();
       const command = event.metaKey || event.ctrlKey;
       const typing =
@@ -207,7 +207,7 @@ function Surface({ desk }: { desk: Desk }) {
               <Editor value={draft?.text ?? doc.markdown} onChange={proof.type} cursor={cursor} />
             </Suspense>
           )}
-          <Reader doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
+          <Reader proof={proof} doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
           {kit}
         </div>
       ) : !path && state ? (
