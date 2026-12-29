@@ -27,7 +27,7 @@ Two-way sync, multi-user editing, a WYSIWYG editor, a database, or hosting.
 
 ## Syntax
 
-Standard GitHub Markdown, plus two inline tokens. All of it stays readable as plain text.
+Standard GitHub Markdown, plus a few tokens in braces. All of it stays readable as plain text.
 
 | Markdown | In Confluence |
 |---|---|
@@ -41,6 +41,8 @@ Standard GitHub Markdown, plus two inline tokens. All of it stays readable as pl
 | `<details><summary>Title</summary>` | Expand |
 | `{status:yellow:In review}` | Status lozenge (`neutral`, `purple`, `blue`, `red`, `yellow`, `green`) |
 | `{date:2026-12-28}` | Date |
+| `{toc}`, `{children}` | Table of contents, list of child pages. Confluence fills them in |
+| `{columns}`, `{column}`, `{/columns}` | Two or three columns, at the top level of a page |
 | ` ```mermaid ` | Numbered marker, plus the diagram as a PNG to copy |
 | `![alt](picture.png)` | Numbered marker, plus the picture to copy |
 
@@ -59,7 +61,7 @@ Every call under `/api` must send the key from the link in the header `x-galley`
 | `GET /api/doc?path=` | `Doc` |
 | `POST /api/doc` `{ path, template? }` | 201 `Doc`; 409 if it exists |
 | `PUT /api/doc` `{ path, markdown, baseHash }` | `Doc`; 409 `{ error, current: Doc }` if the file changed since `baseHash` |
-| `POST /api/rename` `{ from, to }` | `Doc` |
+| `POST /api/rename` `{ from, to }` | `Doc`. Takes the docs in the folder of the same name along, and fixes links |
 | `POST /api/trash` `{ path }` | `{ trashedTo }`; moved to `.galley/trash`, never deleted |
 | `GET /api/search?q=` | `{ results: [{ path, title, matches: [{ line, text }] }] }` |
 | `GET /api/copy?path=&target=` | `CopyResult`; target is `confluence`, `google` or `markdown` |
@@ -79,6 +81,9 @@ Types are in `src/core/types.ts`.
 | `GET /api/confluence/pages?space=<id>` | `{ pages: [{ id, title }] }`, to choose a parent |
 | `GET /api/confluence/page?path=` | `{ page: { url, isCurrent } \| null, suggestedParent: { path, pageId, spaceId } \| null }`. Local, no request |
 | `POST /api/confluence/publish` `{ path, baseHash, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
+| `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost }] }`. `page` is an address, or null for the personal space |
+| `GET /api/confluence/push?space=<id>` | `{ approval, steps: [{ action, path, title, url, detail, notes }] }`. Changes nothing |
+| `POST /api/confluence/push` `{ approval, pictures, spaceId? }` | `{ done, failed }`; 409 `plan-changed` if the plan is no longer the same. Here `pictures` is keyed by doc path first |
 
 `pictures` maps an asset's `index` to a base64 PNG. Send one for every diagram and every SVG; other pictures are read
 from the folder. A 409 from publish carries `code`: `needs-space`, `edited-in-confluence` (with `url`; if the reader
@@ -90,6 +95,16 @@ The page body is Atlassian Document Format, made by running the clipboard HTML t
 and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remembers which page
 each doc became, by file path. It decides which page gets overwritten, so it stays out of the docs folder, where any
 agent could change it. The cost: moving a file outside Galley forgets its page, until publishing finds it by title.
+
+## Pushing a folder
+
+`src/confluence/push.ts` compares every linked doc with its page and makes a plan. `approval` is a hash of that plan. To
+apply it, the server makes the plan again and stops if the hash differs, so nothing happens that the reader didn't see.
+
+Pages are created, then moved, then updated, then deleted, deepest first. The first failure stops the rest, so a delete
+never follows a failed update. Only pages the connected person created in their own personal space can be deleted.
+`ConfluenceClient.trashPage` checks that itself, right before the request, so no caller can skip it. A page is also kept if it is a space's home page, if someone edited it since, or if it
+has pages under it that this folder doesn't have. Delete means Confluence's own trash.
 
 ## Importing
 

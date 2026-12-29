@@ -13,7 +13,9 @@ What Galley is meant to guarantee:
 - One hostile doc cannot stop the app. A doc that takes too long to format is shown as plain text,
   and is never published that way.
 - A document cannot run script in the app, whoever wrote it.
-- It contacts no other machine, except Atlassian when you connect, publish or import.
+- It contacts no other machine, except Atlassian when you connect, publish, import or push.
+- It deletes a Confluence page only if you created it, in your own personal space, and you approved the plan that names it.
+  The page goes to that space's trash.
 - Your API token stays in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian.
 
 Dependencies are locked in `pnpm-lock.yaml`, checked with `pnpm audit` on every push, and watched by GitHub's alerts. In this
@@ -21,5 +23,5 @@ repository one package is moved to a fixed version that Atlassian's schema doesn
 which and why. An npm install of Galley would still bring the old one, which Galley never loads.
 
 Other programs running under your own account can read the same files and may be able to use the saved token.
-An agent that runs commands can also pass `--overwrite` itself: only its instructions tell it to ask you. Galley does not
+An agent that runs commands can also pass `--overwrite` or `--apply` itself: only its instructions tell it to ask you. Galley does not
 try to stop either.

@@ -79,7 +79,7 @@ This is the sample plan after one paste into Atlassian's editor:
 You need [Node](https://nodejs.org) 22 or newer.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.1.0/galley-docs-0.1.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.2.0/galley-docs-0.2.0.tgz
 galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```
@@ -122,7 +122,9 @@ page with a different title, run `galley publish plan.md --page <page link>`.
 To publish: `read:confluence-user`, `read:space:confluence`, `read:page:confluence`, `write:page:confluence`,
 `read:attachment:confluence` and `write:confluence-file`.
 
-To import as well: `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
+To import or push as well: `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
+
+To let a push delete pages: `delete:page:confluence`.
 
 </details>
 
@@ -133,14 +135,34 @@ galley import https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Payments --in
 ```
 
 This saves the page, its pictures and every page under it as Markdown, in matching folders. A space address brings in the
-space's home page and everything under that.
+space's home page and everything under that. `galley import --mine --into ~/docs` copies your personal space. In the app,
+use **Import from Confluence** above the list of docs.
 
 Run it again to refresh. Docs you haven't edited are updated. Docs you have edited are left alone, and so are docs written
 here that hold more than their page can, such as diagram source.
 
-Markdown can't hold everything a Confluence page can. Macros, columns, mentions and inline comments are the common losses.
+Markdown can't hold everything a Confluence page can. What gets lost is usually a macro, a mention or an inline comment.
 Galley compares each doc with its page, tells you what is missing, and won't replace that page until you confirm. It
 doesn't count column widths and table layout, and publishing resets them.
+
+## Rearrange here, then push
+
+Once your pages are here, edit them, move them into other folders, add new ones and delete old ones. Confluence doesn't
+change while you work. Then press **Push to Confluence** in the app, or run:
+
+```sh
+galley push ~/docs                      # shows what would change, and changes nothing
+galley push ~/docs --apply <approval>   # makes exactly those changes
+```
+
+The plan lists every page to create, move, update and delete. If a doc or a page changes after you saw the plan, Galley
+stops and shows you a new one. It leaves out pages that someone else edited, and tells you why. Deletes come last, and only
+if everything before them worked.
+
+Galley only deletes pages **in your personal space that you created**. It never deletes a page in a team space, or one that
+someone else wrote, even if you delete its doc here. Deleted pages go to the trash of their Confluence space, where you can restore them.
+
+Docs with diagrams have to be pushed from the app, because the terminal can't draw them.
 
 ## Working with agents
 
@@ -150,13 +172,13 @@ one of them when they open the folder. It also adds three skills, for Claude Cod
 
 | Skill | The agent uses it to |
 |---|---|
-| [`galley-write`](skills/galley-write/SKILL.md) | Write or update a doc, pick the right Confluence blocks, and check it |
-| [`galley-publish`](skills/galley-publish/SKILL.md) | Publish or import, and stop to ask when a page would be replaced |
+| [`galley-write`](skills/galley-write/SKILL.md) | Write a doc that doesn't read like AI, pick the right Confluence blocks, and check it |
+| [`galley-publish`](skills/galley-publish/SKILL.md) | Publish, import or push, and stop to ask before a page is replaced or deleted |
 | [`galley-organize`](skills/galley-organize/SKILL.md) | Set up a folder you already have, move docs, match them to pages |
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 
-Agents can also run Galley. Add `--json` to `new`, `check`, `list`, `move`, `import` or `publish` for output a program can read:
+Agents can also run Galley. Add `--json` to `new`, `check`, `list`, `move`, `import`, `publish` or `push` for output a program can read:
 
 ```sh
 galley list --json                                   # every doc, and whether it is published
@@ -180,6 +202,8 @@ Confluence blocks. Table columns get widths that follow their text:
 | `{status:green:Done}` | A status lozenge |
 | `{date:2026-01-31}` | A date |
 | `<details><summary>Title</summary>` | An expand |
+| `{toc}` `{children}` | A table of contents, a list of child pages |
+| `{columns}` … `{column}` … `{/columns}` | Two or three columns |
 | A `mermaid` code block | A diagram, copied as a picture |
 
 ## Commands
@@ -195,14 +219,15 @@ Confluence blocks. Table columns get widths that follow their text:
 | `galley connect` | Connect your Confluence account |
 | `galley publish plan.md --space ENG` | Create the page, or update it. Diagrams need the app |
 | `galley list` | List docs, and which are Confluence pages |
-| `galley move old.md new.md` | Move or rename a doc and keep its page |
-| `galley import <page link>` | Save a page and the pages under it as docs |
+| `galley move old.md new.md` | Move or rename a doc and the docs under it. Links and pages follow |
+| `galley import <page link>` | Save a page and the pages under it as docs. `--mine` copies your personal space |
+| `galley push [folder]` | Show what differs from Confluence, and make those changes with `--apply` |
 | `galley guide` | Print the writing guide |
 
 ## Privacy and security
 
 - Your docs stay in your folder. There is no Galley account, no telemetry and no sync.
-- Galley contacts only Atlassian, and only when you connect, publish or import.
+- Galley contacts only Atlassian, and only when you connect, publish, import or push.
 - The app answers on your own computer only, and needs the key in the link it prints. The plain address shows no docs in a
   browser that never used that link.
 - Your API token is kept in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian, and
@@ -211,7 +236,8 @@ Confluence blocks. Table columns get widths that follow their text:
   never hidden ones such as `.env`.
 - Replacing a page that Galley didn't write last needs your yes, for that exact version. If the page changes first, Galley
   asks again. On the command line an agent could give that yes itself, so its instructions tell it to ask you first.
-- Deleting a doc moves it to `.galley/trash` in the same folder.
+- Deleting a doc moves it to `.galley/trash` in the same folder. In Confluence, Galley only deletes pages you created in your
+  personal space.
 
 Programs that run under your own account, agents included, can already read your files and may be able to use the saved
 token. Galley doesn't try to stop them.
@@ -233,17 +259,18 @@ Galley needs nine packages to run. They and everything they bring in have permis
 
 The app is built with [React](https://react.dev), [CodeMirror](https://codemirror.net), [Mermaid](https://mermaid.js.org),
 [Lucide](https://lucide.dev) icons and the [Geist](https://vercel.com/font) fonts. They are bundled, so the app itself
-loads nothing from the internet. Exact versions are in `pnpm-lock.yaml`, and GitHub's alerts watch them.
+loads nothing from the internet. The writing checks in `galley-write` draw on
+[humanizer](https://github.com/blader/humanizer) by Siqi Chen (MIT). Exact versions are in `pnpm-lock.yaml`, and GitHub's alerts watch them.
 
 ## Limits
 
-- **This is an early version.** Pasting was checked in Atlassian's live editor. Publishing and importing are tested against
-  a stand-in for Confluence's API, so try them on a test page first.
+- **This is an early version.** Pasting was checked in Atlassian's live editor. Publishing, importing
+  and pushing are tested against a stand-in for Confluence's API, and were tried on one real site. Start with a test page.
 - It works with Confluence Cloud, not Data Center. Your company can turn API tokens off.
 - Copying for Google Docs and Word keeps plain formatting only, and has had less testing.
 - Links between your docs are pasted as plain text. Publishing keeps them.
-- Move docs in the app or with `galley move`. If you move a published file any other way, Galley forgets its page. It finds
-  the page again by title when you publish, and asks first. Links inside a moved doc are yours to fix.
+- Move docs in the app or with `galley move`. Both keep links working. If you move a published file any other way, a push
+  still recognises it by its text or title, but links to it break.
 - Diagrams are drawn by the app, so publish docs that have them from there, not from the terminal.
 
 ## Contributing
