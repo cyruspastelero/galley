@@ -2,11 +2,12 @@ import type { Dialect } from "./dialect.js";
 import { confluence } from "./dialects/confluence.js";
 import { google } from "./dialects/google.js";
 import { preview } from "./dialects/preview.js";
+import { fingerprints } from "./fingerprint.js";
 import { withoutFrontmatter } from "./frontmatter.js";
 import { hashText, parseDoc, type ParsedDoc, plainDoc } from "./parse.js";
 import { renderDoc } from "./render.js";
 import { withinLimit } from "./time-limit.js";
-import type { CopyResult, CopyTarget, Doc, DocSummary, Note } from "./types.js";
+import type { Asset, CopyResult, CopyTarget, Doc, DocSummary, Note } from "./types.js";
 
 /** When a doc took too long, by its hash. It is tried again later, because the computer may only have been busy. */
 const tooSlow = new Map<string, number>();
@@ -95,4 +96,63 @@ function copyFrom(parsed: ParsedDoc, path: string, markdown: string, dialect: Di
     assets: rendered.assets,
     notes: [...problemNotes(parsed), ...(titleNote ? [titleNote] : []), ...rendered.notes],
   };
+}
+
+/** One block as it goes to the page. */
+export interface PageBlock {
+  html: string;
+  /** Stays the same for as long as the block says the same. */
+  print: string;
+  source: string;
+  /** First and last line in the file, after any frontmatter. */
+  line: number;
+  end: number;
+  notes: Note[];
+}
+export interface PageBlocks {
+  blocks: PageBlock[];
+  isFormatted: boolean;
+  assets: Asset[];
+  /** Notes about the doc as a whole. */
+  notes: Note[];
+  /** The heading that became the title of the page. */
+  titleSource: string;
+  /** What the file has that no block shows: frontmatter, comments and link definitions. */
+  hidden: string;
+}
+
+/** The blocks of a page body, without the heading that becomes its title. */
+export function buildPageBlocks(path: string, markdown: string, dialect: Dialect, address: (path: string) => string): PageBlocks {
+  return parsed(markdown, (doc) => {
+    const rendered = renderDoc(doc, path, dialect);
+    const prints = fingerprints(doc, path, address);
+    const skipped = leadingTitle(doc, path) ? 1 : 0;
+    const shown = doc.blocks
+      .map(({ source, line, end }, index) => ({ html: rendered.blocks[index] ?? "", print: prints.blocks[index] ?? "", source, line, end, notes: rendered.blockNotes[index] ?? [] }))
+      .slice(skipped)
+      .filter(({ html }) => html);
+    const last = doc.blocks.at(-1)?.end ?? 1;
+    const footnotes = { html: rendered.footnotes, print: prints.footnotes, source: "", line: last, end: last, notes: rendered.blockNotes.at(-1) ?? [] };
+    const titleSource = skipped ? (doc.blocks[0]?.source ?? "") : "";
+    return {
+      blocks: rendered.footnotes ? [...shown, footnotes] : shown,
+      isFormatted: doc.isFormatted,
+      assets: rendered.assets,
+      notes: problemNotes(doc),
+      titleSource,
+      hidden: without(markdown, [titleSource, ...shown.map(({ source }) => source)]),
+    };
+  });
+}
+
+function without(markdown: string, parts: string[]): string {
+  let rest = "";
+  let from = 0;
+  for (const part of parts) {
+    const start = markdown.indexOf(part, from);
+    if (start === -1) return markdown;
+    rest += markdown.slice(from, start);
+    from = start + part.length;
+  }
+  return rest + markdown.slice(from);
 }

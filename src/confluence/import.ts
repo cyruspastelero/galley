@@ -5,9 +5,12 @@ import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
 import { type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
+import { type Addresses, addressesIn, hashFiles } from "./addresses.js";
 import { saysTheSame } from "./compare.js";
+import { type Original, type Originals, pack, pairUp } from "./originals.js";
+import { type BodyBlock, toPageBody } from "./page-body.js";
 import type { PageLink, PageLinks } from "./links.js";
-import { PICTURE_TYPES, toPageBody } from "./publish.js";
+import { PICTURE_TYPES } from "./publish.js";
 import { adfToMarkdown, unifyLines } from "./to-markdown.js";
 
 const MAX_PAGES = 500;
@@ -38,6 +41,12 @@ export class ImportError extends Error {}
 interface Source {
   page: Page;
   body: unknown;
+}
+
+interface Converted {
+  markdown: string;
+  lost: string[];
+  originals: Originals;
 }
 
 export interface PlannedPage {
@@ -188,9 +197,9 @@ export class Importer {
       if (link && current && !link.isImported && !isPlain(current)) {
         return { ...item, result: "skipped", reason: "It was written here, and the page cannot hold all of it. Copy the changes over by hand." };
       }
-      const { markdown, lost } = await this.convert(page, body, path, paths);
+      const { markdown, lost, originals } = await this.convert(page, body, path, paths);
       const doc = current ? await this.store.save(path, markdown, current.hash) : await this.store.create(path, markdown);
-      await this.remember(doc, page, lost);
+      await this.remember(doc, page, lost, originals);
       return { ...item, result: current ? "updated" : "created", lost };
     } catch (error: unknown) {
       const isExpected = error instanceof ConfluenceError || error instanceof StoreError || error instanceof RangeError;
@@ -199,28 +208,42 @@ export class Importer {
     }
   }
 
-  private async convert(page: Page, body: unknown, path: string, paths: ReadonlyMap<string, string>): Promise<{ markdown: string; lost: string[] }> {
-    const content = unifyLines((body as AdfNode | null)?.content ?? []);
+  private async convert(page: Page, body: unknown, path: string, paths: ReadonlyMap<string, string>): Promise<Converted> {
+    const raw = (body as AdfNode | null)?.content ?? [];
+    const content = unifyLines(raw);
     const folder = posix.dirname(path);
     const pictures = await this.downloadPictures(page, content, folder);
-    const { markdown, lost } = adfToMarkdown(page.title, content, {
+    const { markdown, blocks: converted } = adfToMarkdown(page.title, content, {
       picture: (fileId) => pictures.get(fileId) ?? null,
       link: (href) => {
         const target = paths.get(pageIdIn(absolute(href, page.url), this.site) ?? "");
         return target ? encodePath(posix.relative(folder, target)) : absolute(href, page.url);
       },
     });
-    if (summarize(path, markdown, "").title !== page.title.replace(/\s+/g, " ").trim()) lost.push("the exact title");
-    if (lost.length === 0 && !this.survives(content, page.url, path, markdown, paths)) lost.push("some formatting");
-    return { markdown, lost };
+    const ids = new Map([...paths].map(([id, file]) => [file, id]));
+    const files = [...pictures.values()].map((file) => posix.join(folder, decodeURIComponent(file)));
+    const { address, targets }: Addresses = addressesIn(this.store.root, (file) => (ids.has(file) ? `${this.site}/${ids.get(file)}` : null), await hashFiles(this.store, files));
+    const { blocks, assets } = toPageBody({ path, markdown }, (file) => (ids.has(file) ? `https://${this.site}/wiki/pages/${ids.get(file)}` : null), address);
+    const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "", size: null, isDiagram: false }]));
+    const pairs = pairUp(content, converted, blocks);
+    let next = 0;
+    const kept = pairs.map(({ blocks: own, ...pair }): Original => {
+      const rebuilt = own.map((index) => blocks[index] as BodyBlock).flatMap(({ nodes }) => nodes);
+      if (pair.lost.length === 0 && !this.survives(pair.nodes, page.url, rebuilt, placed)) pair.lost.push("some formatting");
+      // What goes back is what Confluence sent, not the copy with its line ends made the same.
+      return { ...pair, nodes: raw.slice(next, (next += pair.nodes.length)) };
+    });
+    const title = summarize(path, markdown, "").title;
+    const lost = [...(title === page.title.replace(/\s+/g, " ").trim() ? [] : ["the exact title"]), ...kept.flatMap((block) => block.lost)];
+    const originals: Originals = { format: 1, title: { page: page.title, doc: title }, targets: targets(), blocks: kept };
+    // Before the doc is written: a page nested too deeply to remember fails here, and leaves nothing half done.
+    pack(originals);
+    return { markdown, lost: [...new Set(lost)], originals };
   }
 
-  /** Turns the Markdown back into a page and compares. This catches losses the converter does not know about. */
-  private survives(content: AdfNode[], pageUrl: string, path: string, markdown: string, paths: ReadonlyMap<string, string>): boolean {
-    const ids = new Map([...paths].map(([id, file]) => [file, id]));
-    const { adf, assets } = toPageBody({ path, markdown }, (file) => (ids.has(file) ? `https://${this.site}/wiki/pages/${ids.get(file)}` : null));
-    const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "", size: null, isDiagram: false }]));
-    return saysTheSame(content, placeAssets(adf, placed).content, (href) => {
+  /** Compares a block with what its Markdown turns back into. This catches losses the converter does not know about. */
+  private survives(content: AdfNode[], pageUrl: string, rebuilt: AdfNode[], placed: ReadonlyMap<number, PlacedFile>): boolean {
+    return saysTheSame(content, placeAssets({ type: "doc", version: 1, content: rebuilt }, placed).content, (href) => {
       const address = absolute(href, pageUrl);
       return pageIdIn(address, this.site) ?? address;
     });
@@ -246,8 +269,8 @@ export class Importer {
     return saved;
   }
 
-  private remember(doc: Doc, page: Page, lost: string[]): Promise<void> {
-    return this.links.set(doc.path, {
+  private remember(doc: Doc, page: Page, lost: string[], originals: Originals): Promise<void> {
+    const link: PageLink = {
       pageId: page.id,
       spaceId: page.spaceId,
       site: this.site,
@@ -256,7 +279,8 @@ export class Importer {
       hash: doc.hash,
       isImported: true,
       ...(lost.length ? { lost } : {}),
-    });
+    };
+    return this.links.set(doc.path, link, originals);
   }
 }
 

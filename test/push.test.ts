@@ -167,7 +167,7 @@ describe("what a push will not do", () => {
   it("remove parts of a page that Galley could not import", async () => {
     addPage("204", "Old notes", "", "200", [p(text("x")), { type: "extension", attrs: { extensionKey: "jira", extensionType: "a" } }]);
     await bring();
-    await edit("overview/old-notes.md", "x", "y");
+    await edit("overview/old-notes.md", "{kept:jira macro}", "Jira was here");
     expect(await plan()).toEqual(["blocked Old notes"]);
   });
 
@@ -194,7 +194,7 @@ describe("what a push will not do", () => {
     let reads = 0;
     // Readable while the plan is checked, then gone when it is written.
     fake.pages.get = function (id) {
-      if (id === "202" && (reads += 1) > 2) return undefined;
+      if (id === "202" && (reads += 1) > 4) return undefined;
       return Map.prototype.get.call(this, id) as typeof original | undefined;
     };
     const { failed } = await pusher.apply(approval, OPTIONS);
