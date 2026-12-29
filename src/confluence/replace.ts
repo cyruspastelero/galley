@@ -70,7 +70,7 @@ interface Prepared {
 
 const LOST = [
   "The address of the page changes. Links to it from elsewhere lead to the old one.",
-  "Comments, likes, labels, watchers and the page history stay with the old page.",
+  "Comments, likes, labels, watchers and the page history don't come along.",
 ];
 const PLACEHOLDER = JSON.stringify({ type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: "This page is being made. Its text comes in a moment." }] }] });
 const MAX_TITLE = 200;

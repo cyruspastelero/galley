@@ -1,6 +1,7 @@
 // Loaded by Vite's dev server only. Changes live in memory until Vite restarts.
 import { isConnected, mockConfluence } from "./mockConfluence";
 import { editThere, mockMirror, moveThere, setScene, type Desk, type Scene } from "./mockMirror";
+import { isReplaceScene, setReplaceScene } from "./mockReplace";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core/templates";
@@ -160,7 +161,9 @@ function read(action: string, params: URLSearchParams) {
 
 async function answer(request: IncomingMessage, response: ServerResponse, url: URL, action: string) {
   if (action === "scene") {
-    scene(url.searchParams.get("name") as Scene);
+    const name = url.searchParams.get("name");
+    if (isReplaceScene(name)) setReplaceScene(name);
+    else scene(name as Scene);
     return {};
   }
   if (action.startsWith("mirror")) return mockMirror(action, await payload(request), isConnected(), desk, response);

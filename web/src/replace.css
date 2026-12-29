@@ -1,0 +1,41 @@
+dialog.replace {
+  width: min(540px, 94vw);
+}
+.replace [tabindex="-1"]:focus {
+  outline: none;
+  box-shadow: none;
+}
+.replace p {
+  margin: 12px 0;
+}
+.replace a {
+  color: var(--link);
+  text-underline-offset: 3px;
+}
+.replace a svg {
+  width: 12px;
+  height: 12px;
+}
+.replace .outcome {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.replace .links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+main > .replacing {
+  margin: 8px 16px;
+}
+main > .replacing[role="status"] {
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--subtle);
+}
+main > .replacing button {
+  text-decoration: underline;
+}
