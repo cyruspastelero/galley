@@ -85,7 +85,7 @@ const ORDER: Record<PushAction, number> = { create: 0, move: 1, update: 2, delet
 
 const linkNotes = (notes: string[]): string[] => notes.filter((note) => note.includes(NOT_A_PAGE_YET));
 
-async function inChunks<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+export async function inChunks<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   for (let start = 0; start < items.length; start += AT_ONCE) results.push(...(await Promise.all(items.slice(start, start + AT_ONCE).map(work))));
   return results;

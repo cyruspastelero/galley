@@ -26,6 +26,14 @@ export interface Page extends PageRef {
   version: number;
   url: string;
 }
+export interface PlacedPage extends PageRef {
+  /** Empty at the top of its space. */
+  parentId: string;
+  /** "page", "folder", or something else that can have pages under it, such as "whiteboard". */
+  parentType: string;
+  /** Its place among the others under the same parent. */
+  position: number | null;
+}
 interface Owner {
   accountId: string;
   /** Their personal space. Empty when they have none. */
@@ -71,6 +79,22 @@ function text(source: Json, field: string): string {
   const value = source[field];
   if (typeof value !== "string") throw new ConfluenceError(502, `Confluence sent an answer without "${field}".`);
   return value;
+}
+
+function versionOf(data: Json): number {
+  const version = asRecord(data["version"])["number"];
+  if (typeof version !== "number") throw new ConfluenceError(502, 'Confluence sent a page without a "version".');
+  return version;
+}
+function toPlaced(data: Json): PlacedPage {
+  const { parentId, parentType, position } = data;
+  return {
+    id: text(data, "id"),
+    title: text(data, "title"),
+    parentId: typeof parentId === "string" ? parentId : "",
+    parentType: typeof parentType === "string" ? parentType : "page",
+    position: typeof position === "number" ? position : null,
+  };
 }
 
 /** Accepts "acme", "acme.atlassian.net" or a page address. Only Atlassian's own hosts, so the token goes nowhere else. */
@@ -195,9 +219,63 @@ export class ConfluenceClient {
     }
   }
 
+  /**
+   * Where a page is now, whatever its status: "current", "archived" or "trashed". Null when Confluence does not say. That
+   * can mean the page is gone, but also that this account may not see it.
+   */
+  async pageStatus(id: string): Promise<{ status: string; spaceId: string } | null> {
+    const statuses = ["current", "archived", "trashed", "deleted"].map((status) => `status=${status}`).join("&");
+    try {
+      const data = await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}?${statuses}`);
+      if (text(data, "id") !== id) throw new ConfluenceError(502, "Confluence answered about another page.");
+      return { status: text(data, "status"), spaceId: text(data, "spaceId") };
+    } catch (error: unknown) {
+      if (error instanceof ConfluenceError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** Every page of a space with its version and place. Fails rather than leave some out without saying so. */
+  async spacePages(spaceId: string): Promise<(PlacedPage & { version: number })[]> {
+    const items = await this.list(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&limit=${PAGE_SIZE}`, true);
+    return items
+      .filter((item) => item["status"] === "current")
+      .map((item) => ({ ...toPlaced(item), version: versionOf(item) }));
+  }
+
+  /** Everything under a page, folders and whiteboards too. Confluence looks at most ten levels down. */
+  async descendants(pageId: string): Promise<(PlacedPage & { type: string })[]> {
+    const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/descendants?depth=10&limit=${PAGE_SIZE}`, true);
+    const types = new Map(items.map((item) => [item["id"], text(item, "type")]));
+    return items
+      .filter((item) => item["status"] === "current")
+      .map((item) => ({
+        ...toPlaced({ ...item, position: item["childPosition"], parentType: types.get(item["parentId"]) }),
+        type: text(item, "type"),
+      }));
+  }
+
+  /** A folder, or another kind of content that has pages under it. Null when it is gone or hidden from this account. */
+  async container(type: string, id: string): Promise<PlacedPage | null> {
+    if (!/^[a-z]+$/.test(type)) throw new ConfluenceError(502, "Confluence sent a kind of content Galley does not know.");
+    try {
+      return toPlaced(await this.call("GET", `/wiki/api/v2/${type}s/${encodeURIComponent(id)}`));
+    } catch (error: unknown) {
+      if (error instanceof ConfluenceError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async spaceByKey(key: string): Promise<Space | null> {
+    const items = await this.list(`/wiki/api/v2/spaces?keys=${encodeURIComponent(key)}`);
+    const space = items.find((item) => item["key"] === key);
+    return space ? { id: text(space, "id"), key, name: text(space, "name") } : null;
+  }
+
   /** The page body as Atlassian Document Format. */
   async body(id: string): Promise<{ page: Page; body: unknown }> {
     const data = await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}?body-format=atlas_doc_format`);
+    if (data["status"] !== "current") throw new ConfluenceError(404, "The page is no longer in its space.");
     return { page: this.toPage(data), body: JSON.parse(text(asRecord(asRecord(data["body"])["atlas_doc_format"]), "value")) as unknown };
   }
 
@@ -316,8 +394,7 @@ export class ConfluenceClient {
 
   private toPage(data: Json): Page {
     const id = text(data, "id");
-    const version = asRecord(data["version"])["number"];
-    if (typeof version !== "number") throw new ConfluenceError(502, 'Confluence sent a page without a "version".');
+    const version = versionOf(data);
     const webui = asRecord(data["_links"])["webui"];
     const path = typeof webui === "string" && webui.startsWith("/") ? webui : `/pages/viewpage.action?pageId=${id}`;
     return {
@@ -331,15 +408,19 @@ export class ConfluenceClient {
     };
   }
 
-  private async list(path: string): Promise<Json[]> {
+  /** With `isComplete`, a list that is cut short is an error. */
+  private async list(path: string, isComplete = false): Promise<Json[]> {
     const items: Json[] = [];
     let next: string | null = path;
     for (let count = 0; next !== null && count < MAX_LIST_PAGES; count += 1) {
       const data: Json = await this.call("GET", next);
       if (Array.isArray(data["results"])) items.push(...data["results"].map(asRecord));
+      else if (isComplete) throw new ConfluenceError(502, "Confluence sent an answer without a list of pages.");
       const link = asRecord(data["_links"])["next"];
       next = typeof link === "string" && link.startsWith("/wiki/") ? link : null;
+      if (isComplete && next === null && link) throw new ConfluenceError(502, "Confluence did not say where the rest of the pages are.");
     }
+    if (isComplete && next !== null) throw new ConfluenceError(502, `The space has more than ${PAGE_SIZE * MAX_LIST_PAGES} pages, which is more than Galley can copy.`);
     return items;
   }
 

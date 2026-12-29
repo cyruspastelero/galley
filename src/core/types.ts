@@ -77,6 +77,7 @@ export interface SearchResult {
 }
 
 export interface DocEvent {
-  type: "added" | "changed" | "removed";
+  type: "added" | "changed" | "removed" | "mirror";
+  /** Empty for "mirror", which says that the copy of the space has a new state. */
   path: string;
 }

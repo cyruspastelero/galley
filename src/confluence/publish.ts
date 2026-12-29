@@ -9,6 +9,7 @@ import type { Asset, Doc, Note } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type AdfDoc, assetLink, htmlToAdf, type PlacedFile, placeAssets } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "./client.js";
+import { assertMaySend, type MirrorRecord } from "./mirrors.js";
 import { findParent, type PageLink, type PageLinks } from "./links.js";
 
 export interface PublishRequest {
@@ -48,7 +49,16 @@ export class PublishError extends Error {
       | "busy"
       | "plan-changed"
       | "cannot-format"
-      | "wrong-site",
+      | "wrong-site"
+      | "wrong-account"
+      | "wrong-space"
+      | "unsynced"
+      | "local-only"
+      | "new-page"
+      | "no-mirror"
+      | "nested"
+      | "no-conflict"
+      | "damaged",
     message: string,
     readonly url = "",
     /** Set when the reader may agree. Send it back as `overwrite`. */
@@ -132,7 +142,14 @@ export class Publisher {
     }
   }
 
-  private async run(request: PublishRequest): Promise<PublishResult> {
+  /** Whether docs in this folder, or one of them, may go to Confluence. Returns the mirror they are in, if any. */
+  maySend(path: string | null): Promise<MirrorRecord | null> {
+    return assertMaySend(this.store.root, path, { site: this.site, accountId: this.person.accountId });
+  }
+
+  private async run(asked: PublishRequest): Promise<PublishResult> {
+    const mirror = await this.maySend(asked.path);
+    const request = mirror ? await this.keepInSpace(asked, mirror) : asked;
     const doc = await this.store.read(request.path);
     if (request.baseHash !== null && request.baseHash !== doc.hash) {
       throw new PublishError("changed-locally", "This doc changed after you opened it. Read the new version, then publish.");
@@ -141,6 +158,9 @@ export class Publisher {
     // A deleted file can leave a link behind, and its page may be deleted next.
     const pages = new Map((await this.store.list()).flatMap(({ path }) => (all[path]?.site === this.site ? [[path, all[path].url] as const] : [])));
     const existing = await this.findPage(request, doc, all);
+    if (mirror && existing && existing.spaceId !== mirror.spaceId) {
+      throw new PublishError("wrong-space", `Its page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
+    }
     const { adf, isFormatted, assets, notes } = toPageBody(doc, (path) => pages.get(path) ?? null);
     const unlinked = countUnlinked(doc, (path) => pages.has(path));
     if (!isFormatted) {
@@ -168,6 +188,15 @@ export class Publisher {
       personName: this.person.displayName,
       notes,
     };
+  }
+
+  private async keepInSpace(request: PublishRequest, { spaceId, spaceName, nodes }: MirrorRecord): Promise<PublishRequest> {
+    const { parentId } = request;
+    const isElsewhere =
+      (request.spaceId !== null && request.spaceId !== spaceId) ||
+      (parentId && !nodes.some(({ id }) => id === parentId) && (await this.client.page(parentId))?.spaceId !== spaceId);
+    if (isElsewhere) throw new PublishError("wrong-space", `Docs in this folder only go to "${spaceName}".`);
+    return { ...request, spaceId };
   }
 
   /** The page to update, or null to create one. */

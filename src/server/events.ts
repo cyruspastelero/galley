@@ -48,6 +48,10 @@ export class DocEvents {
     await this.watcher.close();
   }
 
+  mirrorChanged(): void {
+    this.send({ type: "mirror", path: "" });
+  }
+
   private send(event: DocEvent): void {
     this.broadcast(`data: ${JSON.stringify(event)}\n\n`);
   }

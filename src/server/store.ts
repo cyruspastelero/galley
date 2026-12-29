@@ -46,15 +46,32 @@ async function isSameFile(a: string, b: string): Promise<boolean> {
 
 export class DocStore {
   /** Writes run one at a time, so a save cannot slip between another save's check and its write. */
-  private queue: Promise<unknown> = Promise.resolve();
-
-  private constructor(readonly root: string) {}
+  private constructor(
+    readonly root: string,
+    private readonly queue: { last: Promise<unknown> } = { last: Promise.resolve() },
+  ) {}
 
   static async open(folder: string): Promise<DocStore> {
     return new DocStore(await realpath(folder));
   }
 
+  /** A store for one folder in this one. Both take turns writing. The folder must be a real one, not a link to another place. */
+  async within(folder: string): Promise<DocStore> {
+    const root = join(this.root, folder);
+    const real = await realpath(root).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT")) throw new StoreError("missing", `The folder "${folder}" is missing.`);
+      throw error;
+    });
+    if (real !== root || !(await stat(real)).isDirectory()) throw new StoreError("invalid", `"${folder}" is not a folder in ${this.root}.`);
+    return new DocStore(root, this.queue);
+  }
+
   async list(): Promise<DocSummary[]> {
+    return (await this.listHashed()).map(({ hash: _, ...summary }) => summary);
+  }
+
+  /** With the hash of each text. Empty for one that cannot be read. */
+  async listHashed(): Promise<(DocSummary & { hash: string })[]> {
     const paths = await this.walk("");
     const docs = await Promise.all(paths.map((path) => this.summary(path)));
     return docs.filter((doc) => doc !== null).sort((a, b) => a.path.localeCompare(b.path));
@@ -131,18 +148,40 @@ export class DocStore {
     });
   }
 
-  trash(path: string): Promise<string> {
+  /** With `baseHash`, only when the text is still that one. */
+  trash(path: string, baseHash?: string): Promise<string> {
     return this.exclusive(async () => {
       const source = await this.resolveDoc(path);
       await this.realInside(source, path);
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const trashedTo = `.galley/trash/${stamp}/${path}`;
-      const target = join(this.root, trashedTo);
-      this.assertReal(await this.realParent(target));
-      await mkdir(dirname(target), { recursive: true });
+      if (baseHash !== undefined) await this.assertUnchanged(source, path, baseHash);
+      const { target, trashedTo } = await this.placeInTrash(path);
       await this.moveFile(source, target, path);
       return trashedTo;
     });
+  }
+
+  /** Keeps the text as it is now, before something else replaces it. */
+  copyToTrash(path: string): Promise<string> {
+    return this.exclusive(async () => {
+      const { bytes } = await this.readInside(await this.resolveDoc(path), path);
+      const { target, trashedTo } = await this.placeInTrash(path);
+      await writeFile(target, bytes, { flag: "wx" });
+      return trashedTo;
+    });
+  }
+
+  /** True for a file that is only a link to another one. */
+  async isLink(path: string): Promise<boolean> {
+    return (await lstat(await this.resolveDoc(path))).isSymbolicLink();
+  }
+
+  private async placeInTrash(path: string): Promise<{ target: string; trashedTo: string }> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const trashedTo = `.galley/trash/${stamp}/${path}`;
+    const target = join(this.root, trashedTo);
+    this.assertReal(await this.realParent(target));
+    await mkdir(dirname(target), { recursive: true });
+    return { target, trashedTo };
   }
 
   async search(query: string): Promise<SearchResult[]> {
@@ -168,8 +207,8 @@ export class DocStore {
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(work);
-    this.queue = result.catch(() => undefined); // The caller gets the error; the queue only needs to move on.
+    const result = this.queue.last.then(work);
+    this.queue.last = result.catch(() => undefined); // The caller gets the error; the queue only needs to move on.
     return result;
   }
 
@@ -187,15 +226,15 @@ export class DocStore {
   }
 
   /** Null when the file vanished or points outside the folder: neither belongs in the list. */
-  private async summary(path: string): Promise<DocSummary | null> {
+  private async summary(path: string): Promise<(DocSummary & { hash: string }) | null> {
     try {
       const { markdown, modifiedAt } = await this.load(await this.resolveDoc(path), path);
-      return summarize(path, markdown, modifiedAt);
+      return { ...summarize(path, markdown, modifiedAt), hash: hashText(markdown) };
     } catch (error: unknown) {
       if (!(error instanceof StoreError)) throw error;
       if (error.code !== "unreadable") return null;
       const name = path.split("/").pop() ?? path;
-      return { path, title: name.replace(/\.md$/i, ""), modifiedAt: new Date(0).toISOString(), status: null };
+      return { path, title: name.replace(/\.md$/i, ""), modifiedAt: new Date(0).toISOString(), status: null, hash: "" };
     }
   }
 

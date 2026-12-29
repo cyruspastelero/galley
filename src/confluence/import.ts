@@ -18,6 +18,8 @@ export interface ImportOptions {
   folder: string;
   children: boolean;
   onPage?: ((item: ImportedPage) => void) | undefined;
+  /** Folders inside the docs folder that no page may be put in. */
+  avoid?: readonly string[];
 }
 export interface ImportedPage {
   path: string;
@@ -28,6 +30,8 @@ export interface ImportedPage {
   reason: string;
   /** What the page has that the doc could not hold. */
   lost: string[];
+  /** Set when the page could not be read, so nothing is known about it. */
+  isUnread?: true;
 }
 export class ImportError extends Error {}
 
@@ -36,7 +40,7 @@ interface Source {
   body: unknown;
 }
 
-interface Planned {
+export interface PlannedPage {
   id: string;
   title: string;
   path: string;
@@ -76,7 +80,7 @@ export async function personalSpaceLink(client: ConfluenceClient, site: string):
   return `https://${site}/wiki/spaces/${encodeURIComponent(key)}`;
 }
 
-function fileName(title: string): string {
+export function fileName(title: string): string {
   const name = title.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, MAX_NAME_LENGTH).replace(/^-+|-+$/g, "");
   return name || "page";
 }
@@ -95,17 +99,25 @@ export class Importer {
     const roots = "pageId" in target ? [await this.client.page(target.pageId)] : await this.client.topPages(target.spaceKey);
     const found = roots.filter((root) => root !== null);
     if (found.length === 0) throw new ImportError("Confluence could not find that page, or your account cannot see it.");
-    const plan = await this.plan(options.children ? found : found.slice(0, 1), options);
+    return this.bring(await this.plan(options.children ? found : found.slice(0, 1), options), options);
+  }
+
+  /** `before` runs ahead of every page that is read or written, and may throw to stop there. */
+  async bring(plan: readonly PlannedPage[], { onPage, before }: Pick<ImportOptions, "onPage"> & { before?: () => void }): Promise<ImportedPage[]> {
     // Everything is read first. A page that cannot be read gets no file, so links to it must keep their web address.
     const read = new Map<string, Source | string>();
-    for (const { id: pageId } of plan) read.set(pageId, await this.read(pageId));
+    for (const { id: pageId } of plan) {
+      before?.();
+      read.set(pageId, await this.read(pageId));
+    }
     const readable = plan.filter(({ id: pageId }) => typeof read.get(pageId) !== "string");
     const paths = new Map([...(await this.knownPages()), ...readable.map(({ id: pageId, path }) => [pageId, path] as const)]);
     const items: ImportedPage[] = [];
     for (const planned of plan) {
       const source = read.get(planned.id) as Source | string;
+      before?.();
       const item = await this.importOne(planned, source, paths);
-      options.onPage?.(item);
+      onPage?.(item);
       items.push(item);
     }
     return items;
@@ -128,18 +140,20 @@ export class Importer {
   }
 
   /** Decides every path before anything is written, so links between the pages can be pointed at files. */
-  private async plan(roots: Pick<Page, "id" | "title">[], { folder, children }: ImportOptions): Promise<Planned[]> {
+  private async plan(roots: Pick<Page, "id" | "title">[], { folder, children, avoid = [] }: ImportOptions): Promise<PlannedPage[]> {
     const links = await this.links.all();
     const existing = new Set((await this.store.list()).map(({ path }) => path));
     const known = new Map(Object.entries(links).filter(([path, link]) => link.site === this.site && existing.has(path)).map(([path, link]) => [link.pageId, path]));
     const taken = new Set([...existing].map(foldCase));
+    const avoided = new Set(avoid.map(foldCase));
     const visited = new Set<string>();
-    const plan: Planned[] = [];
+    const plan: PlannedPage[] = [];
 
     const visit = async (item: { id: string; title: string }, kind: "pages" | "folders", parent: string): Promise<void> => {
       if (visited.has(item.id)) return;
       visited.add(item.id);
-      let base = posix.join(parent, fileName(item.title));
+      const named = posix.join(parent, fileName(item.title));
+      let base = avoided.has(foldCase(named)) ? `${named}-${item.id}` : named;
       if (kind === "pages") {
         if (plan.length === MAX_PAGES) throw new ImportError(`That is more than ${MAX_PAGES} pages. Import a smaller part of the tree.`);
         const before = known.get(item.id);
@@ -160,9 +174,9 @@ export class Importer {
     return plan;
   }
 
-  private async importOne({ title, path, link }: Planned, source: Source | string, paths: ReadonlyMap<string, string>): Promise<ImportedPage> {
+  private async importOne({ title, path, link }: PlannedPage, source: Source | string, paths: ReadonlyMap<string, string>): Promise<ImportedPage> {
     const base = { path, title, url: link?.url ?? "", reason: "", lost: [] as string[] };
-    if (typeof source === "string") return { ...base, result: "skipped", reason: source };
+    if (typeof source === "string") return { ...base, result: "skipped", reason: source, isUnread: true };
     const { page, body } = source;
     try {
       const item = { ...base, title: page.title, url: page.url };
