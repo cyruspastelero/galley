@@ -127,8 +127,9 @@ async function mutation(request: IncomingMessage, response: ServerResponse, acti
   }
   if (action === "doc" && request.method === "POST" && typeof path === "string") {
     response.statusCode = 201;
-    const source = fillTemplate(String(template ?? "blank"), titleFromPath(path), todayIso());
-    if (source !== null) return write(path, source);
+    const [top, ...under] = fillTemplate(String(template ?? "blank"), path, titleFromPath(path), todayIso()) ?? [];
+    for (const page of under) write(page.path, page.markdown);
+    if (top) return write(top.path, top.markdown);
   }
   response.statusCode = 400;
   return { error: "Check the file path." };

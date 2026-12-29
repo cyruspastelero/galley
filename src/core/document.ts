@@ -6,6 +6,7 @@ import { fingerprints } from "./fingerprint.js";
 import { withoutFrontmatter } from "./frontmatter.js";
 import { hashText, parseDoc, type ParsedDoc, plainDoc } from "./parse.js";
 import { renderDoc } from "./render.js";
+import { leftoverNote } from "./templates.js";
 import { withinLimit } from "./time-limit.js";
 import type { Asset, CopyResult, CopyTarget, Doc, DocSummary, Note } from "./types.js";
 
@@ -49,6 +50,11 @@ function problemNotes(parsed: ParsedDoc): Note[] {
   return parsed.problems.map((message) => ({ level: "warning", message, line: 1 }));
 }
 
+function leftovers(markdown: string): Note[] {
+  const note = leftoverNote(markdown);
+  return note ? [note] : [];
+}
+
 export function buildDoc(path: string, markdown: string, modifiedAt: string): Doc {
   return parsed(markdown, (doc) => docFrom(doc, path, markdown, modifiedAt));
 }
@@ -68,7 +74,7 @@ function docFrom(parsed: ParsedDoc, path: string, markdown: string, modifiedAt: 
     blocks,
     headings: rendered.headings,
     assets: rendered.assets,
-    notes: [...problemNotes(parsed), ...rendered.notes],
+    notes: [...problemNotes(parsed), ...leftovers(markdown), ...rendered.notes],
     words: withoutFrontmatter(markdown).match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0,
   };
 }
@@ -104,7 +110,7 @@ function copyFrom(parsed: ParsedDoc, path: string, markdown: string, dialect: Di
     text: withoutFrontmatter(markdown),
     isFormatted: parsed.isFormatted,
     assets: rendered.assets,
-    notes: [...problemNotes(parsed), ...(titleNote ? [titleNote] : []), ...rendered.notes],
+    notes: [...problemNotes(parsed), ...(titleNote ? [titleNote] : []), ...leftovers(markdown), ...rendered.notes],
   };
 }
 

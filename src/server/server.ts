@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCopy } from "../core/document.js";
-import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
+import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { Access } from "./access.js";
 import { configFolder } from "../confluence/config-folder.js";
@@ -12,6 +12,7 @@ import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
 import { MirrorRoutes } from "./mirror-routes.js";
+import { createFromTemplate } from "./new-doc.js";
 import { DocStore } from "./store.js";
 
 export const VERSION = "0.3.0";
@@ -53,9 +54,9 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     const path = requireString(body, "path");
     const title = typeof body["title"] === "string" && body["title"].trim() ? body["title"] : titleFromPath(path);
-    const markdown = fillTemplate(body["template"] === undefined ? "blank" : requireString(body, "template"), title, todayIso());
-    if (markdown === null) throw new HttpError(400, "There is no template with that name.");
-    sendJson(response, 201, await store.create(path, markdown));
+    const made = await createFromTemplate(store, path, title, body["template"] === undefined ? "blank" : requireString(body, "template"));
+    if (!made) throw new HttpError(400, "There is no template with that name.");
+    sendJson(response, 201, made.doc);
   },
   "PUT /api/doc": async ({ store, request, response }) => {
     const body = await readJson(request);

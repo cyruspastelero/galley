@@ -5,9 +5,10 @@ import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildCopy } from "../core/document.js";
 import { guide } from "../core/guide.js";
-import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
+import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
+import { createFromTemplate } from "../server/new-doc.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
@@ -32,7 +33,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley [folder]             Open a folder of Markdown docs (default: this folder)
   galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and the skills
   galley skills               Install the skills for every project, in ~/.claude and ~/.agents
-  galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
+  galley new <file.md>        Create a doc     --title "…"  --template <name>
+                              One page: ${templates.filter(({ pages }) => pages === 1).map(({ id }) => id).join(", ")}
+                              With pages under it: ${templates.filter(({ pages }) => pages > 1).map(({ id }) => id).join(", ")}
   galley check <file.md>...   List what will not survive a paste, and mistakes in diagrams. Exits 1 on warnings
                               Also checks an icon you made: assets/icons/<name>.svg
   galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures, beside the file
@@ -101,13 +104,13 @@ function report(lines: string[]): void {
 }
 
 async function create(file: string, template: string, title: string | undefined, isJson: boolean): Promise<void> {
-  const markdown = fillTemplate(template, title ?? titleFromPath(basename(file)), todayIso());
-  if (markdown === null) throw new UsageError(`There is no template "${template}". Use one of: ${templates.map(({ id }) => id).join(", ")}.`);
+  if (!templates.some(({ id }) => id === template)) throw new UsageError(`There is no template "${template}". Use one of: ${templates.map(({ id }) => id).join(", ")}.`);
   await mkdir(dirname(resolve(file)), { recursive: true });
   const store = await DocStore.open(dirname(resolve(file)));
-  const doc = await store.create(basename(file), markdown);
-  if (isJson) printJson({ file: resolve(file), title: doc.title });
-  else print(resolve(file));
+  const made = (await createFromTemplate(store, basename(file), title ?? titleFromPath(basename(file)), template))!;
+  const under = made.under.map((path) => resolve(dirname(resolve(file)), path));
+  if (isJson) printJson({ file: resolve(file), title: made.doc.title, ...(under.length ? { under } : {}) });
+  else for (const path of [resolve(file), ...under]) print(path);
 }
 
 async function check(files: string[], isJson: boolean): Promise<void> {

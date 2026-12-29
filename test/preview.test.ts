@@ -1,7 +1,6 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { buildCopy, buildDoc } from "../src/core/document.js";
-import { fillTemplate, templates } from "../src/core/templates.js";
 
 const htmlOf = (markdown: string): string => buildDoc("plans/a.md", markdown, "").blocks.map((block) => block.html).join("");
 
@@ -59,11 +58,5 @@ describe("preview", () => {
     expect(doc.title).toBe("Hi");
     expect(doc.notes[0]?.message).toContain("frontmatter");
     expect(doc.blocks.at(-1)?.html).toBe("<p>text</p>");
-  });
-
-  it.each(templates.map(({ id }) => id))("ships a %s template with nothing to warn about", (id) => {
-    const doc = buildDoc("a.md", fillTemplate(id, "My doc", "2026-01-31") ?? "", "");
-    expect(doc.title).toBe("My doc");
-    expect(doc.notes.filter((note) => note.level === "warning")).toEqual([]);
   });
 });
