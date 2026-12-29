@@ -24,9 +24,9 @@ export const PAGES: PageSource[] = [
     description: "The page above others: what this is, who has it and where to look",
     body: `_Write: in two sentences, what this is and who uses it._
 
-| Ask | State | Updated |
+| Ask | Where it lives | Updated |
 |---|---|---|
-| _Write: the person or team._ | {status:neutral:Not set} | {date:{{today}}} |
+| _Write: the person or team._ | _Write: the code, board or tool._ | {date:{{today}}} |
 
 ## Where to look
 
@@ -35,6 +35,10 @@ export const PAGES: PageSource[] = [
 ## Good to know
 
 _Write: the two or three facts people ask about most._
+
+## Open questions
+
+- [ ] _Write: the question, and who can answer it._
 `,
   },
   {
@@ -126,7 +130,9 @@ _Write: the other options, and why not._
 
 ## The parts
 
-_Write: a sentence about what the diagram shows, then the diagram. The galley-diagram skill has examples._
+_Write: what the diagram shows, in one sentence._
+
+_Write: the diagram, in a mermaid block. See the galley-diagram skill._
 
 | Part | What it does | Where it lives |
 |---|---|---|
@@ -145,6 +151,10 @@ _Write: a sentence about what the diagram shows, then the diagram. The galley-di
 ## Limits
 
 - _Write: a number people run into, with its unit._
+
+## Open questions
+
+- [ ] _Write: the question, and who can answer it._
 `,
   },
   {
@@ -166,25 +176,31 @@ _Write: a sentence about what the diagram shows, then the diagram. The galley-di
 | What you see | What to do |
 |---|---|
 | _Write: the message or symptom._ |  |
+
+## Open questions
+
+- [ ] _Write: the question, and who can answer it._
 `,
   },
   {
     id: "reference",
     name: "Reference",
     description: "Facts to look up: settings, fields, endpoints or commands",
-    body: `{toc}
-
-_Write: what is listed here, and which version it is for._
+    body: `_Write: what is listed here, and which version it is for._
 
 ## _Write: the first group, such as settings or endpoints._
 
-| Name | What it is | Default |
+| Name | What it is | Value |
 |---|---|---|
 | _Write: the first one._ |  |  |
 
 ## Example
 
 _Write: one complete example that works when copied, in a code block._
+
+## Open questions
+
+- [ ] _Write: the question, and who can answer it._
 `,
   },
   {
@@ -209,6 +225,10 @@ _Write: the command to run in a code block, and what a healthy answer looks like
 ## Roll back
 
 1. _Write: how to undo the fix._
+
+## Open questions
+
+- [ ] _Write: the question, and who can answer it._
 `,
   },
   {
