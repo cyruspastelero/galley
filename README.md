@@ -206,11 +206,12 @@ This works only for pages you created in your personal space.
 ## Clean up an old space
 
 `galley survey` lists what needs work in the docs you imported: draw.io diagrams, empty and duplicate pages, broken links, old
-pages and pages that are buried too deep. It changes nothing.
+pages and pages that are buried too deep. It changes nothing. With `--authors` it also asks Confluence which pages list
+somebody besides you.
 
 draw.io diagrams come along with an import or a sync, in `assets/`. `galley diagrams` lists the boxes and arrows of one and
-drafts it in Mermaid. After an agent redraws it, `--against` checks the new diagram for anything missing. It compares
-flowcharts only, and other kinds need your eye.
+drafts it in Mermaid. After an agent redraws it, `--against` answers same, different or not fully compared, and lists why. It
+compares flowcharts only, and other kinds need your eye.
 
 Ask your agent to clean up the space, and the `galley-migrate` skill has it agree on a plan with you first, then work in
 batches.
