@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { surveyCommand } from "../src/cli/survey.js";
 import { survey } from "../src/confluence/survey.js";
 import type { AdfNode } from "../src/confluence/adf.js";
-import { type Kit, openKit } from "./mirror-kit.js";
+import { PageLinks } from "../src/confluence/links.js";
+import { type Kit, openKit, SITE } from "./mirror-kit.js";
 
 const NOW = new Date("2026-12-29T00:00:00Z");
 const long = (count: number): string => Array.from({ length: count }, (_, index) => `word${index}`).join(" ");
@@ -22,6 +23,14 @@ const put = async (files: Record<string, string>, folder = kit.root): Promise<vo
     await writeFile(join(folder, path), text);
   }
 };
+/** Only what says how large the picture is. */
+const png = (width: number, height: number): Buffer => {
+  const bytes = Buffer.alloc(33);
+  Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(bytes);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+};
 const look = (folder = kit.root) => survey(folder, NOW);
 
 describe("surveying a folder of docs", () => {
@@ -32,6 +41,46 @@ describe("surveying a folder of docs", () => {
       ["b.md", 2, [], ["draw.io"]],
       ["a.md", 0, ["jira macro"], ["kept-parts"]],
     ]);
+  });
+
+  it("gives the diagrams of each other tool a need of their own, and leaves unknown parts with the others", async () => {
+    const parts = (...names: string[]): string => names.map((name) => `{kept:${name}}\n`).join("\n");
+    await put({
+      "a.md": `# A\n\n${parts("Gliffy Diagram macro", "gliffy macro 2", "jira macro", "drawio macro")}`,
+      "b.md": `# B\n\n${parts("lucidchart macro", "Lucid Embed macro", "PlantUML Render macro", "Mermaid Charts Viewer macro", "excalidraw macro", "Miro macro")}`,
+      "c.md": `# C\n\n${parts("vision macro", "miroslav macro", "Gliffy export.pdf")}`,
+    });
+    const { pages, counts, diagrams } = await look();
+    expect(Object.fromEntries(pages.map(({ path, oldDiagrams, kept, needs }) => [path, { oldDiagrams, kept, needs }]))).toEqual({
+      "a.md": { oldDiagrams: { "draw.io": 1, gliffy: 2 }, kept: ["jira macro"], needs: ["draw.io", "gliffy", "kept-parts"] },
+      "b.md": { oldDiagrams: { lucidchart: 2, plantuml: 1, mermaid: 1, excalidraw: 1, miro: 1 }, kept: [], needs: ["lucidchart", "plantuml", "mermaid", "excalidraw", "miro"] },
+      "c.md": { oldDiagrams: {}, kept: ["vision macro", "miroslav macro", "Gliffy export.pdf"], needs: ["kept-parts"] },
+    });
+    expect(counts).toMatchObject({ "draw.io": 1, gliffy: 1, lucidchart: 1, "kept-parts": 2 });
+    expect(diagrams).toEqual({ left: 9, byTool: { "draw.io": 1, gliffy: 2, lucidchart: 2, plantuml: 1, mermaid: 1, excalidraw: 1, miro: 1 }, pictures: 0, unread: 0 });
+  });
+
+  it("counts down to zero once the old diagrams are drawn in Galley", async () => {
+    await put({ "a.md": "# A\n\n```mermaid\nflowchart TD\n  a --> b\n```\n" });
+    expect((await look()).diagrams).toEqual({ left: 0, byTool: {}, pictures: 0, unread: 0 });
+  });
+
+  it("lists the pictures of each page to look at, without icons and the saved pictures of draw.io diagrams", async () => {
+    await put({ "a.md": "# A\n\n![The old flow](assets/flow.png) and again ![](assets/flow.png)\n\n![Tick](assets/tick.png) ![Bell](assets/icons/bell.svg)\n\n![Saved](assets/saved.png)\n\n![Shared][x] ![Gone](assets/gone.png) ![Web](https://example.com/map.png)\n\n[x]: b/shared.svg\n", "b/shared.svg": "<svg/>", "assets/icons/bell.svg": "<svg/>" });
+    await writeFile(join(kit.root, "assets/flow.png"), png(900, 40));
+    await writeFile(join(kit.root, "assets/tick.png"), png(32, 32));
+    await writeFile(join(kit.root, "assets/saved.png"), png(900, 400));
+    const diagram = { name: "Flow", file: null, preview: join(kit.root, "assets/saved.png"), problem: "" };
+    await new PageLinks(kit.root).set("a.md", { pageId: "1", spaceId: "7", site: SITE, url: "", version: 1, hash: "", diagrams: [diagram] });
+    const { pages, diagrams } = await look();
+    expect(pages[0]?.pictures).toEqual([
+      { path: "assets/flow.png", alt: "The old flow" },
+      { path: "b/shared.svg", alt: "Shared" },
+      { path: "assets/gone.png", alt: "Gone" },
+      { path: "https://example.com/map.png", alt: "Web" },
+    ]);
+    expect(diagrams.pictures).toBe(4);
+    expect(pages[0]?.needs).not.toContain("kept-parts");
   });
 
   it("tells an empty page, a stub, and one that only lists its children apart", async () => {
@@ -105,13 +154,15 @@ describe("surveying a synced space", () => {
 });
 
 it("prints the survey as text and as JSON", async () => {
-  await put({ "a.md": "# A\n\n{kept:drawio macro}\n", "b.md": "# B\n" });
+  await put({ "a.md": "# A\n\n{kept:drawio macro}\n\n{kept:gliffy macro}\n", "b.md": "# B\n\n![The old flow](assets/flow.png)\n" });
   let printed = "";
   vi.spyOn(process.stdout, "write").mockImplementation((text) => ((printed += String(text)), true));
   await surveyCommand(kit.root, false);
   expect(printed).toMatch(/2 pages/);
   expect(printed).toMatch(/a\.md.*draw\.io/);
+  expect(printed.split("\n")[1]).toBe("Old diagrams left: 2 (draw.io 1, gliffy 1). Pictures to look at: 1");
+  expect(printed).toContain("Pictures to look at: some may be diagrams\n  b.md  assets/flow.png  The old flow");
   printed = "";
   await surveyCommand(kit.root, true);
-  expect(JSON.parse(printed)).toMatchObject({ pages: [{ path: "a.md" }, { path: "b.md" }] });
+  expect(JSON.parse(printed)).toMatchObject({ diagrams: { left: 2, byTool: { "draw.io": 1, gliffy: 1 }, pictures: 1 }, pages: [{ path: "a.md" }, { path: "b.md" }] });
 });

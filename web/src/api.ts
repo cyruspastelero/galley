@@ -127,7 +127,7 @@ export const api = {
         name: string,
         root: string,
         version: string,
-        templates: array(shape<Template>({ id: string, name: string, description: string })),
+        templates: array(shape<Template>({ id: string, name: string, description: string, pages: number })),
       }),
     ),
   icons: (doc: string) =>

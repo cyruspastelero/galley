@@ -13,8 +13,8 @@ reads it there and decides when it is published.
 2. **Look before you create.** Run `galley list <folder> --json`. If a doc on this topic exists, edit that file.
 3. **Learn the format.** Run `galley guide` once per session. It lists the blocks that become Confluence panels, statuses,
    decisions and tasks.
-4. **Write it.** Start from a template with `galley new plans/export-queue.md --template plan --title "Export queue"`
-   (`galley --help` lists the templates), or write the file directly. Fill in every section or delete it.
+4. **Write it.** For a common kind of page, such as a runbook, guide, plan or overview, use the galley-template skill. It keeps
+   pages alike. Otherwise write the file directly.
 5. **Check it.** Run `galley check <file> --json` and fix every warning. It gives line numbers.
 6. **Report** the path, what the doc says in a sentence or two, and anything you guessed or left open.
 

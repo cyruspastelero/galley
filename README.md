@@ -64,6 +64,24 @@ Agents write plain Mermaid and pick from [the shapes and icons](docs/diagrams.md
 
 ![A refund request drawn by hand: an agent checks it, and a person approves anything over $500](docs/images/diagrams/example-flow.svg)
 
+This is all an agent writes for a diagram like that:
+
+```
+flowchart LR
+  request([Refund request]) --> check[sketch:robot Agent checks]
+  check --> over{Over $500?}:::key
+  over -->|Yes| approve[sketch:person Person approves]
+  over -->|No| paid[Paid back automatically]
+```
+
+| Architecture | User flow |
+|---|---|
+| ![Browser and phone call an API, which uses a database and a worker](docs/images/diagrams/example-architecture.svg) | ![Screens of an order app, with a decision between them](docs/images/diagrams/example-user-flow.svg) |
+| **Swimlanes** | **Data model** |
+| ![Who does what for a refund: customer, support and system](docs/images/diagrams/example-journey.svg) | ![Customer, order and refund tables with their keys](docs/images/diagrams/example-data-model.svg) |
+| **Decision tree** | **Sequence** |
+| ![Questions that lead to one of four ways to pay a refund](docs/images/diagrams/example-decision-tree.svg) | ![Browser, API and payment service exchange messages](docs/images/diagrams/example-sequence.svg) |
+
 Point at a diagram and choose **Edit diagram** to change it by clicking: words, shapes, icons, arrows and highlights.
 Galley writes the Mermaid text for you, and leaves the rest of it as it was.
 
@@ -234,16 +252,22 @@ batches.
 ## Working with agents
 
 `galley init` writes an `AGENTS.md` that teaches the format, and a `CLAUDE.md` that points to it. Most coding agents read
-one of them when they open the folder. It also adds five skills, for Claude Code in `.claude/skills` and for Codex in
+one of them when they open the folder. It also adds six skills, for Claude Code in `.claude/skills` and for Codex in
 `.agents/skills`:
 
 | Skill | The agent uses it to |
 |---|---|
 | [`galley-write`](skills/galley-write/SKILL.md) | Write a doc that doesn't read like AI, pick the right Confluence blocks, and check it |
+| [`galley-template`](skills/galley-template/SKILL.md) | Pick a template, fill it in, and keep pages of one kind alike whichever model writes them |
 | [`galley-diagram`](skills/galley-diagram/SKILL.md) | Draw flows, user flows, decision trees and architecture in one hand-drawn style, and make new icons |
 | [`galley-publish`](skills/galley-publish/SKILL.md) | Publish, import or push, and stop to ask before a page is replaced or deleted |
 | [`galley-organize`](skills/galley-organize/SKILL.md) | Set up a folder you already have, move docs, match them to pages |
 | [`galley-migrate`](skills/galley-migrate/SKILL.md) | Clean up a whole space: agree on a plan, rewrite in batches, redraw draw.io diagrams |
+
+**Several agents can work in one folder at the same time.** Each doc is a file of its own, so agents that write different docs
+don't get in each other's way. If two want the same new name, the first gets it and the other is told to choose another.
+Moves take turns, so links between docs keep working. Give each agent its own doc: Galley can't stop two programs from
+writing over each other in one file.
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 
@@ -276,6 +300,22 @@ Confluence blocks. Table columns get widths that follow their text:
 | `{columns}` … `{column}` … `{/columns}` | Two or three columns |
 | A `mermaid` code block | A diagram, copied as a picture |
 
+## Templates
+
+Templates make pages of one kind look the same, whoever or whichever model writes them.
+
+- **One page:** overview, how it works, guide, reference, runbook, plan, technical spec, decision record, incident review and
+  meeting notes.
+- **A page with pages under it:** `system` makes an overview with how it works, a guide, a reference and a runbook. `project`
+  makes an overview with a plan, a spec and the first decision.
+
+```sh
+galley new payments.md --template system --title "Payments"
+```
+
+Each section says what to write there. `galley check` names every instruction that is still on the page, so a half-filled
+template doesn't get published by accident.
+
 ## Commands
 
 | Command | What it does |
@@ -283,7 +323,7 @@ Confluence blocks. Table columns get widths that follow their text:
 | `galley [folder]` | Open a folder of docs |
 | `galley init [folder]` | Set up a new or existing folder for agents |
 | `galley skills` | Install the agent skills for every project |
-| `galley new plan.md --template plan` | Create a doc from a template |
+| `galley new plan.md --template plan` | Create a doc from a template. `system` and `project` also make the pages under it |
 | `galley check plan.md` | List what will not survive a paste, with line numbers |
 | `galley copy plan.md` | Copy a doc for Confluence from the terminal (macOS and Linux) |
 | `galley draw plan.md` | Draw the doc's diagrams as SVG pictures. `--icons` lists the icons |

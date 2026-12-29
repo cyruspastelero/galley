@@ -2,8 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCopy, buildDoc } from "../core/document.js";
-import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
-import type { CopyTarget } from "../core/types.js";
+import { templates, titleFromPath } from "../core/templates.js";
+import type { CopyTarget, Doc } from "../core/types.js";
 import { Access } from "./access.js";
 import { configFolder } from "../confluence/config-folder.js";
 import { Mirror } from "../confluence/mirror.js";
@@ -12,6 +12,7 @@ import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
 import { MirrorRoutes } from "./mirror-routes.js";
+import { createFromTemplate } from "./new-doc.js";
 import { DocStore, StoreError } from "./store.js";
 
 export const VERSION = "0.3.0";
@@ -39,7 +40,7 @@ const routes: Record<string, Handler> = {
   "GET /api/state": ({ store, response }) =>
     sendJson(response, 200, { name: basename(store.root), root: store.root, version: VERSION, templates }),
   "GET /api/tree": async ({ store, response }) => sendJson(response, 200, { docs: await store.list() }),
-  "GET /api/doc": async ({ store, response, url }) => sendJson(response, 200, await store.read(requireQuery(url, "path"))),
+  "GET /api/doc": async ({ store, confluence, response, url }) => sendJson(response, 200, await confluence.withDrawings(await store.read(requireQuery(url, "path")))),
   "GET /api/search": async ({ store, response, url }) =>
     sendJson(response, 200, { results: await store.search(requireQuery(url, "q")) }),
   "GET /api/events": ({ events, response }) => events.subscribe(response),
@@ -53,18 +54,18 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     const path = requireString(body, "path");
     const title = typeof body["title"] === "string" && body["title"].trim() ? body["title"] : titleFromPath(path);
-    const markdown = fillTemplate(body["template"] === undefined ? "blank" : requireString(body, "template"), title, todayIso());
-    if (markdown === null) throw new HttpError(400, "There is no template with that name.");
-    sendJson(response, 201, await store.create(path, markdown, "edited"));
+    const made = await createFromTemplate(store, path, title, body["template"] === undefined ? "blank" : requireString(body, "template"));
+    if (!made) throw new HttpError(400, "There is no template with that name.");
+    sendJson(response, 201, made.doc);
   },
-  "PUT /api/doc": async ({ store, request, response }) => {
+  "PUT /api/doc": async ({ store, confluence, request, response }) => {
     const body = await readJson(request);
-    sendJson(response, 200, await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash"), "edited"));
+    sendJson(response, 200, await confluence.withDrawings(await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash"), "edited")));
   },
   "POST /api/rename": async ({ confluence, request, response }) => {
     const body = await readJson(request);
     const [from, to] = [requireString(body, "from"), requireString(body, "to")];
-    sendJson(response, 200, await confluence.move(from, to));
+    sendJson(response, 200, await confluence.withDrawings(await confluence.move(from, to)));
   },
   "POST /api/trash": async ({ confluence, request, response }) =>
     sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
@@ -73,16 +74,16 @@ const routes: Record<string, Handler> = {
     await store.noteDisk(path);
     sendJson(response, 200, { versions: await store.versions(path) });
   },
-  "GET /api/history/version": async ({ store, response, url }) => {
+  "GET /api/history/version": async ({ store, confluence, response, url }) => {
     const path = requireQuery(url, "path");
     const { version, markdown, before } = await store.version(path, requireQuery(url, "id"));
-    const blocks = before === null ? null : buildDoc(path, before, version.time).blocks;
-    sendJson(response, 200, { version, doc: buildDoc(path, markdown, version.time), before: blocks });
+    const shown = (text: string): Promise<Doc> => confluence.withDrawings(buildDoc(path, text, version.time));
+    sendJson(response, 200, { version, doc: await shown(markdown), before: before === null ? null : (await shown(before)).blocks });
   },
-  "POST /api/history/restore": async ({ store, request, response }) => {
+  "POST /api/history/restore": async ({ store, confluence, request, response }) => {
     const body = await readJson(request);
     const { doc } = await store.restore(requireString(body, "path"), requireString(body, "id"), requireString(body, "baseHash"));
-    sendJson(response, 200, doc);
+    sendJson(response, 200, await confluence.withDrawings(doc));
   },
   "GET /api/mirror": ({ mirror, response }) => mirror.read(response),
   "POST /api/mirror/start": async ({ mirror, request, response }) => mirror.start(await readJson(request), response),

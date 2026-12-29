@@ -68,6 +68,8 @@ export interface Template {
   id: string;
   name: string;
   description: string;
+  /** More than one when it also makes pages under the first. */
+  pages: number;
 }
 
 export interface SearchResult {
