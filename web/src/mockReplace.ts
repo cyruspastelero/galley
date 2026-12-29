@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import type { ReplacePlan, ReplaceResult } from "./replace";
+import type { CancelPlan, CancelResult, ReplacePlan, ReplaceResult } from "./replace";
 
 /** What replacing a page meets in Confluence. Tests and screenshots ask for one by name. */
 export type ReplaceScene =
@@ -42,9 +42,13 @@ function planFor(path: string, title: string, url: string): ReplacePlan {
     children: ["API conventions", "Webhook delivery"],
     lost: [
       "The address of the page changes. Links to it from elsewhere lead to the old one.",
-      "Comments, likes, labels, watchers and the page history don't come along.",
+      "Comments, likes, watchers, stars, the status, the page history and changes that nobody published yet don't come along. Neither do labels and comments on its files, or things that apps keep with the page.",
     ],
     linkedFrom: ["README.md", "Runbooks/on-call.md"],
+    filesUsedBy: isHalfway ? ["Runbooks/on-call.md"] : [],
+    newFiles: isHalfway ? ["rates.xlsx"] : [],
+    classification: "",
+    canCancel: isHalfway,
     keepsOld: scene === "replace-keeps-old" ? keepsOld : "",
     blocked: scene === "replace-blocked" ? "Someone edited this page in Confluence. Bring that version here first, or the new page would miss it." : "",
   };
@@ -56,6 +60,11 @@ interface Asked {
   url: string;
   data: Record<string, unknown>;
   moved: (url: string) => void;
+}
+export function mockCancelReplace({ path, title, url, data }: Omit<Asked, "moved">): CancelPlan | CancelResult {
+  if (!data.approval) return { approval: "drop-1", path, copyTitle: `${title} (new copy of 100)`, copyUrl: site + lastId, url, blocked: "" };
+  isHalfway = false;
+  return { path, isCancelled: true, failed: null, url };
 }
 export async function mockReplace({ path, title, url, data, moved }: Asked, response: ServerResponse): Promise<unknown> {
   const refuse = (code: string, error: string) => {

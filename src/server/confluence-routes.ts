@@ -8,6 +8,7 @@ import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror
 import { assertReachable, isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { moveByHand } from "../confluence/mirror-files.js";
 import { Publisher, PublishError, type PublishRequest } from "../confluence/publish.js";
+import { ReplaceCanceller } from "../confluence/replace-cancel.js";
 import { Replacer } from "../confluence/replace.js";
 import { Pusher, type PushOptions } from "../confluence/push.js";
 import { openSessionOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
@@ -127,6 +128,26 @@ export class ConfluenceRoutes {
     const session = await this.requirePageOf(path);
     const result = place ? await place.mirror.replace(place.path, approval, options, session) : await this.replacer(session).apply(path, approval, options);
     sendJson(response, 200, { ...result, path });
+  }
+
+  /** What dropping a half-made new page would do. Changes nothing. */
+  async cancelPlan(path: string, response: ServerResponse): Promise<void> {
+    const place = await this.placeInMirror(path);
+    const session = await this.requirePageOf(path);
+    const plan = place ? await place.mirror.cancelPlan(place.path, session) : await this.canceller(session).plan(path);
+    sendJson(response, 200, { ...plan, path });
+  }
+
+  async cancelReplace(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const [path, approval] = [requireString(body, "path"), requireString(body, "approval")];
+    const place = await this.placeInMirror(path);
+    const session = await this.requirePageOf(path);
+    const result = place ? await place.mirror.cancelReplace(place.path, approval, session) : await this.canceller(session).apply(path, approval);
+    sendJson(response, 200, { ...result, path });
+  }
+
+  private canceller({ client, person, site, publisher }: Session & Connection): ReplaceCanceller {
+    return new ReplaceCanceller(client, person, site, this.links, publisher);
   }
 
   /** For what needs a page. A doc that has none says so, because no choice of a site would help. */

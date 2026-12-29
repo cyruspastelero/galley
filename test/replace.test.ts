@@ -34,6 +34,10 @@ async function prepareKit(content: AdfNode[] = BODY): Promise<Kit> {
   Object.assign(made.fake.pages.get("201")!, { editors: ["me-1", "ai-1"], collaborators: ["ai-2"], position: 1 });
   made.fake.pages.get("204")!.position = 2;
   made.fake.attachments.set("201", ["chart.png", "notes.pdf"]);
+  made.fake.labels.set("201", [{ prefix: "global", name: "planning" }]);
+  made.fake.properties.set("201", [{ id: "1", key: "emoji-title-published", value: "1f680", version: { number: 1 } }]);
+  made.fake.levels.set("201", "level-3");
+  made.fake.comments.push({ id: "c1", on: "201", kind: "inline" }, { id: "c2", on: "c1", kind: "inline" });
   await made.start();
   return made;
 }
@@ -41,6 +45,13 @@ const planOf = async (path = PLANS): Promise<ReplacePlan> => (await kit.ask<Repl
 const apply = (approval: string, path = PLANS, more: object = {}) => kit.ask<ReplaceResult>("POST", "/api/confluence/replace", { path, approval, pictures: {}, ...more });
 const run = async (): Promise<ReplaceResult> => (await apply((await planOf()).approval)).body;
 const titled = (title: string) => [...kit.fake.pages.values()].filter((page) => page.title === title);
+const freshPage = () => [...kit.fake.pages.values()].find(({ id, title }) => id !== "201" && title.startsWith("Plans"))!;
+/** Confluence refuses the text of the new page, so only an empty copy is there. */
+const halfMade = async (): Promise<void> => {
+  kit.fake.hooks.push({ method: "PUT", path: /child\/attachment$/, change: () => kit.fake.failures.set(`/wiki/api/v2/pages/${freshPage().id}`, 500) });
+  expect((await run()).failed).toBeTruthy();
+  kit.fake.failures.clear();
+};
 const linkOf = async (path = "overview/plans.md") => (await new PageLinks(join(kit.root, "confluence")).all())[path]!;
 
 describe("the plan for a fresh page", () => {
@@ -126,6 +137,9 @@ async function expectFresh(result: ReplaceResult): Promise<void> {
   expect(body).toContain(`/pages/${fresh!.id}#top`);
   expect(body).not.toMatch(/annotation|201/);
   expect(kit.fake.attachments.get(fresh!.id)!.sort()).toEqual(["chart.png", "notes.pdf"]);
+  expect(kit.fake.labels.get(fresh!.id)).toEqual([{ prefix: "global", name: "planning" }]);
+  expect(kit.fake.properties.get(fresh!.id)).toMatchObject([{ key: "emoji-title-published", value: "1f680" }]);
+  expect(kit.fake.levels.get(fresh!.id)).toBe("level-3");
   expect(kit.fake.pages.size).toBe(5);
   for (const id of ["202", "203"]) expect(kit.fake.pages.get(id)?.parentId).toBe(fresh!.id);
   expect(fresh!.parentId).toBe("200");
@@ -210,7 +224,8 @@ describe("making a fresh page", () => {
   it("keeps the old page when a page under it did not move", async () => {
     const { approval } = await planOf();
     kit.fake.hooks.push({ method: "DELETE", path: /201$/, change: () => expect.unreachable("deleted") });
-    kit.fake.hooks.push({ method: "GET", path: /v2\/pages\/203$/, change: () => (kit.fake.pages.get("203")!.parentId = "201") });
+    const back = () => kit.fake.hooks.push({ method: "GET", path: /v2\/pages\/203$/, change: () => (kit.fake.pages.get("203")!.parentId = "201") });
+    kit.fake.hooks.push({ method: "PUT", path: /\/203\/move\/append/, change: back });
     expect((await apply(approval)).body).toMatchObject({ isFinished: false, failed: expect.stringMatching(/"(Payouts|Refunds)"/) });
     expect(kit.fake.pages.has("201")).toBe(true);
   });
@@ -343,21 +358,39 @@ describe("galley replace", () => {
     printed = "";
     vi.spyOn(process.stdout, "write").mockImplementation((chunk) => Boolean((printed += String(chunk))));
   });
-  const flags = { yes: false, anyway: false, site: undefined, isJson: false };
+  const flags = { apply: undefined, anyway: false, cancel: false, site: undefined, isJson: false };
 
-  it("shows the plan first, and does it with --yes", async () => {
+  const approvalIn = (): string => /--apply (\w+)/.exec(printed)?.[1] ?? "";
+
+  it("shows the plan first, and does exactly that with its approval", async () => {
     await replace(join(kit.root, PLANS), flags);
     expect(printed).toContain("Claude");
-    expect(printed).toContain("--yes");
     expect(kit.writes()).toBe(0);
-    await replace(join(kit.root, PLANS), { ...flags, yes: true });
+    await replace(join(kit.root, PLANS), { ...flags, apply: approvalIn() });
     expect(titled("Plans")[0]!.id).not.toBe("201");
+  });
+
+  it("does nothing when the page changed after the plan was shown", async () => {
+    await replace(join(kit.root, PLANS), flags);
+    kit.addPage("209", "Salary review", "secret", "201");
+    await expect(replace(join(kit.root, PLANS), { ...flags, apply: approvalIn() })).rejects.toMatchObject({ code: "plan-changed" });
+    expect(kit.writes()).toBe(0);
+  });
+
+  it("drops a half-made page with --cancel, after showing what goes", async () => {
+    await halfMade();
+    await replace(join(kit.root, PLANS), { ...flags, cancel: true });
+    expect(printed).toContain("new copy of 201");
+    expect(kit.fake.pages.size).toBe(6);
+    await replace(join(kit.root, PLANS), { ...flags, cancel: true, apply: approvalIn() });
+    expect(kit.fake.pages.size).toBe(5);
   });
 
   it("says when there is nothing to do, and prints JSON", async () => {
     const path = join(kit.root, "confluence/overview/old-notes.md");
-    await replace(path, { ...flags, yes: true });
+    await replace(path, flags);
     expect(printed).toContain("Only you");
+    expect(printed).toContain("--anyway");
     expect(kit.writes()).toBe(0);
     printed = "";
     await replace(path, { ...flags, isJson: true });

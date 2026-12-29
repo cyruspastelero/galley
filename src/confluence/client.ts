@@ -29,6 +29,8 @@ export interface PageRef {
 export interface Page extends PageRef {
   spaceId: string;
   authorId: string;
+  /** Null when Confluence does not say. */
+  ownerId: string | null;
   parentId: string | null;
   version: number;
   url: string;
@@ -55,6 +57,29 @@ export interface Attachment {
   /** What page bodies call the file. */
   fileId: string;
   name: string;
+  version: number;
+  /** In bytes. Null when Confluence does not say. */
+  size: number | null;
+  /** What somebody wrote about the file. Empty for nothing. */
+  note: string;
+}
+export interface PageProperty {
+  id: string;
+  key: string;
+  value: unknown;
+  version: number;
+}
+export interface ClassificationLevel {
+  id: string;
+  name: string;
+}
+export interface Label {
+  prefix: string;
+  name: string;
+}
+export interface CommentRef {
+  id: string;
+  version: number;
 }
 export interface PageInput {
   title: string;
@@ -80,7 +105,7 @@ export class ConfluenceError extends Error {
 const PAGE_SIZE = 250;
 const MAX_LIST_PAGES = 20;
 const TIMEOUT_MS = 30_000;
-const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
 
@@ -106,6 +131,18 @@ function toPlaced(data: Json): PlacedPage {
     parentId: typeof parentId === "string" ? parentId : "",
     parentType: typeof parentType === "string" ? parentType : "page",
     position: typeof position === "number" ? position : null,
+  };
+}
+
+function toAttachment(item: Json): Attachment {
+  const { fileSize, comment } = item;
+  return {
+    id: text(item, "id"),
+    name: text(item, "title"),
+    fileId: text(item, "fileId"),
+    version: versionOf(item),
+    size: typeof fileSize === "number" ? fileSize : null,
+    note: typeof comment === "string" ? comment : "",
   };
 }
 
@@ -150,7 +187,7 @@ async function readFile(response: Response): Promise<Uint8Array<ArrayBuffer>> {
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.length;
-    if (size > MAX_DOWNLOAD_BYTES) throw new ConfluenceError(413, "The file is over 50 MB.");
+    if (size > MAX_FILE_BYTES) throw new ConfluenceError(413, "The file is over 50 MB.");
     chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks));
@@ -160,6 +197,8 @@ function whyNotOwn({ spaceId, authorId }: Pick<Page, "spaceId" | "authorId">, ow
   if (!owner.spaceId || spaceId !== owner.spaceId) return "Galley only deletes pages in your personal space, and this one is somewhere else.";
   return owner.accountId && authorId === owner.accountId ? "" : "Galley only deletes pages you created, and you did not create this one.";
 }
+
+const attachmentsPath = (pageId: string): string => `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/attachments?status=current&limit=${PAGE_SIZE}`;
 
 export class ConfluenceClient {
   /** `base` is replaced in tests. */
@@ -349,8 +388,18 @@ export class ConfluenceClient {
   }
 
   /** "OPEN" when everybody who can see the space can see and edit the page. */
-  async restrictionState(id: string): Promise<string> {
-    return text(await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}/restriction-state`), "state");
+  async restrictionState(id: string, type = "page"): Promise<string> {
+    if (!/^[a-z]+$/.test(type)) throw new ConfluenceError(502, "Confluence sent a kind of content Galley does not know.");
+    return text(await this.call("GET", `/wiki/api/v2/${type}s/${encodeURIComponent(id)}/restriction-state`), "state");
+  }
+
+  /** Everything above a page, from the top of the space down. */
+  async ancestors(type: string, id: string): Promise<{ id: string; type: string }[]> {
+    if (!/^[a-z]+$/.test(type)) throw new ConfluenceError(502, "Confluence sent a kind of content Galley does not know.");
+    const items = await this.list(`/wiki/api/v2/${type}s/${encodeURIComponent(id)}/ancestors?limit=${PAGE_SIZE}`);
+    const found = items.map((item) => ({ id: text(item, "id"), type: text(item, "type") }));
+    // This list has no next page. The rest is above the highest one.
+    return found.length < PAGE_SIZE ? found : [...(await this.ancestors(found[0]!.type, found[0]!.id)), ...found];
   }
 
   /** Galley deletes only pages the connected person created, in their own personal space. Empty when it may delete this one. */
@@ -384,8 +433,9 @@ export class ConfluenceClient {
     if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
   }
 
-  async createPage(spaceId: string, parentId: string | null, { title, body }: PageInput): Promise<Page> {
-    const data = await this.call("POST", "/wiki/api/v2/pages", {
+  /** Without a parent, Confluence puts the page under the home page of the space, unless it `isTopLevel`. */
+  async createPage(spaceId: string, parentId: string | null, { title, body }: PageInput, isTopLevel = false): Promise<Page> {
+    const data = await this.call("POST", `/wiki/api/v2/pages${isTopLevel ? "?root-level=true" : ""}`, {
       spaceId,
       status: "current",
       title,
@@ -407,10 +457,11 @@ export class ConfluenceClient {
   }
 
   /** Adds the file, or a new version of it when the page already has one with that name. */
-  async upload(pageId: string, name: string, type: string, content: Uint8Array<ArrayBuffer>): Promise<void> {
+  async upload(pageId: string, name: string, type: string, content: Uint8Array<ArrayBuffer>, note = ""): Promise<void> {
     const form = new FormData();
     form.append("file", new Blob([content], { type }), name);
     form.append("minorEdit", "true");
+    if (note) form.append("comment", note);
     await this.call("PUT", `/wiki/rest/api/content/${encodeURIComponent(pageId)}/child/attachment`, form);
   }
 
@@ -420,8 +471,72 @@ export class ConfluenceClient {
   }
 
   async attachments(pageId: string): Promise<Attachment[]> {
-    const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/attachments?status=current&limit=${PAGE_SIZE}`);
-    return items.map((item) => ({ id: text(item, "id"), name: text(item, "title"), fileId: text(item, "fileId") }));
+    return (await this.list(attachmentsPath(pageId))).map(toAttachment);
+  }
+
+  /** Fails rather than leave some out without saying so. */
+  async allAttachments(pageId: string): Promise<Attachment[]> {
+    return (await this.list(attachmentsPath(pageId), true)).map(toAttachment);
+  }
+
+  async properties(pageId: string): Promise<PageProperty[]> {
+    const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/properties?limit=${PAGE_SIZE}`, true);
+    return items.map((item) => ({ id: text(item, "id"), key: text(item, "key"), value: item["value"], version: versionOf(item) }));
+  }
+
+  /** `before` is the property with this key that the page has already. */
+  async setProperty(pageId: string, key: string, value: unknown, before?: PageProperty): Promise<void> {
+    const path = `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/properties`;
+    if (before) await this.call("PUT", `${path}/${encodeURIComponent(before.id)}`, { key, value, version: { number: before.version + 1 } });
+    else await this.call("POST", path, { key, value });
+  }
+
+  async labels(pageId: string): Promise<Label[]> {
+    const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/labels?limit=${PAGE_SIZE}`, true);
+    return items.map((item) => ({ prefix: text(item, "prefix"), name: text(item, "name") }));
+  }
+
+  async addLabels(pageId: string, labels: readonly Label[]): Promise<void> {
+    await this.call("POST", `/wiki/rest/api/content/${encodeURIComponent(pageId)}/label`, labels);
+  }
+
+  /** The comments on a page, without their answers. */
+  comments(kind: "footer" | "inline", pageId: string): Promise<CommentRef[]> {
+    return this.commentsAt(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/${kind}-comments?limit=${PAGE_SIZE}`);
+  }
+
+  /** Right under a comment. */
+  answers(kind: "footer" | "inline", commentId: string): Promise<CommentRef[]> {
+    return this.commentsAt(`/wiki/api/v2/${kind}-comments/${encodeURIComponent(commentId)}/children?limit=${PAGE_SIZE}`);
+  }
+
+  private async commentsAt(path: string): Promise<CommentRef[]> {
+    return (await this.list(path, true)).map((item) => ({ id: text(item, "id"), version: versionOf(item) }));
+  }
+
+  /** The data classification of a page. Null when it has none, or the site does not use them. */
+  async classification(pageId: string): Promise<ClassificationLevel | null> {
+    return this.levelAt(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`);
+  }
+
+  /** What a new page in a space gets. */
+  async defaultClassification(spaceId: string): Promise<ClassificationLevel | null> {
+    return this.levelAt(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/classification-level/default`);
+  }
+
+  private async levelAt(path: string): Promise<ClassificationLevel | null> {
+    try {
+      const level = await this.call("GET", path);
+      return { id: text(level, "id"), name: text(level, "name") };
+    } catch (error: unknown) {
+      if (error instanceof ConfluenceError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async classify(pageId: string, level: string): Promise<void> {
+    const response = await this.request("PUT", `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`, { id: level, status: "current" });
+    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
   }
 
   /** Confluence answers with the address of the file, which already grants access. The token is not sent there. */
@@ -451,6 +566,7 @@ export class ConfluenceClient {
       title: text(data, "title"),
       spaceId: text(data, "spaceId"),
       authorId: text(data, "authorId"),
+      ownerId: typeof data["ownerId"] === "string" ? data["ownerId"] : null,
       parentId: typeof data["parentId"] === "string" ? data["parentId"] : null,
       url: `https://${this.credentials.site}/wiki${path}`,
     };
@@ -463,27 +579,27 @@ export class ConfluenceClient {
     for (let count = 0; next !== null && count < MAX_LIST_PAGES; count += 1) {
       const data: Json = await this.call("GET", next);
       if (Array.isArray(data["results"])) items.push(...data["results"].map(asRecord));
-      else if (isComplete) throw new ConfluenceError(502, "Confluence sent an answer without a list of pages.");
+      else if (isComplete) throw new ConfluenceError(502, "Confluence sent an answer without a list.");
       const link = asRecord(data["_links"])["next"];
       next = typeof link === "string" && link.startsWith("/wiki/") ? link : null;
-      if (isComplete && next === null && link) throw new ConfluenceError(502, "Confluence did not say where the rest of the pages are.");
+      if (isComplete && next === null && link) throw new ConfluenceError(502, "Confluence did not say where the rest of a list is.");
     }
-    if (isComplete && next !== null) throw new ConfluenceError(502, `The space has more than ${PAGE_SIZE * MAX_LIST_PAGES} pages, which is more than Galley can copy.`);
+    if (isComplete && next !== null) throw new ConfluenceError(502, `Confluence has more than ${PAGE_SIZE * MAX_LIST_PAGES} pages, files or comments in one list, which is more than Galley can copy.`);
     return items;
   }
 
-  private async call(method: string, path: string, body?: Json | FormData): Promise<Json> {
+  private async call(method: string, path: string, body?: Json | readonly Label[] | FormData): Promise<Json> {
     const response = await this.request(method, path, body);
     if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
     return asRecord(await response.json());
   }
 
-  private request(method: string, path: string, body?: Json | FormData, redirect: "error" | "manual" = "error"): Promise<Response> {
+  private request(method: string, path: string, body?: Json | readonly Label[] | FormData, redirect: "error" | "manual" = "error"): Promise<Response> {
     const send = (): Promise<Response> => this.send(method, path, body, redirect);
     return this.pace && method === "GET" ? this.pace.run(send) : send();
   }
 
-  private async send(method: string, path: string, body: Json | FormData | undefined, redirect: "error" | "manual"): Promise<Response> {
+  private async send(method: string, path: string, body: Json | readonly Label[] | FormData | undefined, redirect: "error" | "manual"): Promise<Response> {
     const { email, token } = this.credentials;
     const isForm = body instanceof FormData;
     try {

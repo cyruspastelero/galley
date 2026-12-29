@@ -278,9 +278,10 @@ function PublishActions(props: ActionsProps) {
         <Success result={result} />
       ) : (
         <>
-          <fieldset disabled={!!progress || !!page.error} hidden={!!edited}>
+          <fieldset disabled={!!progress || !!page.error} hidden={!!edited} data-busy={!!progress || undefined}>
             {update ? (
               <>
+                <p>Sends this doc’s text and pictures.</p>
                 {several && <OnSite site={site} />}
                 <button className="primary" onClick={() => publish()}>
                   Update page
@@ -316,14 +317,18 @@ function PublishActions(props: ActionsProps) {
           )}
         </>
       )}
-      {progress && <p role="status">{progress}</p>}
+      {progress && (
+        <p role="status" className="busy">
+          {progress}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="accounts">
         <button disabled={!!progress} onClick={props.connectAnother}>
           Connect another site
         </button>
         <button disabled={!!progress} onClick={props.disconnect}>
-          Disconnect {site}
+          Disconnect
         </button>
       </div>
     </>
@@ -396,7 +401,7 @@ export function PublishPanel(props: PanelProps) {
             {!page.info && !page.error && <p role="status">Checking page…</p>}
             {!page.info && (
               <div className="accounts">
-                <button onClick={disconnect}>Disconnect {account.site}</button>
+                <button onClick={disconnect}>Disconnect</button>
               </div>
             )}
           </>

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { type Claim, endClaim, isAlive, newClaim } from "./claims.js";
 import { configFolder } from "./config-folder.js";
 import { PublishError } from "./publish.js";
 import type { SpaceNode } from "./space-tree.js";
@@ -34,12 +35,9 @@ export interface MirrorRecord {
   /** The space as it was at the last sync. `parentId` is where both sides last agreed the page is. */
   nodes: SpaceNode[];
   conflicts: StoredConflict[];
-  running: Claim | null;
+  running: SyncClaim | null;
 }
-interface Claim {
-  id: string;
-  pid: number;
-  startedAt: number;
+interface SyncClaim extends Claim {
   isSync: boolean;
 }
 type Records = Readonly<Record<string, MirrorRecord>>;
@@ -56,10 +54,6 @@ const LOCK_ATTEMPTS = 200;
 const LOCK_WAIT_MS = 25;
 const STALE_LOCK_MS = 10_000;
 const CLAIM_WAIT_MS = 200;
-/** Another program can get the number of one that crashed. */
-const STALE_CLAIM_MS = 6 * 60 * 60_000;
-/** Claims held by this process, to tell them from those of a crashed one that had the same number. */
-const held = new Set<string>();
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
@@ -78,15 +72,7 @@ export function isWithin(file: string, folder: string): boolean {
 }
 
 export function isRunning({ running }: Pick<MirrorRecord, "running">): boolean {
-  if (!running) return false;
-  if (running.pid === process.pid) return held.has(running.id);
-  if (Date.now() - running.startedAt > STALE_CLAIM_MS) return false;
-  try {
-    process.kill(running.pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return hasCode(error, "EPERM");
-  }
+  return running !== null && isAlive(running);
 }
 
 /** Which folders are mirrors. Kept in the config folder, because it decides what may leave this computer. */
@@ -147,28 +133,27 @@ export class Mirrors {
 
   /** Only one sync or push at a time, in the app and on the command line together. Null when the wait was too long. */
   async claim(root: string, isSync: boolean, waitMs: number): Promise<(() => Promise<void>) | null> {
-    const claim: Claim = { id: randomUUID(), pid: process.pid, startedAt: Date.now(), isSync };
-    held.add(claim.id);
+    const claim: SyncClaim = { ...newClaim(), isSync };
     const until = Date.now() + waitMs;
     try {
       for (;;) {
         const record = await this.change(root, (current) => (current && !isRunning(current) ? { ...current, running: claim } : current));
         if (!record) throw new PublishError("no-mirror", "This folder has no copy of your Confluence space yet.");
-        if (record.running?.id === claim.id) return () => this.release(root, claim.id);
+        if (record.running?.id === claim.id) return () => this.release(root, claim);
         if (Date.now() >= until) break;
         await sleep(CLAIM_WAIT_MS);
       }
     } catch (error: unknown) {
-      held.delete(claim.id);
+      endClaim(claim);
       throw error;
     }
-    held.delete(claim.id);
+    endClaim(claim);
     return null;
   }
 
-  private async release(root: string, id: string): Promise<void> {
-    held.delete(id);
-    await this.change(root, (record) => (record?.running?.id === id ? { ...record, running: null } : record));
+  private async release(root: string, claim: SyncClaim): Promise<void> {
+    endClaim(claim);
+    await this.change(root, (record) => (record?.running?.id === claim.id ? { ...record, running: null } : record));
   }
 
   private async acquire(): Promise<void> {

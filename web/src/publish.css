@@ -63,6 +63,9 @@
 .publish p {
   margin: 12px 0;
 }
+.publish fieldset > p:first-child {
+  margin-top: 0;
+}
 .picker {
   position: relative;
   margin: 0 0 16px;
@@ -87,16 +90,67 @@
   text-align: left;
   justify-content: space-between;
 }
+/* What is done rarely stays below a line, and lighter than what the panel is for. */
 .publish .accounts {
-  display: grid;
-  justify-items: start;
-  margin: 24px 0 0 -16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
 }
 .publish .accounts button {
+  min-height: var(--small);
+  padding-inline: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.publish .accounts button:first-child {
+  margin-left: -8px;
+}
+.publish .accounts button:last-child:not(:first-child) {
+  margin-right: -8px;
+}
+.publish .accounts button:enabled:hover {
+  color: var(--ink);
+}
+.publish .accounts button:disabled {
+  background: transparent;
+  opacity: 0.5;
+}
+.publish p[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--muted);
 }
-.publish .accounts button:hover {
-  text-decoration: underline;
+.publish p[role="status"]::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--rule-hover);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: turn 0.8s linear infinite;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+/* While Galley works, its progress takes the place of the button, so nothing below it moves. */
+.publish [data-busy] .primary {
+  display: none;
+}
+.publish .busy {
+  justify-content: center;
+  min-height: var(--medium);
+  margin: 20px 0 0;
+  border-radius: 6px;
+  background: var(--hover);
 }
 .site-field select {
   width: 100%;

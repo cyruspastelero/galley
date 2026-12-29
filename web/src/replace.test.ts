@@ -39,7 +39,7 @@ async function confirm(label = REPLACE) {
 beforeEach(async () => {
   sent.length = 0;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (url.endsWith("confluence/replace") && init?.method === "POST") sent.push(JSON.parse(String(init.body)));
+    if (/confluence\/replace(\/cancel)?$/.test(url) && init?.method === "POST") sent.push(JSON.parse(String(init.body)));
     return transport(url, init);
   });
   await confluence.connect("example.atlassian.net", "reader@example.test", "mock-only-value");
@@ -157,6 +157,38 @@ test("a try that stops halfway says what exists now, and goes on from there", as
   expect(sent).toHaveLength(1);
   await confirm("Continue");
   await waitFor(() => expect(text()).toContain("The page was replaced"));
+});
+
+test("a half-made page can be dropped, after saying what goes and another yes", async () => {
+  await open("replace-continues");
+  await waitFor(() => button("Drop the half-made page…"));
+  button("Drop the half-made page…").click();
+  await waitFor(() => expect(text()).toContain("Engineering (new copy of"));
+  expect(text()).toContain("keeps the page it has");
+  expect(sent).toEqual([]);
+  await confirm("Drop it");
+  await waitFor(() => expect(text()).toContain("The half-made page is gone"));
+  expect(sent).toEqual([{ path: "Engineering.md", approval: expect.any(String) }]);
+  button("Done").click();
+});
+
+test("going back from dropping it shows the plan again, and a finished copy cannot be dropped", async () => {
+  await open("replace-continues");
+  (await waitFor(() => button("Drop the half-made page…"))).click();
+  (await waitFor(() => button("Back"))).click();
+  await waitFor(() => button("Continue"));
+  expect(sent).toEqual([]);
+  button("Close").click();
+  await waitFor(() => expect(box()).toBeNull());
+  await open("replace-names");
+  await waitFor(() => button(REPLACE));
+  expect(() => button("Drop the half-made page…")).toThrow();
+});
+
+test("names files that came later, and docs that lose a picture", async () => {
+  await open("replace-continues");
+  await waitFor(() => expect(text()).toContain("rates.xlsx"));
+  expect(text()).toContain("lose them");
 });
 
 test("closing the dialog does not stop the work, and the page tells how it ended", async () => {
