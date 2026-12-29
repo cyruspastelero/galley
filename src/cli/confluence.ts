@@ -1,8 +1,8 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { ConfluenceClient } from "../confluence/client.js";
+import { ConfluenceClient, parseSite } from "../confluence/client.js";
 import { ImportError, type ImportedPage, parsePageLink, personalSpaceLink } from "../confluence/import.js";
 import { PageLinks } from "../confluence/links.js";
 import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
@@ -10,7 +10,8 @@ import { moveByHand } from "../confluence/mirror-files.js";
 import { isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { Publisher, PublishError, type PublishRequest } from "../confluence/publish.js";
 import { type PushAction, Pusher, type PushOptions, type PushStep } from "../confluence/push.js";
-import { loadCredentials, parseCredentials, saveCredentials } from "../confluence/settings.js";
+import { openSessionOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
+import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { DocStore } from "../server/store.js";
 import { count, locate } from "./locate.js";
 import { print, printJson } from "./output.js";
@@ -19,7 +20,10 @@ import { UsageError } from "./usage.js";
 const TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
 
 /** Asks in the terminal. The token is never echoed, and is never accepted as an argument, which would land in shell history. */
-export async function connect(): Promise<void> {
+export async function connect(isJson: boolean): Promise<void> {
+  const accounts = await listAccounts();
+  if (isJson) return printJson({ sites: accounts.map(({ site }) => site) });
+  for (const { site, email } of accounts) print(`Connected: ${site} as ${email}`);
   if (!process.stdin.isTTY) throw new UsageError('Run "galley connect" yourself in a terminal. It asks for your API token.');
   let isHidden = false;
   const output = new Writable({
@@ -41,15 +45,37 @@ export async function connect(): Promise<void> {
     const { person } = await ConfluenceClient.connect(credentials);
     await saveCredentials(credentials);
     print(`Connected to ${credentials.site} as ${person.displayName}.`);
+    const others = accounts.map((account) => account.site).filter((other) => other !== credentials.site);
+    if (others.length) print(`Still connected: ${others.join(", ")}.`);
   } finally {
     prompt.close();
   }
 }
 
-export async function openSession(): Promise<Session> {
-  const credentials = await loadCredentials();
-  if (!credentials) throw new UsageError('Not connected to Confluence. Run "galley connect" in a terminal first.', "not-connected");
-  return { ...(await ConfluenceClient.connect(credentials)), site: credentials.site };
+/** Without a site, only when there is one, so the wrong account is never disconnected. */
+export async function disconnect(asked: string | undefined, isJson: boolean): Promise<void> {
+  const site = asked === undefined ? null : siteNamed(asked);
+  const removed = await forgetCredentials(site);
+  if (!removed) throw new UsageError(site === null ? "No site is connected." : `${site} is not connected.`);
+  const others = (await listAccounts()).map((account) => account.site);
+  if (isJson) return printJson({ removed: removed.site, sites: others });
+  print(`Disconnected ${removed.site}. Its token was deleted from the Keychain.${others.length ? ` Still connected: ${others.join(", ")}.` : ""}`);
+}
+
+function siteNamed(asked: string): string {
+  const site = parseSite(asked);
+  if (site === null) throw new UsageError(`"${asked}" is not a Confluence address. Use one like acme.atlassian.net.`);
+  return site;
+}
+
+/** `asked` is what --site says, and `known` the site the docs or the address belong to. With several sites, Galley does not guess. */
+export async function openSession(asked: string | undefined, known: string | null): Promise<Session> {
+  const sites = (await listAccounts()).map((account) => account.site);
+  const site = asked === undefined ? (known ?? (sites.length > 1 ? null : (sites[0] ?? ""))) : siteNamed(asked);
+  if (site === null) throw new UsageError(`You are connected to ${sites.join(" and ")}. Say which one with --site, for example: --site ${sites[0]}`);
+  const session = await openSessionOn(site);
+  if (!session) throw new UsageError('Not connected to Confluence. Run "galley connect" in a terminal first.', "not-connected");
+  return session;
 }
 
 interface PublishFlags {
@@ -57,14 +83,15 @@ interface PublishFlags {
   parent: string | undefined;
   page: string | undefined;
   overwrite: string | undefined;
+  site: string | undefined;
   isJson: boolean;
 }
 
 export async function publish(file: string, flags: PublishFlags): Promise<void> {
-  const session = await openSession();
-  const { client, person, site } = session;
   const { root, path } = locate(file, process.cwd());
   const store = await DocStore.open(root);
+  const session = await openSession(flags.site, siteOfAddress(flags.page ?? "") ?? (await siteOfDoc(store, path)));
+  const { client, person, site } = session;
   const request: PublishRequest = {
     path,
     spaceId: flags.space === undefined ? null : await findSpace(client, flags.space),
@@ -93,12 +120,14 @@ function pageIdOf(link: string, site: string): string {
 interface ImportFlags {
   into: string;
   children: boolean;
+  site: string | undefined;
   isJson: boolean;
 }
 
 /** Null brings in the connected person's own space. */
-export async function importPages(page: string | null, { into, children, isJson }: ImportFlags): Promise<void> {
-  const session = await openSession();
+export async function importPages(page: string | null, { into, children, site, isJson }: ImportFlags): Promise<void> {
+  const folder = await realpath(into).catch(() => resolve(into)); // It may not be there yet.
+  const session = await openSession(site, siteOfAddress(page ?? "") ?? (await siteOfFolder(folder)));
   await mkdir(into, { recursive: true });
   const store = await DocStore.open(into);
   if (page === null && (await mirrorAbove(store.root))) throw new PublishError("mirrored", 'Your personal space is already copied here. Run "galley sync" instead.');
@@ -116,6 +145,7 @@ function printPage({ result, path, reason, lost }: ImportedPage): void {
 interface PushFlags {
   space: string | undefined;
   apply: string | undefined;
+  site: string | undefined;
   isJson: boolean;
 }
 
@@ -123,9 +153,10 @@ const VERBS: Record<PushAction, string> = { create: "create", move: "move", upda
 
 /** Without `apply` it only shows what would change. */
 export async function push(folder: string, flags: PushFlags): Promise<void> {
-  const session = await openSession();
+  const store = await DocStore.open(folder);
+  const session = await openSession(flags.site, await siteOfFolder(store.root));
   const { client } = session;
-  const pusher = await pusherFor(folder, session);
+  const pusher = await pusherFor(store, session);
   const options = { spaceId: flags.space === undefined ? null : await findSpace(client, flags.space), canDraw: false };
   if (flags.apply !== undefined) {
     const result = await pusher.apply(flags.apply, options);
@@ -140,12 +171,11 @@ export async function push(folder: string, flags: PushFlags): Promise<void> {
   if (plan.steps.length === 0) return print("Confluence already matches this folder.");
   for (const step of plan.steps) printStep(step);
   if (plan.steps.every(({ action }) => action === "blocked")) return;
-  print(`\nNothing has changed yet. Deleted pages go to Confluence's trash.\nTo make these changes: galley push ${quote(folder)}${flags.space === undefined ? "" : ` --space ${quote(flags.space)}`} --apply ${plan.approval}`);
+  print(`\nNothing has changed yet. Deleted pages go to Confluence's trash.\nTo make these changes: galley push ${quote(folder)}${flags.space === undefined ? "" : ` --space ${quote(flags.space)}`}${flags.site === undefined ? "" : ` --site ${quote(flags.site)}`} --apply ${plan.approval}`);
 }
 
 /** Where there is a copy of the space, only that is pushed, and always as a whole. */
-async function pusherFor(folder: string, session: Session): Promise<Pick<Pusher, "plan" | "apply">> {
-  const store = await DocStore.open(folder);
+async function pusherFor(store: DocStore, session: Session): Promise<Pick<Pusher, "plan" | "apply">> {
   const found = await mirrorAbove(store.root);
   if (found && (store.root === found.root || store.root === found.folder || isWithin(store.root, found.folder))) {
     const mirror = new Mirror(await DocStore.open(found.root));

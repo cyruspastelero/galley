@@ -27,11 +27,11 @@ const output = async (work: () => Promise<void>): Promise<string> => {
   return printed;
 };
 const at = (path = ""): string => join(kit.root, path);
-const flags = { on: false, off: false, isJson: false };
+const flags = { on: false, off: false, site: undefined, isJson: false };
 const syncJson = async (folder = at()): Promise<MirrorView> => (JSON.parse(await output(() => sync(folder, { ...flags, isJson: true }))) as { mirror: MirrorView }).mirror;
-const PUSH = { space: undefined, apply: undefined, isJson: true };
+const PUSH = { space: undefined, apply: undefined, site: undefined, isJson: true };
 const planOf = async (folder: string): Promise<PushPlan> => JSON.parse(await output(() => push(folder, PUSH))) as PushPlan;
-const PUBLISH = { space: undefined, parent: undefined, page: undefined, overwrite: undefined, isJson: true };
+const PUBLISH = { space: undefined, parent: undefined, page: undefined, overwrite: undefined, site: undefined, isJson: true };
 
 describe("galley sync", () => {
   it("copies the space the first time, and later brings what changed", async () => {
@@ -122,12 +122,12 @@ describe("the other commands next to a copy", () => {
   });
 
   it("import refuses the space that is here already, and the copy as a place for other pages", async () => {
-    await expect(importPages(null, { into: at("again"), children: true, isJson: true })).rejects.toMatchObject({ code: "mirrored" });
+    await expect(importPages(null, { into: at("again"), children: true, site: undefined, isJson: true })).rejects.toMatchObject({ code: "mirrored" });
     kit.addPage("900", "Team page", "team text");
     kit.fake.pages.get("900")!.spaceId = "99";
     const link = "https://acme.atlassian.net/wiki/spaces/99/pages/900";
-    await expect(importPages(link, { into: at("confluence"), children: true, isJson: true })).rejects.toMatchObject({ code: "mirrored" });
-    await output(() => importPages(link, { into: at("team"), children: true, isJson: true }));
+    await expect(importPages(link, { into: at("confluence"), children: true, site: undefined, isJson: true })).rejects.toMatchObject({ code: "mirrored" });
+    await output(() => importPages(link, { into: at("team"), children: true, site: undefined, isJson: true }));
     expect(await kit.read("team/team-page.md")).toContain("team text");
     await expect(publish(at("team/team-page.md"), PUBLISH)).rejects.toMatchObject({ code: "local-only" });
   });

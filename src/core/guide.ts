@@ -106,7 +106,8 @@ prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 | \`new-page\` | A new doc in the synced folder goes up with \`galley push\`, not \`publish\` |
 | \`unsynced\` | The reader turned syncing off. Ask before running \`galley sync --on\` |
 | \`mirrored\` | That folder or space is synced already. Use \`galley sync\`, or import into another folder |
-| \`wrong-account\`, \`wrong-site\`, \`wrong-space\` | Stop and tell the reader. The synced folder belongs to another account, site or space |
+| \`wrong-account\`, \`wrong-space\` | Stop and tell the reader. The synced folder belongs to another account or space |
+| \`wrong-site\` | The page or folder is on a site that is not connected. Ask the reader to run \`galley connect\` for that one too. The others stay connected |
 | \`no-mirror\` | Nothing is synced here yet. \`galley sync\` starts it, if the reader wants that |
 | \`nested\` | Work from the folder named in the message |
 | \`busy\` | Another sync or push is running. Try again in a minute |

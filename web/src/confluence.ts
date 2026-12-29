@@ -1,13 +1,14 @@
 import type { Doc, Note } from "../../src/core/types";
 import { array, extras, request, shape, string, type Check } from "./api";
 
-export type Connection = { connected: false } | { connected: true; site: string; personName: string };
+export type Connection = { connected: false; removed?: string | null } | { connected: true; site: string; personName: string };
 export interface PageInfo {
   page: { url: string; isCurrent: boolean } | null;
   suggestedParent: { path: string; pageId: string; spaceId: string } | null;
 }
 
 export interface Destination {
+  site: string;
   spaceId: string;
   parentId: string;
 }
@@ -97,15 +98,17 @@ const publication = shape<Publication>({
 
 export const confluence = {
   page: (path: string) => request("confluence/page?path=" + encodeURIComponent(path), pageInfo),
-  status: () => request("confluence", connection),
+  /** The account for this doc, or without one for the open folder. */
+  status: (path?: string) => request("confluence" + (path ? "?path=" + encodeURIComponent(path) : ""), connection),
   connect: (site: string, email: string, token: string) =>
     request("confluence/connect", connection, { site, email, token }),
-  disconnect: () => request("confluence/disconnect", connection, {}),
-  spaces: () =>
-    request("confluence/spaces", shape({ spaces: array(shape({ id: string, key: string, name: string })) })),
-  pages: (spaceId: string) =>
+  /** Without a site, the server only does it when there is just one. */
+  disconnect: (site?: string) => request("confluence/disconnect", connection, site ? { site } : {}),
+  spaces: (site?: string) =>
+    request("confluence/spaces" + (site ? "?site=" + encodeURIComponent(site) : ""), shape({ spaces: array(shape({ id: string, key: string, name: string })) })),
+  pages: (spaceId: string, site: string) =>
     request(
-      "confluence/pages?space=" + encodeURIComponent(spaceId),
+      "confluence/pages?" + new URLSearchParams({ space: spaceId, site }),
       shape({ pages: array(shape({ id: string, title: string })) }),
     ),
   /** Null copies the connected person's own space. */

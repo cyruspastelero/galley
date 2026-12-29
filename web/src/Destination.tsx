@@ -93,12 +93,13 @@ function lastSpace(root: string) {
 const home: Option = { id: "", label: "Space home page" };
 
 interface Props {
+  site: string;
   root: string;
   suggestion: PageInfo["suggestedParent"];
   create: (destination: Destination) => void;
 }
 
-function ParentPicker({ space, suggestion, create }: Omit<Props, "root"> & { space: Option }) {
+function ParentPicker({ site, space, suggestion, create }: Omit<Props, "root"> & { space: Option }) {
   const [pages, setPages] = useState<Option[]>();
   const [parent, setParent] = useState<Option>(home);
   const [error, setError] = useState("");
@@ -106,7 +107,7 @@ function ParentPicker({ space, suggestion, create }: Omit<Props, "root"> & { spa
   useEffect(() => {
     let active = true;
     setError("");
-    confluence.pages(space.id).then(
+    confluence.pages(space.id, site).then(
       ({ pages }) => {
         if (!active) return;
         const options = pages.map((page) => ({ id: page.id, label: page.title }));
@@ -125,7 +126,7 @@ function ParentPicker({ space, suggestion, create }: Omit<Props, "root"> & { spa
     return () => {
       active = false;
     };
-  }, [space.id, suggestion?.pageId, attempt]);
+  }, [site, space.id, suggestion?.pageId, attempt]);
   if (error)
     return (
       <p role="alert">
@@ -137,14 +138,14 @@ function ParentPicker({ space, suggestion, create }: Omit<Props, "root"> & { spa
     <>
       <Picker label="Parent page" name="parent" options={pages} selected={parent} select={setParent} />
       {parent.id === suggestion?.pageId && <small>From {suggestion.path}</small>}
-      <button className="primary" onClick={() => create({ spaceId: space.id, parentId: parent.id })}>
+      <button className="primary" onClick={() => create({ site, spaceId: space.id, parentId: parent.id })}>
         Create page
       </button>
     </>
   );
 }
 
-export function DestinationPicker({ root, suggestion, create }: Props) {
+export function DestinationPicker({ site, root, suggestion, create }: Props) {
   const [spaces, setSpaces] = useState<Option[]>();
   const [space, setSpace] = useState<Option>();
   const [error, setError] = useState("");
@@ -152,7 +153,7 @@ export function DestinationPicker({ root, suggestion, create }: Props) {
   useEffect(() => {
     let active = true;
     setError("");
-    confluence.spaces().then(
+    confluence.spaces(site).then(
       ({ spaces }) => {
         if (!active) return;
         const options = spaces.map((item) => ({ id: item.id, label: item.name, detail: item.key }));
@@ -172,7 +173,7 @@ export function DestinationPicker({ root, suggestion, create }: Props) {
     return () => {
       active = false;
     };
-  }, [root, suggestion?.spaceId, attempt]);
+  }, [site, root, suggestion?.spaceId, attempt]);
   if (error)
     return (
       <p role="alert">
@@ -183,7 +184,7 @@ export function DestinationPicker({ root, suggestion, create }: Props) {
   return (
     <>
       <Picker label="Space" name="space" options={spaces} selected={space} select={setSpace} />
-      {space && <ParentPicker key={space.id} space={space} suggestion={suggestion} create={create} />}
+      {space && <ParentPicker key={space.id} site={site} space={space} suggestion={suggestion} create={create} />}
     </>
   );
 }
