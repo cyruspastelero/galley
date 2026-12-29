@@ -1,8 +1,8 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { describeError, printable } from "../src/cli/output.js";
 import { PublishError } from "../src/confluence/publish.js";
 
@@ -13,7 +13,6 @@ afterEach(() => rm(root, { recursive: true }));
 
 const env = { ...process.env, GALLEY_CONFLUENCE_SITE: "", GALLEY_CONFLUENCE_EMAIL: "", GALLEY_CONFLUENCE_TOKEN: "" };
 // The command is tested as people run it, so it is compiled first.
-beforeAll(() => void execFileSync("node", ["node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"]), 60_000);
 
 function galley(...args: string[]): Promise<{ code: number; out: string; json: () => Record<string, unknown> }> {
   return new Promise((done) => {

@@ -7,6 +7,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     env: { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "galley-config-")) },
+    globalSetup: ["test/build-once.ts"],
     setupFiles: ["test/own-config-folder.ts"],
     // The drawing kit has its own tests, run with `node --test assets/sketch/sample/kit.test.mjs`.
     exclude: [...configDefaults.exclude, "assets/**"],

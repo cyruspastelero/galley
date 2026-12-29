@@ -1,13 +1,12 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { type Entry, thin } from "../src/server/history-limits.js";
 import { DocStore } from "../src/server/store.js";
 
 let root: string;
-beforeAll(() => void execFileSync("node", ["node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"]), 60_000);
 beforeEach(async () => void (root = await realpath(await mkdtemp(join(tmpdir(), "galley-history-cli-")))));
 afterEach(() => rm(root, { recursive: true }));
 

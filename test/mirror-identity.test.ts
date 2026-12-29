@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { publish } from "../src/cli/confluence.js";
@@ -122,6 +122,9 @@ describe("a doc with the title of a page whose doc is gone", () => {
   });
 });
 
+/** Most Macs and Windows take Plan.md and plan.md for one file. Linux has two, so there it is a doc gone and a new one. */
+const ignoresCase = async (): Promise<boolean> => stat(kit.root.toUpperCase()).then(() => true, () => false);
+
 describe("a file name in another spelling", () => {
   it("in other letter case is the same doc, with its edits", async () => {
     await kit.start();
@@ -129,6 +132,12 @@ describe("a file name in another spelling", () => {
     await rename(at(REFUNDS), at(REFUNDS.replace("refunds", "Refunds")));
     await kit.sync();
     expect(await kit.docs()).toHaveLength(5);
+    if (!(await ignoresCase())) {
+      expect(await kit.read(REFUNDS.replace("refunds", "Refunds"))).toContain("entirely rewritten words");
+      expect(kinds((await kit.plan()).steps)).toEqual(["delete Refunds", "blocked Refunds"]);
+      expect(kit.bodyOf("202")).toContain("refund text");
+      return;
+    }
     expect(await kit.view()).toMatchObject({ conflicts: [], changes: [{ kind: "edited", path: REFUNDS.replace("refunds", "Refunds") }] });
     expect(kinds((await kit.push()).done)).toEqual(["update Refunds"]);
     expect(kit.bodyOf("202")).toContain("entirely rewritten words");
@@ -154,7 +163,13 @@ describe("a file name in another spelling", () => {
     await kit.start();
     await kit.edit(REFUNDS, "refund text", "mine");
     await rename(at(REFUNDS), at(REFUNDS.replace("refunds", "Refunds")));
-    expect(await publishDoc(REFUNDS.replace("refunds", "Refunds"))).toMatchObject({ status: 200 });
+    const answer = await publishDoc(REFUNDS.replace("refunds", "Refunds"));
+    if (!(await ignoresCase())) {
+      expect(answer).toMatchObject({ status: 409 });
+      expect(kit.bodyOf("202")).toContain("refund text");
+      return;
+    }
+    expect(answer).toMatchObject({ status: 200 });
     expect(kit.bodyOf("202")).toContain("mine");
   });
 
