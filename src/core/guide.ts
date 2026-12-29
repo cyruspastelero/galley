@@ -87,7 +87,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | \`galley diagrams path/to/old.drawio --against path/to/doc.md\` | Check a redrawn flowchart. Exits 0 only when every box, group, arrow and word was compared and is the same, 1 on a difference, and 2 when something could not be compared. Then look at what it lists in the picture, and never call it the same yourself |
 | \`galley move old.md new.md\` | Move or rename a doc and the docs under it. Links, pictures and pages follow |
 | \`galley replace path/to/doc.md\` | Show what a new page in place of the doc's page would mean. Only a new page takes other names off the list of contributors. \`--yes\` does it, only after the reader has seen the plan and agreed |
-| \`galley push\` | Show what differs from Confluence: new, moved, edited and deleted docs. Changes nothing. Only pages the reader created in their personal space can be deleted |
+| \`galley push\` | Show what differs from Confluence: new, moved, edited and deleted docs. Changes nothing. Only pages the reader created in their personal space can be deleted. When the folder has docs of two sites it covers one, and \`leftOut\` names the docs of the other |
 | \`galley push --apply <approval>\` | Make exactly the changes it showed. Only after the reader has seen them and agreed |
 
 With a synced copy, only docs in that folder can go to Confluence. \`galley list\` shows \`confluence\` or \`local\` for each doc.

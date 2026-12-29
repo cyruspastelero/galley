@@ -105,8 +105,9 @@ function sizeOnPage(content: Uint8Array, isDiagram: boolean): ImageSize | null {
 }
 
 /** Covers what the reader was told, so an edit that would lose more asks again. */
-function approvalOf(page: Page | null, losses: string[] = []): string {
-  return `${page ? `${page.id}@${page.version}` : "new"}${losses.length ? `-${hashText(losses.join("\n"))}` : ""}`;
+/** The site is in it, because two sites can have a page with the same number. */
+function approvalOf(site: string, page: Page | null, losses: string[] = []): string {
+  return `${site}/${page ? `${page.id}@${page.version}` : "new"}${losses.length ? `-${hashText(losses.join("\n"))}` : ""}`;
 }
 
 const UNKNOWN_LINKS = { picture: () => null, link: (href: string) => href };
@@ -186,8 +187,8 @@ export class Publisher {
     const existing = linked ?? (await this.findUnlinked(request, doc, all, losses));
     if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
     // Every loss is asked about before anything is written. Afterwards is too late.
-    if (existing === null && losses.length && request.overwrite !== approvalOf(null, losses)) {
-      throw new PublishError("would-lose-content", summarizeLosses(losses).join("\n"), "", approvalOf(null, losses));
+    if (existing === null && losses.length && request.overwrite !== approvalOf(this.site, null, losses)) {
+      throw new PublishError("would-lose-content", summarizeLosses(losses).join("\n"), "", approvalOf(this.site, null, losses));
     }
 
     let page = existing;
@@ -266,10 +267,10 @@ export class Publisher {
       const advice = request.pageId === null ? "Give this doc another title." : "Choose another page.";
       throw new PublishError("page-taken", `The page "${page.title}" belongs to ${owner}. ${advice}`, page.url);
     }
-    if (request.overwrite === approvalOf(page, losses)) return page;
+    if (request.overwrite === approvalOf(this.site, page, losses)) return page;
     const rename = page.title === doc.title ? "" : ` and rename it to "${doc.title}"`;
     const message = `The page "${page.title}" is already in Confluence. Publishing will replace what is on it${rename}. Confluence keeps the old version in the page history.`;
-    throw new PublishError("page-exists", [message, ...summarizeLosses(losses)].join("\n"), page.url, approvalOf(page, losses));
+    throw new PublishError("page-exists", [message, ...summarizeLosses(losses)].join("\n"), page.url, approvalOf(this.site, page, losses));
   }
 
   /** The page this doc is linked to. Null when it has none, it is gone, or the reader chose another one. */
@@ -282,10 +283,10 @@ export class Publisher {
   }
 
   private assertAgreed(page: Page, link: PageLink | undefined, losses: string[], overwrite: string | null): void {
-    if (overwrite === approvalOf(page, losses)) return;
+    if (overwrite === approvalOf(this.site, page, losses)) return;
     const isEdited = page.version !== link?.version;
     const reasons = [...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []), ...summarizeLosses(losses)];
-    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join("\n"), page.url, approvalOf(page, losses));
+    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join("\n"), page.url, approvalOf(this.site, page, losses));
   }
 
   /** Sends the pictures of a draft to a page that exists, and builds the body with them. `prefix` keeps them apart from files that are there. */

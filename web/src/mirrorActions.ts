@@ -31,6 +31,7 @@ export function mirrorActions(desk: Desk): Action[] {
     reveal();
     views.start();
   };
+  const connect = { label: "Connect a Confluence site", run: views.connectAnother };
   const send = sendFor(desk);
   const sending: Action[] = [];
   if (session.doc && send.run) sending.push({ label: mirror ? send.label : "Publish to Confluence", run: send.run });
@@ -40,13 +41,14 @@ export function mirrorActions(desk: Desk): Action[] {
       ...sending,
       go,
       { label: "Copy my personal space here", run: start },
+      connect,
     ];
   const actions = [...sending, go];
   if (session.doc && place === "confluence" && !desk.dirty) actions.push({ label: "Copy to My docs", run: views.copy });
-  if (!mirror.isSynced) return [...actions, { label: "Turn syncing on", run: views.toggle }];
+  if (!mirror.isSynced) return [...actions, { label: "Turn syncing on", run: views.toggle }, connect];
   actions.push({ label: "Sync now", run: views.sync });
   if (view === "confluence" && send.run !== push) actions.push({ label: "Review changes for Confluence", run: push });
-  return [...actions, { label: "Turn syncing off", run: views.toggle }];
+  return [...actions, { label: "Turn syncing off", run: views.toggle }, connect];
 }
 
 /** True when the key did something. */

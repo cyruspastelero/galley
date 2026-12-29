@@ -11,10 +11,11 @@ import {
   type PageInfo,
   type Publication,
 } from "./confluence";
-import { DestinationPicker, spaceKey } from "./Destination";
+import { DestinationPicker, OnSite, spaceKey } from "./Destination";
 import { preparePictures } from "./images";
 import { message } from "./model";
 import type { Proof } from "./proof";
+import { SiteField } from "./Sites";
 
 export function usePage(doc?: Doc) {
   const [info, setInfo] = useState<PageInfo & { path: string }>();
@@ -38,6 +39,7 @@ export function usePage(doc?: Doc) {
     };
   }, [path, doc?.hash, attempt]);
   return {
+    path,
     info: info?.path === path ? info : undefined,
     error,
     reload: () => setAttempt((count) => count + 1),
@@ -52,7 +54,7 @@ interface PanelProps {
   close: () => void;
 }
 
-export function ConnectForm({ connect }: { connect: (request: Promise<Connection>) => void }) {
+export function ConnectForm({ connect, site: wanted }: { connect: (request: Promise<Connection>) => void; site?: string }) {
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -67,7 +69,7 @@ export function ConnectForm({ connect }: { connect: (request: Promise<Connection
     <form onSubmit={submit} autoComplete="off">
       <label>
         Confluence address
-        <input name="site" placeholder="team.atlassian.net" required />
+        <input name="site" placeholder="team.atlassian.net" defaultValue={wanted} required />
       </label>
       <label>
         Email
@@ -129,40 +131,49 @@ function Success({ result }: { result: Publication }) {
   );
 }
 
-/** The account for one doc, or for the open folder. */
-export function useAccount(path?: string) {
+/** The account for one doc, or for the open folder. `site` is the one the reader chose, if any. */
+export function useAccount(path?: string, site?: string) {
   const [account, setAccount] = useState<Connection>();
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  const latest = useRef(0);
   async function check(request: Promise<Connection>, label: string) {
+    // An answer that comes late must not show the account of another site.
+    const turn = (latest.current += 1);
+    const isLatest = () => turn === latest.current;
     setProgress(label);
     setError("");
     try {
-      setAccount(await request);
+      const answer = await request;
+      if (isLatest()) setAccount(answer);
     } catch (reason) {
+      if (!isLatest()) return;
       // A token that is refused needs the form, just like no token at all.
-      if (reason instanceof RequestError && reason.code === "not-connected") setAccount({ connected: false });
+      if (reason instanceof RequestError && reason.code === "not-connected") setAccount({ connected: false, sites: [] });
       setError(message(reason));
     } finally {
-      setProgress("");
+      if (isLatest()) setProgress("");
     }
   }
-  const load = () => check(confluence.status(path), "Checking connection…");
+  const status = () => confluence.status(path, site);
+  const load = () => check(status(), "Checking connection…");
   useEffect(() => {
     void load();
-  }, [path]);
+  }, [path, site]);
   return {
     account,
     progress,
     error,
     load,
-    connect: (request: Promise<Connection>) => check(request, "Checking your token…"),
-    disconnect: () => check(confluence.disconnect(account?.connected ? account.site : undefined), "Disconnecting…"),
+    /** Another site may be the one this doc needs, so what was connected does not decide which one is used. */
+    connect: (request: Promise<Connection>) => check(request.then(status), "Checking your token…"),
+    disconnect: () => check(confluence.disconnect(account?.connected ? account.site : undefined).then(() => confluence.status(path)), "Disconnecting…"),
   };
 }
 
 async function publishSaved(
   proof: Proof,
+  site: string,
   progress: (value: string) => void,
   active: () => boolean,
   destination?: Destination,
@@ -179,7 +190,7 @@ async function publishSaved(
     throw new Error("The document changed. Review it and try publishing again.");
   }
   progress(destination ? "Creating page…" : "Updating page…");
-  const result = await confluence.publish(doc, pictures, destination, overwrite);
+  const result = await confluence.publish(doc, pictures, destination ?? { site }, overwrite);
   for (const asset of skipped) {
     const marker = markerFor(asset);
     if (!result.notes.some((note) => note.message.includes(marker))) {
@@ -196,7 +207,7 @@ async function publishSaved(
 /** Publishing would replace something in Confluence, so the reader has to agree first. */
 const NEEDS_CONSENT = new Set(["edited-in-confluence", "would-lose-content", "page-exists"]);
 
-function usePublisher({ proof, root, page, activation }: PanelProps) {
+function usePublisher({ proof, root, page, activation, site }: PanelProps & { site: string }) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<Publication>();
   const [edited, setEdited] = useState<{ url: string; reason: string; losesContent: boolean; approval?: string; destination?: Destination }>();
@@ -228,11 +239,11 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
     setError("");
     setEdited(undefined);
     try {
-      const published = await publishSaved(proof, setProgress, () => active.current, destination, overwrite);
+      const published = await publishSaved(proof, site, setProgress, () => active.current, destination, overwrite);
       if (!published) return;
       if (destination) {
         try {
-          localStorage.setItem(spaceKey(root), destination.spaceId);
+          localStorage.setItem(spaceKey(root, site), destination.spaceId);
         } catch {
           setError("Page published. Allow browser storage to remember this space.");
         }
@@ -249,8 +260,16 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
   return { progress, result, edited, error, needsSpace, publish, goBack: () => setEdited(undefined) };
 }
 
-function PublishActions(props: PanelProps & { site: string; disconnect: () => void }) {
-  const { page } = props;
+interface ActionsProps extends PanelProps {
+  site: string;
+  /** Other sites are connected too, so the reader has to see which one this is. */
+  several: boolean;
+  disconnect: () => void;
+  connectAnother: () => void;
+}
+function PublishActions(props: ActionsProps) {
+  const { page, site, several } = props;
+  const parent = page.info?.suggestedParent;
   const { progress, result, edited, error, needsSpace, publish, goBack } = usePublisher(props);
   const update = page.info?.page && !needsSpace;
   return (
@@ -261,15 +280,19 @@ function PublishActions(props: PanelProps & { site: string; disconnect: () => vo
         <>
           <fieldset disabled={!!progress || !!page.error} hidden={!!edited}>
             {update ? (
-              <button className="primary" onClick={() => publish()}>
-                Update page
-              </button>
+              <>
+                {several && <OnSite site={site} />}
+                <button className="primary" onClick={() => publish()}>
+                  Update page
+                </button>
+              </>
             ) : (
               <DestinationPicker
                 site={props.site}
                 root={props.root}
-                suggestion={page.info?.suggestedParent ?? null}
+                suggestion={parent?.site === site ? parent : null}
                 create={publish}
+                isSiteShown={several}
               />
             )}
           </fieldset>
@@ -282,6 +305,7 @@ function PublishActions(props: PanelProps & { site: string; disconnect: () => vo
                   Open the page <ExternalLink />
                 </a>
               )}
+              {several && <OnSite site={site} />}
               <button className="primary" autoFocus onClick={goBack}>
                 Go back
               </button>
@@ -294,10 +318,23 @@ function PublishActions(props: PanelProps & { site: string; disconnect: () => vo
       )}
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert">{error}</p>}
-      <button className="disconnect" disabled={!!progress} onClick={props.disconnect}>
-        Disconnect {props.site}
-      </button>
+      <div className="accounts">
+        <button disabled={!!progress} onClick={props.connectAnother}>
+          Connect another site
+        </button>
+        <button disabled={!!progress} onClick={props.disconnect}>
+          Disconnect {site}
+        </button>
+      </div>
     </>
+  );
+}
+
+export function WantedSite({ site }: { site: string }) {
+  return (
+    <p>
+      This belongs to <span translate="no">{site}</span>, which is not connected. Your other sites stay connected.
+    </p>
   );
 }
 
@@ -307,7 +344,11 @@ export function PublishPanel(props: PanelProps) {
   useEffect(() => {
     panel.current?.focus();
   }, [props.activation]);
-  const { account, error, progress, connect, disconnect, load } = useAccount(page.info?.path);
+  const [picked, pick] = useState<string>();
+  const [isAdding, setAdding] = useState(false);
+  const { account, error, progress, connect, disconnect, load } = useAccount(page.path, picked);
+  const several = !!account && account.sites.length > 1;
+  const canPick = several && !!page.info && !page.info.page;
   return (
     <aside ref={panel} tabIndex={-1} className="kit publish" aria-label="Publish to Confluence">
       <div className="row">
@@ -317,27 +358,60 @@ export function PublishPanel(props: PanelProps) {
         </button>
       </div>
       <fieldset disabled={!!progress}>
-        {account?.connected ? (
+        {isAdding ? (
+          <>
+            <p>Your other sites stay connected.</p>
+            <ConnectForm
+              connect={(request) => {
+                connect(request);
+                request.then(() => setAdding(false), () => undefined);
+              }}
+            />
+            <button className="quiet" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </>
+        ) : account?.connected ? (
           <>
             <div className="identity">
               {account.personName}
-              <small>{account.site}</small>
+              <small translate="no">{account.site}</small>
             </div>
+            {canPick && <SiteField sites={account.sites} site={account.site} pick={pick} />}
             {page.error && (
               <p role="alert">
                 {page.error} <button onClick={page.reload}>Retry</button>
               </p>
             )}
-            {page.info && <PublishActions {...props} site={account.site} disconnect={disconnect} />}
+            {page.info && (
+              <PublishActions
+                {...props}
+                key={account.site}
+                site={account.site}
+                several={several}
+                disconnect={() => void disconnect().then(() => pick(undefined))}
+                connectAnother={() => setAdding(true)}
+              />
+            )}
             {!page.info && !page.error && <p role="status">Checking page…</p>}
             {!page.info && (
-              <button className="disconnect" onClick={disconnect}>
-                Disconnect {account.site}
-              </button>
+              <div className="accounts">
+                <button onClick={disconnect}>Disconnect {account.site}</button>
+              </div>
             )}
           </>
+        ) : account?.needsSite ? (
+          <>
+            <p>You are connected to more than one site, and nothing in this doc says which one it is for.</p>
+            <SiteField sites={account.sites} pick={pick} />
+          </>
         ) : (
-          account && <ConnectForm connect={connect} />
+          account && (
+            <>
+              {account.wanted && <WantedSite site={account.wanted} />}
+              <ConnectForm connect={connect} site={account.wanted} />
+            </>
+          )
         )}
       </fieldset>
       {progress && <p role="status">{progress}</p>}
