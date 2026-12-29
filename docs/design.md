@@ -121,11 +121,20 @@ stops `galley replace`. The source and the preview go into `assets/` with the fi
 `pages.json` remembers which files belong to a page. A page copied before Galley did this is read once more by the next sync.
 A missing source is reported and never stops the import.
 
-`src/drawio/` reads a file without touching the disk or the network, and treats it as hostile: 10 MB at most, 40 MB unpacked,
-20,000 parts, no document type or entities, and labels become plain words in a template that runs nothing. It reports what it
-could not read instead of guessing. `mermaid.ts` drafts a flowchart, and `compare.ts` finds boxes again by words, then by id.
+`src/drawio/` reads a file without touching the disk or the network, and treats it as hostile: 10 MB at most, also unpacked,
+20,000 cells and 400,000 elements, attributes and texts, no document type or entities, and labels become plain words in a template that runs nothing. It reports what it
+could not read instead of guessing. `mermaid.ts` drafts a flowchart.
 
-`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync.
+`compare.ts` pairs boxes by words, place and id, and then compares everything that was paired: words, symbols, groups, arrow
+ends, heads and lines. A wrong pair can only make a difference, never hide one. "The same" needs a pair for everything and
+nothing left to check. Only words like "the" may be dropped (`words.ts`). Hidden parts, loose text, loose ends, tables and what
+the file leaves unclear give "not fully compared" with the reason, never "the same". `test/drawio-compare.test.ts` changes
+random diagrams in one place and expects a difference each time.
+
+`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync. With `--authors`
+it also asks who is listed on each page, through `authors.ts`: only reads, six pages at a time, with the account of each page's
+own site. `pace.ts` makes all of them wait together when Confluence answers 429, as long as `Retry-After` says. It gives up when
+that is over ten minutes or after six refusals in a row, and the pages it did not reach are reported.
 
 ## Keeping what nobody edited
 

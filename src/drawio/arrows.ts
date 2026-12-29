@@ -12,6 +12,8 @@ const MARKS: Record<string, string> = {
   ERzeroToOne: "zero or one",
   ERzeroToMany: "zero or more",
 };
+/** Heads that only say which way. Any other one, such as a cross or a diamond, says more than a Mermaid arrow can. */
+const ORDINARY = /^(?:classic|block|open|async|openAsync|classicThin|blockThin|openThin)$/;
 interface End {
   box: string | null;
   row?: string;
@@ -50,6 +52,7 @@ export function readArrows(reader: PageReader, places: ReadonlyMap<string, Rect>
     }
     const hasMarks = Object.hasOwn(MARKS, startHead) || Object.hasOwn(MARKS, endHead);
     if (!hasMarks && isHead(startHead) && !isHead(endHead)) [from, to, startHead, endHead] = [to, from, endHead, startHead];
+    const special = hasMarks ? [] : [startHead, endHead].filter((head) => isHead(head) && !ORDINARY.test(head));
     if (!from.box || !to.box) problems.loose += 1;
     const ends = [from, to].map(({ box, near }) => placeOf.get(box ?? near ?? ""));
     if (ends[0] && ends[1]) {
@@ -67,6 +70,7 @@ export function readArrows(reader: PageReader, places: ReadonlyMap<string, Rect>
       ...(from.row ? { fromRow: from.row } : {}),
       ...(to.row ? { toRow: to.row } : {}),
       ...(hasMarks ? { marks: `${markOf(startHead)} to ${markOf(endHead)}` } : {}),
+      ...(special.length ? { ends: special.join(" and ") } : {}),
       ...reader.hidden(cell),
     });
   }

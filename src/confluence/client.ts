@@ -1,4 +1,5 @@
 /** The few Confluence Cloud REST calls Galley makes, as the person whose API token it is. */
+import type { Pace } from "./pace.js";
 
 export interface Credentials {
   /** For example "acme.atlassian.net". */
@@ -9,6 +10,12 @@ export interface Credentials {
 export interface Person {
   accountId: string;
   displayName: string;
+}
+export interface Account {
+  /** Null when it is hidden. */
+  name: string | null;
+  /** True when Confluence says that an app, not a person, has this account. */
+  isApp: boolean;
 }
 export interface Space {
   id: string;
@@ -161,11 +168,13 @@ export class ConfluenceClient {
     private readonly base = `https://${credentials.site}`,
     private readonly gateway = "https://api.atlassian.com",
     private readonly isFileHost = isAtlassianHost,
+    /** Makes reading wait when Confluence limits requests. Without it, the reader gets to know at once. */
+    private readonly pace: Pace | null = null,
   ) {}
 
   /** Tokens limited to scopes are refused on the site itself and only work through Atlassian's gateway. */
-  static async connect(credentials: Credentials): Promise<{ client: ConfluenceClient; person: Person }> {
-    const direct = new ConfluenceClient(credentials);
+  static async connect(credentials: Credentials, pace: Pace | null = null): Promise<{ client: ConfluenceClient; person: Person }> {
+    const direct = new ConfluenceClient(credentials, undefined, undefined, undefined, pace);
     try {
       return { client: direct, person: await direct.me() };
     } catch (error: unknown) {
@@ -179,7 +188,7 @@ export class ConfluenceClient {
     const response = await fetch(`${this.base}/_edge/tenant_info`, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
     const cloudId = response.ok ? asRecord(await response.json())["cloudId"] : undefined;
     if (typeof cloudId !== "string") throw new ConfluenceError(401, explain(401, ""));
-    return new ConfluenceClient(this.credentials, `${this.gateway}/ex/confluence/${encodeURIComponent(cloudId)}`);
+    return new ConfluenceClient(this.credentials, `${this.gateway}/ex/confluence/${encodeURIComponent(cloudId)}`, undefined, undefined, this.pace);
   }
 
   async me(): Promise<Person> {
@@ -325,9 +334,14 @@ export class ConfluenceClient {
 
   /** Null when the account is gone, or its name is hidden. */
   async displayName(accountId: string): Promise<string | null> {
+    return (await this.account(accountId))?.name ?? null;
+  }
+
+  /** Null when the account is gone, or closed to the connected person. */
+  async account(accountId: string): Promise<Account | null> {
     try {
-      const { displayName } = await this.call("GET", `/wiki/rest/api/user?accountId=${encodeURIComponent(accountId)}`);
-      return typeof displayName === "string" && displayName ? displayName : null;
+      const { displayName, accountType } = await this.call("GET", `/wiki/rest/api/user?accountId=${encodeURIComponent(accountId)}`);
+      return { name: typeof displayName === "string" && displayName ? displayName : null, isApp: accountType === "app" };
     } catch (error: unknown) {
       if (error instanceof ConfluenceError && (error.status === 404 || error.status === 403)) return null;
       throw error;
@@ -464,7 +478,12 @@ export class ConfluenceClient {
     return asRecord(await response.json());
   }
 
-  private async request(method: string, path: string, body?: Json | FormData, redirect: "error" | "manual" = "error"): Promise<Response> {
+  private request(method: string, path: string, body?: Json | FormData, redirect: "error" | "manual" = "error"): Promise<Response> {
+    const send = (): Promise<Response> => this.send(method, path, body, redirect);
+    return this.pace && method === "GET" ? this.pace.run(send) : send();
+  }
+
+  private async send(method: string, path: string, body: Json | FormData | undefined, redirect: "error" | "manual"): Promise<Response> {
     const { email, token } = this.credentials;
     const isForm = body instanceof FormData;
     try {
