@@ -330,9 +330,99 @@ export function createKit(style, seed = 1) {
     return group(x, y, icons[name]())
   }
 
+  // Screen interiors are left open for the caller's wireframe.
+  function phoneScreen(x, y, w, h) {
+    const radius = Math.min(w * .15, h * .1)
+    return group(x, y, round(0, 0, w, h, 0, radius) +
+      trace(move([w * .41, h * .068], [w * .59, h * .068]), 1.2) +
+      trace(move([w * .34, h * .94], [w * .66, h * .94]), 1.25))
+  }
+
+  function browserScreen(x, y, w, h) {
+    const bar = Math.min(h * .2, w * .16, 26)
+    const dots = [.5, 1, 1.5].map(offset =>
+      paint(data(oval(offset * bar, bar / 2, bar * .09, bar * .095)), ink))
+    return group(x, y, round(0, 0, w, h, 0, bar * .35) +
+      trace(move([0, bar], [w, bar]), .76) + dots.join('') +
+      trace(move([bar * 2.2, bar / 2], [w - bar * .6, bar / 2]), .62))
+  }
+
+  // Draw shared borders only once. Frames stay transparent over lifelines.
+  function border(w, h) {
+    return edges(corners(w, h), .55).map(side => trace(side, .61)).join('')
+  }
+
+  function swimlane(x, y, w, h, roles, labelWidth = w * .16) {
+    const row = h / roles.length
+    let grid = border(w, h) + trace(move([labelWidth, 0], [labelWidth, h]), .61)
+    roles.forEach((role, i) => {
+      if (i) grid += trace(move([0, row * i], [w, row * i]), .58)
+      grid += text(labelWidth / 2, row * (i + .5), role)
+    })
+    return group(x, y, grid)
+  }
+
+  function lifeline(x, y, h) {
+    return trace(move([x, y], [x, y + h]), .66, true)
+  }
+
+  function activationBar(x, y, w, h) {
+    return shape(x, y, w, h, edges(corners(w, h), .22), 0)
+  }
+
+  function sectionFrame(x, y, w, h, title, tabWidth = 48, tabHeight = 28) {
+    const cut = Math.min(tabWidth / 4, tabHeight * .38)
+    const tab = [[tabWidth, 0], [tabWidth, tabHeight - cut], [tabWidth - cut, tabHeight], [0, tabHeight]]
+    return group(x, y, border(w, h) + trace(routePath(tab, 'straight'), .7) +
+      text((tabWidth - cut / 2) / 2, tabHeight / 2, title, 17))
+  }
+
+  function startMark(x, y, size = 15) {
+    const r = size / 2
+    return paint(data(oval(x + r, y + r, r, r)), ink)
+  }
+
+  function endMark(x, y, size = 24) {
+    const inset = size * .21
+    return circle(x, y, size) + startMark(x + inset, y + inset, size - 2 * inset)
+  }
+
+  // Each field is [name, optional key mark, optional type].
+  function entityTable(x, y, w, h, title, fields, highlight = false) {
+    const row = h / (fields.length + 1.5), header = row * 1.5
+    const nameX = fields.some(([, key]) => key) ? 43 : 13
+    let table = box(0, 0, w, h)
+    if (highlight) table += swipe(w * .29, header / 2 - 6, w * .42, 16)
+    table += text(w / 2, header / 2, title, 21) + trace(move([0, header], [w, header]), .85)
+    fields.forEach(([name, key, type], i) => {
+      const center = header + (i + .5) * row
+      if (key) table += text(13, center, key, 15, 'start')
+      table += text(nameX, center, name, 17, 'start')
+      if (type) table += text(w - 13, center, type, 15, 'end')
+    })
+    return group(x, y, table)
+  }
+
+  // The origin touches the entity. Direction points out along the connector.
+  function crowsFoot(x, y, direction, cardinality, size = 16) {
+    const directions = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }
+    if (!Object.hasOwn(directions, direction)) throw new TypeError('Unknown relationship direction')
+    const axis = directions[direction]
+    const point = (u, v) => add(scale(axis, u * size), scale(normal(axis), v * size))
+    const bar = u => trace(move(point(u, -.52), point(u, .52)), .88)
+    if (cardinality === 'one') return group(x, y, bar(.49) + bar(.92))
+    if (cardinality !== 'zeroOrMany' && cardinality !== 'many') throw new TypeError('Unknown cardinality')
+    const fork = trace(move(point(0, -.62), point(1, 0)), .88) + trace(move(point(1, 0), point(0, .62)), .88)
+    const [cx, cy] = point(1.52, 0)
+    const limit = cardinality === 'many' ? bar(1.36) : circle(cx - size * .32, cy - size * .32, size * .64)
+    return group(x, y, fork + limit)
+  }
+
   return {
     box, rounded: (x, y, w, h, tone = 0) => round(x, y, w, h, tone, brush ? 15 : 10),
     pill: (x, y, w, h, tone = 1) => round(x, y, w, h, tone, Infinity),
-    diamond, database, document, cloud, circle, sticky, frame, line, label, icon, text
+    diamond, database, document, cloud, circle, sticky, frame, line, label, icon, text,
+    phoneScreen, browserScreen, swimlane, lifeline, activationBar, sectionFrame,
+    startMark, endMark, entityTable, crowsFoot
   }
 }
