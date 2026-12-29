@@ -93,6 +93,8 @@ describe("the plan for a fresh page", () => {
 
   it.each([
     ["a draw.io diagram", [p(text("a")), macro("drawio", { macroParams: { diagramName: { value: "flow" } } })], /drawio/],
+    ["a draw.io diagram in an app's own form", [p(text("a")), macro("1a2b/static/diagram", { extensionTitle: "draw.io Diagram", guestParams: { diagramName: "flow" } })], /depend on the old page/],
+    ["a draw.io diagram under its old name", [p(text("a")), macro("com.mxgraph.confluence.plugins.diagramly", { diagramName: "flow" })], /depend on the old page/],
     ["a macro that names the page", [p(text("a")), macro("viewfile", { page: "201" })], /viewfile/],
     ["a picture of another page", [p(text("a")), picture("file-999-other.png")], /another page/],
   ])("stops at %s, which would point at the old page", async (_, content, reason) => {
@@ -328,7 +330,7 @@ describe("galley replace", () => {
     printed = "";
     vi.spyOn(process.stdout, "write").mockImplementation((chunk) => Boolean((printed += String(chunk))));
   });
-  const flags = { yes: false, anyway: false, isJson: false };
+  const flags = { yes: false, anyway: false, site: undefined, isJson: false };
 
   it("shows the plan first, and does it with --yes", async () => {
     await replace(join(kit.root, PLANS), flags);

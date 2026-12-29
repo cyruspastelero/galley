@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { dirname, join, posix, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { configFolder } from "./config-folder.js";
+import type { SavedDiagram } from "./drawio.js";
 import { type Originals, pack, unpack } from "./originals.js";
 
 /** A new page that is taking the place of an old one. Kept until the new one has the title. */
@@ -32,6 +33,8 @@ export interface PageLink {
   lost?: string[];
   /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
   originals?: string;
+  /** The draw.io diagrams of the page, with full paths. Missing when Galley never looked for them. */
+  diagrams?: SavedDiagram[];
   /** The page holds everything the doc does, so a newer import may replace it. */
   isImported?: boolean;
   /** The page of the doc above this one when both last matched. Empty for none. A different one means the doc was moved. */
@@ -132,7 +135,8 @@ export class PageLinks {
       // An update in between must not lose sight of the new page.
       const replacement = "replacement" in link || !isLink(before) || before.pageId !== link.pageId ? link.replacement : before.replacement;
       const { under, seenFrom } = link.under === undefined ? known : link;
-      return { ...links, [this.key(path)]: { ...link, replacement, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }) } };
+      const diagrams = link.diagrams ?? (isLink(before) && before.pageId === link.pageId ? before.diagrams : undefined);
+      return { ...links, [this.key(path)]: { ...link, replacement, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) } };
     }, saved);
   }
 

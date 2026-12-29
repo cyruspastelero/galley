@@ -27,7 +27,11 @@ export class MirrorRoutes {
   }
 
   async sync(response: ServerResponse): Promise<void> {
-    await this.mirror.sync(await this.connect());
+    const session = await this.connect().catch(async (error: unknown) => {
+      await this.mirror.fail(error);
+      throw error;
+    });
+    await this.mirror.sync(session);
     await this.read(response);
   }
 

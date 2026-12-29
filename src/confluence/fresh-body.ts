@@ -1,4 +1,5 @@
 import type { AdfNode } from "./adf.js";
+import { isDrawioMacro } from "./drawio.js";
 import type { Original } from "./originals.js";
 
 /** What has to change in the blocks of a page before another page can hold them. */
@@ -22,7 +23,7 @@ export function macrosTiedTo(pageId: string, nodes: readonly AdfNode[]): string[
     if (!/extension$/i.test(node.type)) return inside;
     const key = String(node.attrs?.["extensionKey"] ?? "macro");
     const settings = JSON.stringify(node.attrs ?? {});
-    const isTied = /draw\.?io|gliffy|mxgraph/i.test(settings) || new RegExp(`(?<!\\d)${pageId}(?!\\d)`).test(settings);
+    const isTied = isDrawioMacro(node) || /gliffy/i.test(settings) || new RegExp(`(?<!\\d)${pageId}(?!\\d)`).test(settings);
     return isTied ? [key, ...inside] : inside;
   });
 }

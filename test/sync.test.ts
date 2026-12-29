@@ -12,12 +12,13 @@ import { startFakeConfluence } from "./fake-confluence.js";
 import { keyOf } from "./key-of.js";
 
 // The saved login is replaced as a whole, so nothing here can read the account file or the Keychain.
-const login = vi.hoisted(() => ({ load: vi.fn<() => Promise<unknown>>() }));
+const login = vi.hoisted(() => ({ load: vi.fn<() => Promise<{ site: string } | null>>() }));
 vi.mock("../src/confluence/settings.js", async (original) => {
   const refuse = (): never => {
     throw new Error("A test tried to change the saved login.");
   };
-  return { ...(await original<object>()), loadCredentials: login.load, saveCredentials: refuse, forgetCredentials: refuse };
+  const listAccounts = async () => [await login.load()].filter((account) => account !== null);
+  return { ...(await original<object>()), loadCredentials: login.load, listAccounts, saveCredentials: refuse, forgetCredentials: refuse };
 });
 
 const SITE = "acme.atlassian.net";
@@ -132,7 +133,7 @@ describe("importing in the app", () => {
   });
 
   it("explains an address that is on another site", async () => {
-    expect(await bring("https://other.atlassian.net/wiki/spaces/7")).toMatchObject({ status: 400, body: { error: expect.stringContaining(SITE) } });
+    expect(await bring("https://other.atlassian.net/wiki/spaces/7")).toMatchObject({ status: 409, body: { code: "wrong-site", error: expect.stringContaining(SITE) } });
     expect(await readdir(root)).toEqual([]);
   });
 });
@@ -265,7 +266,7 @@ it.each([
 });
 
 describe("on the command line", () => {
-  const FLAGS = { space: undefined, apply: undefined, isJson: false };
+  const FLAGS = { space: undefined, apply: undefined, site: undefined, isJson: false };
   let exitCode: typeof process.exitCode;
   beforeEach(() => {
     exitCode = process.exitCode;
@@ -277,7 +278,7 @@ describe("on the command line", () => {
   });
   afterEach(() => void (process.exitCode = exitCode));
 
-  const bringMine = () => importPages(null, { into: root, children: true, isJson: true });
+  const bringMine = () => importPages(null, { into: root, children: true, site: undefined, isJson: true });
   async function pushJson<T>(flags: Partial<typeof FLAGS> | { apply: string } = {}): Promise<T> {
     printed = "";
     await push(root, { ...FLAGS, ...flags, isJson: true });
@@ -309,7 +310,7 @@ describe("on the command line", () => {
   });
 
   it("imports the personal space when no page is given", async () => {
-    await importPages(null, { into: root, children: true, isJson: false });
+    await importPages(null, { into: root, children: true, site: undefined, isJson: false });
     expect(printed).toContain("created   overview/plans/refunds.md");
     expect(printed).toContain("4 pages in ");
   });

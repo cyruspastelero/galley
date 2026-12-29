@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { join, posix } from "node:path";
 import { encodePath } from "../core/html.js";
 import { summarize } from "../core/document.js";
 import type { Doc } from "../core/types.js";
@@ -7,6 +7,7 @@ import { type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import { type Addresses, addressesIn, hashFiles } from "./addresses.js";
 import { saysTheSame } from "./compare.js";
+import { type SavedDiagram, saveDiagrams } from "./drawio.js";
 import { type Original, type Originals, pack, pairUp } from "./originals.js";
 import { type BodyBlock, toPageBody } from "./page-body.js";
 import { fileName, fitsPath, shortened } from "./file-name.js";
@@ -34,6 +35,8 @@ export interface ImportedPage {
   reason: string;
   /** What the page has that the doc could not hold. */
   lost: string[];
+  /** The draw.io diagrams on the page, if any. */
+  diagrams?: SavedDiagram[];
   /** Set when the page could not be read, so nothing is known about it. */
   isUnread?: true;
 }
@@ -192,7 +195,12 @@ export class Importer {
     try {
       const item = { ...base, title: page.title, url: page.url };
       const current = link ? await this.store.read(path) : null;
-      if (link && page.version === link.version) return { ...item, result: "unchanged", lost: link.lost ?? [] };
+      const saveSources = (): Promise<SavedDiagram[]> => saveDiagrams(this.client, this.store, page.id, (body as AdfNode | null)?.content ?? [], posix.dirname(path));
+      if (link && page.version === link.version) {
+        const diagrams = await saveSources();
+        if (diagrams.length) await this.links.set(path, { ...link, diagrams: this.located(diagrams) });
+        return { ...item, result: "unchanged", lost: link.lost ?? [], ...(diagrams.length ? { diagrams } : {}) };
+      }
       if (link && current?.hash !== link.hash) {
         return { ...item, result: "skipped", reason: "It changed both here and in Confluence. Publish or undo your edits first." };
       }
@@ -200,9 +208,10 @@ export class Importer {
         return { ...item, result: "skipped", reason: "It was written here, and the page cannot hold all of it. Copy the changes over by hand." };
       }
       const { markdown, lost, originals } = await this.convert(page, body, path, paths);
+      const diagrams = await saveSources();
       const doc = current ? await this.store.save(path, markdown, current.hash) : await this.store.create(path, markdown);
-      await this.remember(doc, page, lost, originals);
-      return { ...item, result: current ? "updated" : "created", lost };
+      await this.remember(doc, page, lost, originals, diagrams);
+      return { ...item, result: current ? "updated" : "created", lost, ...(diagrams.length ? { diagrams } : {}) };
     } catch (error: unknown) {
       const isExpected = error instanceof ConfluenceError || error instanceof StoreError || error instanceof RangeError;
       if (!isExpected) throw error;
@@ -271,7 +280,7 @@ export class Importer {
     return saved;
   }
 
-  private remember(doc: Doc, page: Page, lost: string[], originals: Originals): Promise<void> {
+  private remember(doc: Doc, page: Page, lost: string[], originals: Originals, diagrams: SavedDiagram[]): Promise<void> {
     const link: PageLink = {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -281,8 +290,15 @@ export class Importer {
       hash: doc.hash,
       isImported: true,
       ...(lost.length ? { lost } : {}),
+      diagrams: this.located(diagrams),
     };
     return this.links.set(doc.path, link, originals);
+  }
+
+  /** With full paths. The files stay where they are when the doc moves. */
+  private located(diagrams: SavedDiagram[]): SavedDiagram[] {
+    const full = (path: string | null): string | null => path && join(this.store.root, path);
+    return diagrams.map((diagram) => ({ ...diagram, file: full(diagram.file), preview: full(diagram.preview) }));
   }
 }
 

@@ -2,6 +2,7 @@ import { PageLinks } from "../confluence/links.js";
 import { Mirror, mirrorOf } from "../confluence/mirror.js";
 import { Publisher } from "../confluence/publish.js";
 import { type ReplacePlan, Replacer, type ReplaceResult } from "../confluence/replace.js";
+import { siteOfDoc } from "../confluence/sessions.js";
 import { DocStore } from "../server/store.js";
 import { openSession } from "./confluence.js";
 import { locate } from "./locate.js";
@@ -10,15 +11,16 @@ import { print, printJson } from "./output.js";
 interface ReplaceFlags {
   yes: boolean;
   anyway: boolean;
+  site: string | undefined;
   isJson: boolean;
 }
 
 /** Without `yes` it only shows what would happen. */
-export async function replace(file: string, { yes, anyway, isJson }: ReplaceFlags): Promise<void> {
-  const session = await openSession();
-  const { client, person, site } = session;
+export async function replace(file: string, { yes, anyway, site: asked, isJson }: ReplaceFlags): Promise<void> {
   const { root, path } = locate(file, process.cwd());
   const store = await DocStore.open(root);
+  const session = await openSession(asked, await siteOfDoc(store, path));
+  const { client, person, site } = session;
   const found = await mirrorOf(await store.locate(path));
   const links = new PageLinks(store.root);
   const mirror = found && new Mirror(await DocStore.open(found.root));

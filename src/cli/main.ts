@@ -10,9 +10,11 @@ import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
-import { connect, importPages, list, move, publish, push } from "./confluence.js";
+import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
+import { diagrams } from "./diagrams.js";
 import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
 import { replace } from "./replace.js";
+import { surveyCommand } from "./survey.js";
 import { sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
@@ -36,10 +38,17 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures, beside the file
                               --out <file.svg> puts them somewhere else
                               --example [kind] prints a diagram to start from  --icons lists the icons
+  galley diagrams <file>      Read a .drawio file, or the draw.io diagrams of a doc: boxes, arrows, words and a Mermaid draft
+                              --against <file.md|file.mmd> lists what a redrawn diagram misses. Exits 1 on a difference
+                              --page <name> reads only that page of the file
   galley list [folder]        List the docs, and which of them are Confluence pages
+  galley survey [folder]      List what needs work before a cleanup: draw.io diagrams left, parts only Confluence has,
+                              empty, double, deep, long and old pages, broken links, and names. Changes nothing
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
-  galley connect              Connect your Confluence account (the token goes in the macOS Keychain)
+  galley connect              Show the connected sites, and connect one more (the token goes in the macOS Keychain)
+                              Each site keeps its own account, and Galley uses the one the docs or the address belong to
+  galley disconnect <site>    Disconnect one site and delete its token
   galley publish <file.md>    Create or update the Confluence page, as you
                               --space KEY  --parent <page id>  --page <page link>  --overwrite <approval>
   galley import <link>        Copy a Confluence page and the pages under it, or a whole space, as docs
@@ -54,9 +63,10 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               Shows the plan  --yes does it  --anyway even when only you are listed
   galley guide                Print the writing guide for an agent
 
+  --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, draw, list, move, publish, replace, import, sync and push
+  --json            Print one JSON object. Works with new, check, draw, diagrams, list, survey, move, publish, replace, import, sync and push
   --version, --help
 `;
 
@@ -153,12 +163,14 @@ async function main(): Promise<void> {
       parent: { type: "string" },
       page: { type: "string" },
       overwrite: { type: "string" },
+      site: { type: "string" },
       mine: { type: "boolean", default: false },
       apply: { type: "string" },
       on: { type: "boolean", default: false },
       off: { type: "boolean", default: false },
       out: { type: "string" },
       example: { type: "boolean", default: false },
+      against: { type: "string" },
       icons: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       anyway: { type: "boolean", default: false },
@@ -193,23 +205,29 @@ async function main(): Promise<void> {
       if (values.example) return printExamples(rest[0]);
       if (values.icons) return printIcons(values.json);
       return draw(needFile(), values.out, values.json);
+    case "diagrams":
+      return diagrams(needFile(), { against: values.against, page: values.page, isJson: values.json });
     case "list":
       return list(rest[0] ?? ".", values.json);
+    case "survey":
+      return surveyCommand(rest[0] ?? ".", values.json);
     case "import":
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
-      return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], isJson: values.json });
+      return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], site: values.site, isJson: values.json });
     case "replace":
-      return replace(needFile(), { yes: values.yes, anyway: values.anyway, isJson: values.json });
+      return replace(needFile(), { yes: values.yes, anyway: values.anyway, site: values.site, isJson: values.json });
     case "sync":
-      return sync(rest[0] ?? ".", { on: values.on, off: values.off, isJson: values.json });
+      return sync(rest[0] ?? ".", { on: values.on, off: values.off, site: values.site, isJson: values.json });
     case "push":
-      return push(rest[0] ?? ".", { space: values.space, apply: values.apply, isJson: values.json });
+      return push(rest[0] ?? ".", { space: values.space, apply: values.apply, site: values.site, isJson: values.json });
     case "copy":
       return copy(needFile(), values.to);
     case "connect":
-      return connect();
+      return connect(values.json);
+    case "disconnect":
+      return disconnect(rest[0], values.json);
     case "publish":
-      return publish(needFile(), { space: values.space, parent: values.parent, page: values.page, overwrite: values.overwrite, isJson: values.json });
+      return publish(needFile(), { space: values.space, parent: values.parent, page: values.page, overwrite: values.overwrite, site: values.site, isJson: values.json });
     case "guide":
       return print(guide);
     default:

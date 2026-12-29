@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
+import { isDrawioName } from "./drawio.js";
 import { fileName, fitsPath, shortened } from "./file-name.js";
 import { type PlannedPage, TOO_LONG } from "./import.js";
 import { keepStrays } from "./strays.js";
@@ -15,7 +16,7 @@ export interface PlacedSpace {
   nodes: SpaceNode[];
   /** Pages to read: new ones, and those that changed in Confluence only. */
   wanted: PlannedPage[];
-  /** Those of them that did not change, but were copied before Galley remembered the blocks of a page. */
+  /** Those of them that did not change, but were copied before Galley remembered the blocks of a page, or looked for its draw.io diagrams. */
   rereads: Set<string>;
   conflicts: StoredConflict[];
   problems: string[];
@@ -156,7 +157,8 @@ export class Placement {
     const reread = this.before.get(id)?.reread;
     this.result.nodes.push({ ...node, parentId: base, ...(reread === undefined ? {} : { reread }) });
     if (version <= doc.link.version) {
-      if (doc.link.originals || isEdited(doc) || reread === version) return;
+      const lacksDiagrams = doc.link.isImported && !doc.link.diagrams && doc.link.lost?.some(isDrawioName);
+      if (isEdited(doc) || (!lacksDiagrams && (doc.link.originals || reread === version))) return;
       this.result.rereads.add(id);
       this.result.wanted.push({ id, title, path: doc.path, link: { ...doc.link, version: -1 } }); // As if it were older.
       return;

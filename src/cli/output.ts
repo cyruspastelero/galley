@@ -2,6 +2,7 @@ import { ConfluenceError } from "../confluence/client.js";
 import { ImportError } from "../confluence/import.js";
 import { PublishError } from "../confluence/publish.js";
 import { SettingsError } from "../confluence/settings.js";
+import { DrawioError } from "../drawio/file.js";
 import { StoreError } from "../server/store.js";
 import { UsageError } from "./usage.js";
 
@@ -38,6 +39,7 @@ export function describeError(error: unknown): Problem {
   if (error instanceof PublishError) return { code: error.code, message, ...(error.url ? { url: error.url } : {}), ...(error.approval ? { approval: error.approval } : {}) };
   if (error instanceof StoreError || error instanceof UsageError) return { code: error.code, message };
   if (error instanceof ImportError || error instanceof SettingsError) return { code: "usage", message };
+  if (error instanceof DrawioError) return { code: error.code, message };
   if (error instanceof ConfluenceError) return { code: error.code, message };
   const code = error instanceof Error && "code" in error ? String(error.code) : "";
   if (code === "ENOENT") return { code: "missing", message: "That file or folder does not exist." };

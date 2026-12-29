@@ -40,7 +40,7 @@ describe("a page whose file was moved without Galley", () => {
 
   it("keeps them from the command line too", async () => {
     vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    await publish(at(MOVED), { space: undefined, parent: undefined, page: undefined, overwrite: undefined, isJson: true });
+    await publish(at(MOVED), { space: undefined, parent: undefined, page: undefined, overwrite: undefined, site: undefined, isJson: true });
     expect(kit.bodyOf("202")).toContain('"extensionKey":"jira"');
   });
 

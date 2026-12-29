@@ -129,7 +129,8 @@ function Success({ result }: { result: Publication }) {
   );
 }
 
-export function useAccount() {
+/** The account for one doc, or for the open folder. */
+export function useAccount(path?: string) {
   const [account, setAccount] = useState<Connection>();
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -146,17 +147,17 @@ export function useAccount() {
       setProgress("");
     }
   }
-  const load = () => check(confluence.status(), "Checking connection…");
+  const load = () => check(confluence.status(path), "Checking connection…");
   useEffect(() => {
     void load();
-  }, []);
+  }, [path]);
   return {
     account,
     progress,
     error,
     load,
     connect: (request: Promise<Connection>) => check(request, "Checking your token…"),
-    disconnect: () => check(confluence.disconnect(), "Disconnecting…"),
+    disconnect: () => check(confluence.disconnect(account?.connected ? account.site : undefined), "Disconnecting…"),
   };
 }
 
@@ -219,10 +220,6 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
         return;
       }
       if (reason.code === "needs-space") setNeedsSpace(true);
-      if (reason.code === "wrong-site") {
-        setError(reason.message + " Disconnect and sign in to the original site.");
-        return;
-      }
     }
     setError(message(reason));
   }
@@ -252,7 +249,7 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
   return { progress, result, edited, error, needsSpace, publish, goBack: () => setEdited(undefined) };
 }
 
-function PublishActions(props: PanelProps & { disconnect: () => void }) {
+function PublishActions(props: PanelProps & { site: string; disconnect: () => void }) {
   const { page } = props;
   const { progress, result, edited, error, needsSpace, publish, goBack } = usePublisher(props);
   const update = page.info?.page && !needsSpace;
@@ -269,6 +266,7 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
               </button>
             ) : (
               <DestinationPicker
+                site={props.site}
                 root={props.root}
                 suggestion={page.info?.suggestedParent ?? null}
                 create={publish}
@@ -297,7 +295,7 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert">{error}</p>}
       <button className="disconnect" disabled={!!progress} onClick={props.disconnect}>
-        Disconnect
+        Disconnect {props.site}
       </button>
     </>
   );
@@ -309,7 +307,7 @@ export function PublishPanel(props: PanelProps) {
   useEffect(() => {
     panel.current?.focus();
   }, [props.activation]);
-  const { account, error, progress, connect, disconnect, load } = useAccount();
+  const { account, error, progress, connect, disconnect, load } = useAccount(page.info?.path);
   return (
     <aside ref={panel} tabIndex={-1} className="kit publish" aria-label="Publish to Confluence">
       <div className="row">
@@ -330,11 +328,11 @@ export function PublishPanel(props: PanelProps) {
                 {page.error} <button onClick={page.reload}>Retry</button>
               </p>
             )}
-            {page.info && <PublishActions {...props} disconnect={disconnect} />}
+            {page.info && <PublishActions {...props} site={account.site} disconnect={disconnect} />}
             {!page.info && !page.error && <p role="status">Checking page…</p>}
             {!page.info && (
               <button className="disconnect" onClick={disconnect}>
-                Disconnect
+                Disconnect {account.site}
               </button>
             )}
           </>

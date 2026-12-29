@@ -241,11 +241,14 @@ export class ConfluenceClient {
   }
 
   /** Every page of a space with its version and place. Fails rather than leave some out without saying so. */
-  async spacePages(spaceId: string): Promise<(PlacedPage & { version: number })[]> {
+  async spacePages(spaceId: string): Promise<(PlacedPage & { version: number; changedAt?: string })[]> {
     const items = await this.list(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&limit=${PAGE_SIZE}`, true);
     return items
       .filter((item) => item["status"] === "current")
-      .map((item) => ({ ...toPlaced(item), version: versionOf(item) }));
+      .map((item) => {
+        const changedAt = asRecord(item["version"])["createdAt"];
+        return { ...toPlaced(item), version: versionOf(item), ...(typeof changedAt === "string" ? { changedAt } : {}) };
+      });
   }
 
   /** Everything under a page, folders and whiteboards too. Confluence looks at most ten levels down. */

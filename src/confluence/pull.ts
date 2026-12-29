@@ -48,9 +48,10 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
   problems.push(...unfinished);
   const reread = new Set<string>();
   const items = await new Importer(client, record.site, store, links).bring(placed.wanted, { before: check });
-  items.forEach(({ path, title, result, reason, isUnread }, index) => {
+  items.forEach(({ path, title, result, reason, isUnread, diagrams = [] }, index) => {
     const { id: pageId, link } = placed.wanted[index]!;
     if (rereads.has(pageId) && !isUnread) reread.add(pageId);
+    for (const { name, file, problem } of diagrams) if (!file) problems.push(`The draw.io diagram "${name}" of "${title}" was not copied: ${problem}`);
     if (result !== "skipped" || reread.has(pageId)) return;
     if (link && !isUnread) conflicts.push({ pageId, path, title, reason, isMoved: false });
     else problems.push(`"${title}" was not copied: ${reason}`);

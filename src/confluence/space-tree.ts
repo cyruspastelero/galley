@@ -16,6 +16,8 @@ export interface SpaceNode {
   name?: string;
   /** The version that was read again only to remember its blocks. Once is enough, also when that did not work. */
   reread?: number;
+  /** When the page last changed in Confluence, if it says so. */
+  changedAt?: string;
 }
 type Placed = SpaceNode & Pick<PlacedPage, "position">;
 
@@ -25,7 +27,7 @@ type Placed = SpaceNode & Pick<PlacedPage, "position">;
  */
 export async function readSpace(client: ConfluenceClient, spaceId: string, homeId: string | null, known: ReadonlyMap<string, SpaceNode>): Promise<SpaceNode[]> {
   const pages = await client.spacePages(spaceId);
-  const nodes = new Map(pages.map((page): [string, Placed] => [page.id, toNode(page, "page", page.version)]));
+  const nodes = new Map(pages.map((page): [string, Placed] => [page.id, { ...toNode(page, "page", page.version), ...(page.changedAt ? { changedAt: page.changedAt } : {}) }]));
   // Folders are not in the list of pages. Those without any page can only be found from the home page down.
   const others = new Map((homeId === null ? [] : await client.descendants(homeId)).filter(({ type }) => type !== "page").map((item) => [item.id, item]));
   for (const item of others.values()) if (item.type === "folder") nodes.set(item.id, toNode(item, "folder", 0));

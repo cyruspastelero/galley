@@ -76,14 +76,14 @@ Types are in `src/core/types.ts`.
 
 | Call | Result |
 |---|---|
-| `GET /api/confluence` | `{ connected: false }` or `{ connected: true, site, personName }` |
+| `GET /api/confluence?path=` | `{ connected: false, sites }` or `{ connected: true, site, personName, sites }`. The account for that doc, or without `path` for the folder. `sites` are all that are connected |
 | `POST /api/confluence/connect` `{ site, email, token }` | Same as above. Checks the token before saving it |
-| `POST /api/confluence/disconnect` | `{ connected: false }` |
-| `GET /api/confluence/spaces` | `{ spaces: [{ id, key, name }] }` |
-| `GET /api/confluence/pages?space=<id>` | `{ pages: [{ id, title }] }`, to choose a parent |
+| `POST /api/confluence/disconnect` `{ site? }` | `{ connected: false, removed }`. `site` may be left out when only one is connected |
+| `GET /api/confluence/spaces?site=` | `{ spaces: [{ id, key, name }] }` |
+| `GET /api/confluence/pages?space=<id>&site=` | `{ pages: [{ id, title }] }`, to choose a parent |
 | `GET /api/confluence/page?path=` | `{ page: { url, isCurrent } \| null, suggestedParent: { path, pageId, spaceId } \| null }`. Local, no request |
-| `POST /api/confluence/publish` `{ path, baseHash, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
-| `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost }] }`. `page` is an address, or null for the personal space |
+| `POST /api/confluence/publish` `{ path, baseHash, site?, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
+| `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost, diagrams? }] }`. `page` is an address, or null for the personal space |
 | `GET /api/confluence/push?space=<id>` | `{ approval, steps: [{ action, path, title, url, detail, notes }] }`. Changes nothing |
 | `POST /api/confluence/push` `{ approval, pictures, spaceId? }` | `{ done, failed }`; 409 `plan-changed` if the plan is no longer the same. Here `pictures` is keyed by doc path first |
 
@@ -113,6 +113,19 @@ has pages under it that this folder doesn't have. Delete means Confluence's own 
 `src/confluence/to-markdown.ts` writes a page body as Markdown. `src/confluence/import.ts` then runs that Markdown through
 the publishing path and compares each block with the page (`compare.ts`). Any difference that isn't only looks is noted as
 `lost` for that block. The converter can therefore miss a block type without anyone losing it.
+
+### draw.io
+
+`src/confluence/drawio.ts` finds draw.io macros by any of their settings, because the macro has several forms. It is also what
+stops `galley replace`. The source and the preview go into `assets/` with the file id in their names, like pictures, and
+`pages.json` remembers which files belong to a page. A page copied before Galley did this is read once more by the next sync.
+A missing source is reported and never stops the import.
+
+`src/drawio/` reads a file without touching the disk or the network, and treats it as hostile: 10 MB at most, 40 MB unpacked,
+20,000 parts, no document type or entities, and labels become plain words in a template that runs nothing. It reports what it
+could not read instead of guessing. `mermaid.ts` drafts a flowchart, and `compare.ts` finds boxes again by words, then by id.
+
+`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync.
 
 ## Keeping what nobody edited
 
@@ -146,6 +159,8 @@ Pictures come from the address Confluence redirects to. It must be an Atlassian 
 - Resolves symlinks and refuses anything outside the docs folder, hidden files, and pictures that lead to another kind of file.
 - Formatting a doc has a time limit. Past it the doc is shown as plain text, and publishing refuses it.
 - HTML is built from the parsed tree with every string escaped, so a hostile document cannot run script.
+- Each connected site has its own account. A copied space, a linked doc and an import address use the account of their own
+  site, and nothing falls back to another one.
 - The API token is kept in the macOS Keychain or read from the environment. It is sent only to `*.atlassian.net` and
   Atlassian's API gateway, never follows a redirect, and is never sent to the page in the browser.
 - Publishing stops if the page was edited in Confluence since the last time, until the reader says to replace it.
