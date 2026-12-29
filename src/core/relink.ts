@@ -12,7 +12,8 @@ interface Span {
   start: number;
   end: number;
 }
-interface Edit extends Span {
+export interface LinkEdit extends Span {
+  url: string;
   text: string;
 }
 
@@ -21,19 +22,26 @@ interface Edit extends Span {
  * Only the addresses change: every other character of the file stays as the writer left it.
  */
 export function relink(markdown: string, from: string, to: string, moved: ReadonlyMap<string, string>): string {
-  if (isNestedTooDeeply(markdown)) return markdown;
+  return applyLinks(markdown, linkEdits(markdown, from, to, moved));
+}
+
+/** A move made outside Galley may already have repaired some addresses. The caller can check each one. */
+export function linkEdits(markdown: string, from: string, to: string, moved: ReadonlyMap<string, string>): LinkEdit[] {
+  if (isNestedTooDeeply(markdown)) return [];
   const body = withoutFrontmatter(markdown);
   const offset = markdown.length - body.length;
-  if (!markdown.endsWith(body)) return markdown;
+  if (!markdown.endsWith(body)) return [];
   const edits = withinLimit(() => {
     const addresses: Span[] = [];
     const tree = fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown(), noteAddresses(addresses)] });
     return findEdits(tree, addresses, from, to, moved);
   });
-  if (!edits) return markdown;
-  return edits.value
-    .sort((a, b) => b.start - a.start)
-    .reduce((text, { start, end, text: address }) => text.slice(0, offset + start) + address + text.slice(offset + end), markdown);
+  return (edits?.value ?? []).map((edit) => ({ ...edit, start: offset + edit.start, end: offset + edit.end }));
+}
+
+export function applyLinks(markdown: string, edits: LinkEdit[]): string {
+  return edits.toSorted((a, b) => b.start - a.start)
+    .reduce((text, { start, end, text: address }) => text.slice(0, start) + address + text.slice(end), markdown);
 }
 
 /** The parser knows where each address is but leaves that out of its result, so it is noted on the way. */
@@ -45,7 +53,7 @@ function noteAddresses(found: Span[]): Extension {
   return { enter: { resourceDestinationString: note, definitionDestinationString: note } };
 }
 
-function findEdits(node: Nodes, addresses: Span[], from: string, to: string, moved: ReadonlyMap<string, string>): Edit[] {
+function findEdits(node: Nodes, addresses: Span[], from: string, to: string, moved: ReadonlyMap<string, string>): LinkEdit[] {
   const edits = "children" in node ? node.children.flatMap((child) => findEdits(child, addresses, from, to, moved)) : [];
   if (node.type !== "link" && node.type !== "image" && node.type !== "definition") return edits;
   const text = newAddress(node.url, from, to, moved);
@@ -53,7 +61,7 @@ function findEdits(node: Nodes, addresses: Span[], from: string, to: string, mov
   const end = node.position?.end.offset ?? 0;
   // A picture inside a link has an address too, but the link's own comes last.
   const address = addresses.filter((span) => span.start >= start && span.end <= end).at(-1);
-  return text === null || !address ? edits : [...edits, { ...address, text }];
+  return text === null || !address ? edits : [...edits, { ...address, url: node.url, text }];
 }
 
 function newAddress(url: string, from: string, to: string, moved: ReadonlyMap<string, string>): string | null {

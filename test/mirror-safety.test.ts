@@ -190,6 +190,19 @@ describe("a doc that changed on both sides", () => {
     expect(await kit.read(REFUNDS)).toContain("mine");
   });
 
+  it("keeps my text if the page leaves my personal space while resolving a conflict", async () => {
+    await conflict();
+    const page = { method: "GET", path: /pages\/202$/ };
+    kit.fake.hooks.push(
+      { ...page, change: () => { /* The status check still sees my personal page. */ } },
+      { ...page, change: () => { kit.fake.pages.get("202")!.spaceId = "99"; } },
+    );
+    const answer = await post("/api/mirror/resolve", { path: REFUNDS });
+    expect(await kit.read(REFUNDS)).toContain("mine");
+    expect(answer.status).toBe(409);
+    expect(kit.writes()).toBe(0);
+  });
+
   it("is only replaced when it is in a conflict", async () => {
     await kit.edit(REFUNDS, "refund text", "mine");
     await kit.sync();

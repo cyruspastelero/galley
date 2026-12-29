@@ -1,7 +1,8 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { importPages, list, move, publish, push } from "../src/cli/confluence.js";
-import { sync } from "../src/cli/sync.js";
+import { bulkSync, sync } from "../src/cli/sync.js";
 import { htmlToAdf } from "../src/confluence/adf.js";
 import type { MirrorView } from "../src/confluence/mirror.js";
 import type { PushPlan } from "../src/confluence/push.js";
@@ -34,6 +35,20 @@ const planOf = async (folder: string): Promise<PushPlan> => JSON.parse(await out
 const PUBLISH = { space: undefined, parent: undefined, page: undefined, overwrite: undefined, site: undefined, isJson: true };
 
 describe("galley sync", () => {
+  it("shows progress on the terminal without mixing progress into JSON", async () => {
+    const progress: string[] = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+      progress.push(String(text));
+      return true;
+    });
+    await sync(at(), flags);
+    expect(progress.join("")).toContain("Saving pages 5 of 5");
+    progress.length = 0;
+    kit.editPage("202", "new text");
+    expect((await syncJson()).conflicts).toEqual([]);
+    expect(progress).toEqual([]);
+  });
+
   it("copies the space the first time, and later brings what changed", async () => {
     expect(await output(() => sync(at(), flags))).toContain('5 pages of "7" in confluence.');
     kit.editPage("202", "newer");
@@ -136,4 +151,80 @@ describe("the other commands next to a copy", () => {
 it("list says nothing about views without a copy", async () => {
   await kit.put("local.md", "# Local\n");
   expect(JSON.parse(await output(() => list(at(), true))).docs[0]).not.toHaveProperty("view");
+});
+
+describe("galley bulk-sync", () => {
+  const preview = { apply: undefined, isJson: true };
+  const changes = async (folder: string): Promise<PushPlan> => JSON.parse(await output(() => bulkSync(folder, preview))) as PushPlan;
+
+  it("pulls and sends changes only in the reviewed folder, including its own page", async () => {
+    await syncJson();
+    const folder = at("confluence/overview/plans");
+    const progress = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await kit.edit(REFUNDS, "refund text", "ready");
+    await kit.edit("confluence/overview/plans.md", "all plans", "open plans");
+    await kit.put("confluence/overview/other.md", "# Other\n");
+    kit.editPage("203", "incoming");
+    kit.editPage("204", "outside");
+    const plan = await changes(folder);
+    expect(await kit.read("confluence/overview/plans/payouts.md")).toContain("incoming");
+    expect(await kit.read("confluence/overview/old-notes.md")).toContain("old text");
+    expect(plan.steps.map(({ path }) => path).sort()).toEqual(["confluence/overview/plans.md", REFUNDS]);
+    await expect(bulkSync(at(), { ...preview, apply: plan.approval })).rejects.toMatchObject({ code: "plan-changed" });
+    expect(kit.writes()).toBe(0);
+    const result = await output(() => bulkSync(folder, { ...preview, apply: plan.approval }));
+    expect(JSON.parse(result)).toMatchObject({ done: [{ action: "update" }, { action: "update" }], failed: null });
+    expect(kit.bodyOf("202")).toContain("ready");
+    expect(kit.bodyOf("201")).toContain("open plans");
+    expect(kit.byTitle("Other")).toBeUndefined();
+    expect(await kit.read("confluence/overview/old-notes.md")).toContain("old text");
+    expect((await changes(folder)).steps).toEqual([]);
+    expect(kit.writes()).toBe(2);
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "confluence"])("reviews the whole personal space from '%s', leaving local docs alone", async (folder) => {
+    await syncJson();
+    await kit.put("local.md", "# Local\n");
+    await kit.edit(REFUNDS, "refund text", "ready");
+    await kit.edit("confluence/overview/old-notes.md", "old text", "these notes");
+    const plan = await changes(at(folder));
+    expect(plan.steps.map(({ path }) => path).sort()).toEqual(["confluence/overview/old-notes.md", REFUNDS]);
+    expect(kit.writes()).toBe(0);
+  });
+
+  it("identifies a preview that refreshed local docs and prints how to apply exactly that review", async () => {
+    await syncJson();
+    await kit.edit(REFUNDS, "refund text", "ready");
+    const progress = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const folder = at("confluence/overview/plans");
+    const text = await output(() => bulkSync(folder, { ...preview, isJson: false }));
+    expect(text).toContain("Nothing was sent to Confluence.");
+    expect(text).toContain(`galley bulk-sync ${folder} --apply `);
+    expect(text).not.toContain("Nothing has changed yet");
+    expect(progress).toHaveBeenCalled();
+  });
+
+  it("refuses a folder alias at any depth inside the mirror before contacting Confluence", async () => {
+    await syncJson();
+    await symlink(at("confluence/overview"), at("confluence/alias"), "dir");
+    const before = kit.fake.requests.length;
+    await expect(changes(at("confluence/alias"))).rejects.toThrow(/folder/i);
+    await expect(changes(at("confluence/alias/plans"))).rejects.toThrow(/folder/i);
+    expect(kit.fake.requests).toHaveLength(before);
+  });
+
+  it("never creates a mirror or contacts Confluence for a missing, local, invalid or paused folder", async () => {
+    await expect(changes(at())).rejects.toMatchObject({ code: "no-mirror" });
+    await expect(changes(at("missing"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(kit.fake.requests).toHaveLength(0);
+    await syncJson();
+    await kit.put("local/a.md", "# Private\n");
+    const before = kit.fake.requests.length;
+    await expect(changes(at("local"))).rejects.toMatchObject({ code: "local-only" });
+    await expect(changes(at(REFUNDS))).rejects.toThrow(/folder/i);
+    await sync(at(), { ...flags, isJson: true, off: true });
+    await expect(changes(at())).rejects.toMatchObject({ code: "unsynced" });
+    expect(kit.fake.requests).toHaveLength(before);
+  });
 });

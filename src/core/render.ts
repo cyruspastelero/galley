@@ -16,6 +16,8 @@ export interface Rendered {
   notes: Note[];
   /** The same notes, by block. The footnotes come last. */
   blockNotes: Note[][];
+  /** Link and image references resolved in each block. */
+  blockTargets: string[][];
 }
 
 interface Place {
@@ -38,15 +40,18 @@ const PAIRED_TAGS = new Set(["kbd", "sub", "sup", "u"]);
 export function renderDoc(doc: ParsedDoc, docPath: string, dialect: Dialect): Rendered {
   const renderer = new Renderer(doc.references, docPath, dialect);
   const blockNotes: Note[][] = [];
+  const blockTargets: string[][] = [];
   const noted = (render: () => string): string => {
     const before = renderer.notes.length;
     const html = render();
     blockNotes.push(renderer.notes.slice(before));
+    blockTargets.push(renderer.targets);
+    renderer.targets = [];
     return html;
   };
   const blocks = doc.blocks.map(({ node, line }) => noted(() => renderer.flow([node], { isNested: false, line })));
   const footnotes = noted(() => renderer.footnoteList());
-  return { blocks, footnotes, headings: renderer.headings, assets: renderer.assets, notes: renderer.notes, blockNotes };
+  return { blocks, footnotes, headings: renderer.headings, assets: renderer.assets, notes: renderer.notes, blockNotes, blockTargets };
 }
 
 function misplaced(marker: string): string {
@@ -72,6 +77,7 @@ class Renderer {
   readonly headings: Heading[] = [];
   readonly assets: Asset[] = [];
   readonly notes: Note[] = [];
+  targets: string[] = [];
   private readonly slugs = new Map<string, number>();
   private readonly footnotes = new Map<string, FootnoteDefinition>();
   private readonly footnoteOrder: string[] = [];
@@ -286,18 +292,24 @@ class Renderer {
       case "link":
         return this.link(node.url, node.children, place);
       case "linkReference": {
-        const url = this.references.definitions.get(node.identifier)?.url;
+        const url = this.reference(node.identifier);
         return url === undefined ? this.inline(node.children, place) : this.link(url, node.children, place);
       }
       case "image":
         return this.image(node.url, node.alt ?? "", place);
       case "imageReference":
-        return this.image(this.references.definitions.get(node.identifier)?.url ?? "", node.alt ?? "", place);
+        return this.image(this.reference(node.identifier) ?? "", node.alt ?? "", place);
       case "footnoteReference":
         return `<sup>[${this.footnoteNumber(node.identifier)}]</sup>`;
       default:
         return "";
     }
+  }
+
+  private reference(identifier: string) {
+    const url = this.references.definitions.get(identifier)?.url;
+    if (url !== undefined) this.targets.push(url);
+    return url;
   }
 
   private text(source: string, place: Place): string {

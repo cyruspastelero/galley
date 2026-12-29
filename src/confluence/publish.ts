@@ -5,7 +5,7 @@ import { type ImageSize, imageSize } from "../core/image-size.js";
 import { hashText } from "../core/parse.js";
 import type { Asset, Doc, Note } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
-import { addressesIn, hashFiles } from "./addresses.js";
+import { addressesIn, hashFiles, pictureHash } from "./addresses.js";
 import type { AdfNode, PlacedFile } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "./client.js";
 import { assertMaySend, type MirrorRecord } from "./mirrors.js";
@@ -95,6 +95,25 @@ interface Upload {
 }
 type Picture = Upload & Pick<PlacedFile, "alt" | "size" | "isDiagram">;
 
+/** Only the push planner supplies this. A missing update target must never turn into a new page. */
+interface Reviewed {
+  page: Page | null;
+  agreesToGuess: boolean;
+  files: ReadonlyMap<string, string>;
+}
+
+function checkPage(review: Reviewed, link: PageLink | undefined, current: Page | null): void {
+  const { page } = review;
+  const matches = page === null
+    ? !link && !current
+    : current?.id === page.id && current.version === page.version && current.spaceId === page.spaceId && current.parentId === page.parentId && link?.pageId === page.id;
+  if (!matches) throw new PublishError("plan-changed", "This page changed or went away during the push. Review the changes again.");
+}
+
+function changedPicture(path: string): PublishError {
+  return new PublishError("plan-changed", `The picture "${path}" changed during the push. Review the changes again.`);
+}
+
 /** The app draws diagrams at twice their size, so they stay sharp. */
 const DIAGRAM_SCALE = 2;
 /** The name an import gives a diagram that Galley published earlier. */
@@ -156,6 +175,11 @@ export class Publisher {
   ) {}
 
   async publish(request: PublishRequest): Promise<PublishResult> {
+    return (await this.publishStep(request)).result;
+  }
+
+  /** The page is kept by a push in case it has to fill in links after creating other pages. */
+  async publishStep(request: PublishRequest, review?: Reviewed): Promise<{ result: PublishResult; page: Page }> {
     // Two clicks must not make two pages.
     if (this.running.has(request.path)) throw new PublishError("busy", "This doc is already being published.");
     this.running.add(request.path);
@@ -163,7 +187,7 @@ export class Publisher {
       const release = await this.links.claim(request.path);
       if (!release) throw new PublishError("busy", "Another Galley window or command is working on this page. Try again when it is done.");
       try {
-        return await this.run(request);
+        return await this.run(request, review);
       } finally {
         await release();
       }
@@ -177,7 +201,7 @@ export class Publisher {
     return assertMaySend(this.store.root, path, { site: this.site, accountId: this.person.accountId });
   }
 
-  private async run(asked: PublishRequest): Promise<PublishResult> {
+  private async run(asked: PublishRequest, review?: Reviewed): Promise<{ result: PublishResult; page: Page }> {
     const mirror = await this.maySend(asked.path);
     const request = mirror ? await this.keepInSpace(asked, mirror) : asked;
     const doc = await this.store.read(request.path);
@@ -186,17 +210,18 @@ export class Publisher {
     }
     const all = await this.links.all();
     const linked = await this.findLinked(request, all[request.path]);
+    if (review) checkPage(review, all[request.path], linked);
     if (mirror && linked && linked.spaceId !== mirror.spaceId) {
       throw new PublishError("wrong-space", `Its page is not in "${mirror.spaceName}", the space this folder copies.`, linked.url);
     }
-    const draft = await this.draft(doc, all[request.path] ?? null, linked);
+    const draft = await this.draft(doc, all[request.path] ?? null, linked, review?.files);
     if (!draft.isFormatted) {
       throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
     }
     const notes = [...draft.notes];
-    const uploads = await this.collect(draft.assets, request.pictures, notes);
+    const uploads = await this.collect(draft.assets, request.pictures, notes, review?.files);
     const unsent = draft.losesPicture ? draft.assets.filter(({ index }) => !uploads.has(index)) : [];
-    const guess = linked && all[request.path]?.isGuess ? [replacesPage(linked.title)] : [];
+    const guess = linked && all[request.path]?.isGuess && !review?.agreesToGuess ? [replacesPage(linked.title)] : [];
     const losses = [...guess, ...draft.losses, ...unsent.map((asset) => `${markerFor(asset)} cannot be sent. The page would show this name in place of a picture.`)];
     if (linked) this.assertAgreed(linked, all[request.path], losses, request.overwrite);
     const existing = linked ?? (await this.findUnlinked(request, doc, all, losses));
@@ -226,7 +251,7 @@ export class Publisher {
       page = await this.client.updatePage(page, { title, body: bodyOf(finished) });
       await this.remember(doc, page, finished, true, draft.unlinked);
     }
-    return {
+    const result = {
       url: page.url,
       title: draft.title,
       created: existing === null,
@@ -234,6 +259,7 @@ export class Publisher {
       personName: this.person.displayName,
       notes,
     };
+    return { page, result };
   }
 
   private async keepInSpace(request: PublishRequest, { spaceId, spaceName, nodes }: MirrorRecord): Promise<PublishRequest> {
@@ -246,7 +272,7 @@ export class Publisher {
   }
 
   /** What publishing this doc would do to its page, or make when there is none. Reads from Confluence, but changes nothing. */
-  async draft(doc: Doc, linked: PageLink | null, page: Page | null): Promise<Draft> {
+  async draft(doc: Doc, linked: PageLink | null, page: Page | null, reviewed?: ReadonlyMap<string, string>): Promise<Draft> {
     const all = await this.links.all();
     // A deleted file can leave a link behind, and its page may be deleted next.
     const pages = new Map((await this.store.list()).flatMap(({ path }) => (all[path]?.site === this.site ? [[path, all[path].url] as const] : [])));
@@ -254,7 +280,9 @@ export class Publisher {
     const saved = link ? await this.links.originals(link) : null;
     const isSamePage = page !== null && page.id === link?.pageId;
     const originals = saved && isSamePage && page.version === link.version ? await this.refreshed(saved, page) : saved;
-    const pictures = await hashFiles(this.store, doc.assets.flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : [])));
+    const paths = doc.assets.flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : []));
+    const pictures = await hashFiles(this.store, paths);
+    if (reviewed) for (const path of paths) if (reviewed.get(path) !== pictures.get(path)) throw changedPicture(path);
     const pageOf = (path: string): string | null => (all[path]?.site === this.site ? `${this.site}/${all[path].pageId}` : null);
     const drafted = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
     const draft = isSamePage && link?.former?.length ? { ...drafted, finish: (files: Parameters<Draft["finish"]>[0]) => withoutFormer(drafted.finish(files), link.former ?? [], page) } : drafted;
@@ -325,10 +353,15 @@ export class Publisher {
     return { spaceId, parentId: request.parentId ?? (usable?.spaceId === spaceId ? usable.pageId : null) };
   }
 
-  private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[]): Promise<Map<number, Picture>> {
+  private async collect(assets: Asset[], drawn: PublishRequest["pictures"], notes: Note[], reviewed?: ReadonlyMap<string, string>): Promise<Map<number, Picture>> {
     const uploads = new Map<number, Picture>();
     for (const asset of assets) {
       const upload = await this.toUpload(asset, drawn.get(asset.index));
+      if (reviewed && asset.kind === "image" && !drawn.has(asset.index)) {
+        const path = pathOf(asset.src);
+        const digest = upload && pictureHash(upload.content);
+        if (PICTURE_TYPES[extname(path).toLowerCase()] && digest !== reviewed.get(path)) throw changedPicture(path);
+      }
       const isDiagram = asset.kind === "diagram" || IMPORTED_DIAGRAM.test(asset.src);
       if (upload) uploads.set(asset.index, { ...upload, alt: asset.label, isDiagram, size: sizeOnPage(upload.content, isDiagram) });
       else notes.push({ level: "warning", message: `${markerFor(asset)} was not uploaded. Its marker shows where it belongs.`, line: 1 });

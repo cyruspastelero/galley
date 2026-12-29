@@ -3,6 +3,7 @@ import type { ServerResponse } from "node:http";
 import { relative, sep } from "node:path";
 import { type FSWatcher, watch } from "chokidar";
 import type { DocEvent } from "../core/types.js";
+import type { SyncProgress } from "../core/progress.js";
 import { SECURITY_HEADERS } from "./http.js";
 import { isDocPath } from "./store.js";
 
@@ -18,6 +19,7 @@ export class DocEvents {
 
   private readonly onSettings = (): void => this.mirrorChanged();
   private problem: DocEvent | null = null;
+  private progress: DocEvent | null = null;
 
   private constructor(
     private readonly watcher: FSWatcher,
@@ -58,6 +60,7 @@ export class DocEvents {
     response.write("retry: 1000\n\n");
     this.clients.add(response);
     if (this.problem) response.write(lineOf(this.problem));
+    if (this.progress) response.write(lineOf(this.progress));
     response.on("close", () => this.clients.delete(response));
   }
 
@@ -70,6 +73,14 @@ export class DocEvents {
 
   mirrorChanged(): void {
     this.send({ type: "mirror", path: "" });
+  }
+
+  /** The mirror runs one operation at a time. A new tab picks up the latest count. */
+  report(progress: SyncProgress | null): void {
+    if (!progress && !this.progress) return;
+    const event: DocEvent = { type: "progress", path: "", progress };
+    this.progress = progress ? event : null;
+    this.send(event);
   }
 
   /** Old versions cannot be kept. A page that opens later hears it too. */

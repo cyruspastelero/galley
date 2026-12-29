@@ -1,5 +1,6 @@
 import { mkdir, rmdir } from "node:fs/promises";
 import { join, posix } from "node:path";
+import type { SyncProgress } from "../core/progress.js";
 import type { Doc } from "../core/types.js";
 import { withoutKept } from "../core/kept.js";
 import { type DocStore, StoreError } from "../server/store.js";
@@ -9,9 +10,11 @@ import { PageLinks } from "./links.js";
 import { keepStrays } from "./strays.js";
 import { findChanges, isEdited, type MirrorChange, originOf, Places, readDocs } from "./mirror-docs.js";
 import { addToMirror, adoptLinked, chooseFolder, copyFromMirror, NoLinks } from "./mirror-files.js";
+import { oneMoveAtATime } from "./moves-lock.js";
 import { assertAccount, assertSynced, type FoundMirror, isRunning, isStarted, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
 import { Publisher, PublishError, type PublishRequest, type PublishResult } from "./publish.js";
 import { pull } from "./pull.js";
+import { checkScope, selected } from "./push-scope.js";
 import { type CancelPlan, type CancelResult, ReplaceCanceller } from "./replace-cancel.js";
 import { type ReplaceOptions, type ReplacePlan, Replacer, type ReplaceResult } from "./replace.js";
 import { type DrawnPictures, Pusher, type PushOptions, type PushPlan, type PushResult, type PushStep } from "./push.js";
@@ -35,6 +38,8 @@ export interface MirrorView {
   /** Docs in Confluence's order, and folders there without docs, which end in "/". */
   order: string[];
   folders: Record<string, string>;
+  /** Confluence folders that have no document of their own, keyed by local path. */
+  folderIds: Record<string, string>;
   /** Which page each doc is. A page keeps its id when it moves, and its doc does not keep its path. */
   pageIds: Record<string, string>;
   changes: MirrorChange[];
@@ -60,6 +65,7 @@ export class Mirror {
   constructor(
     private readonly store: DocStore,
     private readonly onChange: () => void = () => undefined,
+    private readonly onProgress: (value: SyncProgress | null) => void = () => undefined,
   ) {
     this.links = new PageLinks(store.root);
   }
@@ -76,7 +82,7 @@ export class Mirror {
       if (!(error instanceof PublishError) || error.code !== "damaged") throw error;
       // Not null: without a mirror every doc may be published.
       const { folder, site } = await this.mirrors.salvage();
-      const nothing = { spaceName: "Confluence", isSynced: false, isRunning: false, lastSyncedAt: null, order: [], folders: {}, pageIds: {}, changes: [], conflicts: [] };
+      const nothing = { spaceName: "Confluence", isSynced: false, isRunning: false, lastSyncedAt: null, order: [], folders: {}, folderIds: {}, pageIds: {}, changes: [], conflicts: [] };
       return { ...nothing, folder, site, spaceUrl: site && `https://${site}/wiki`, error: error.message, errorCode: error.code };
     }
   }
@@ -89,10 +95,12 @@ export class Mirror {
       throw problem;
     });
     // Without its folder every page would look deleted here.
-    if (own instanceof StoreError) return { ...view, error: own.message, errorCode: own.code, order: [], folders: {}, pageIds: {}, changes: [], conflicts: [] };
+    if (own instanceof StoreError) return { ...view, error: own.message, errorCode: own.code, order: [], folders: {}, folderIds: {}, pageIds: {}, changes: [], conflicts: [] };
     const docs = await readDocs(own.store, own.links, record);
     const places = new Places(record.nodes, docs, record.homeId);
     const titles = new Map(record.nodes.map(({ id, title }) => [id, title]));
+    // During a copy, pages whose files have not arrived yet also reserve paths in Places.
+    const folders = [...places.folderPaths()].filter(([, id]) => !view.isRunning || places.folder(id)?.kind === "folder");
     const out = (path: string): string => posix.join(folder, path);
     const paths = record.nodes.flatMap(({ id, kind }) => {
       if (kind === "page") return docs.linked.get(id)?.path ?? [];
@@ -102,7 +110,8 @@ export class Mirror {
     return {
       ...view,
       order: paths.map(out),
-      folders: Object.fromEntries([...places.folderPaths()].map(([path, id]) => [out(path), titles.get(id) ?? path])),
+      folders: Object.fromEntries(folders.map(([path, id]) => [out(path), titles.get(id) ?? path])),
+      folderIds: Object.fromEntries(folders.filter(([, id]) => places.folder(id)?.kind === "folder").map(([path, id]) => [out(path), id])),
       pageIds: Object.fromEntries([...docs.linked].map(([id, { path }]) => [out(path), id])),
       changes: findChanges(docs, places, record.nodes, new Set(record.conflicts.map(({ pageId }) => pageId))).map((change) => ({ ...change, path: out(change.path) })),
       conflicts: record.conflicts.map(({ pageId, path, title, reason, isMoved }) => ({ path: out(docs.linked.get(pageId)?.path ?? path), title, reason, isMoved })),
@@ -192,7 +201,7 @@ export class Mirror {
     this.onChange();
   }
 
-  private async pull({ client }: Session, stale: ReadonlyMap<string, string> = new Map()): Promise<void> {
+  private async pull({ client }: Session, stale: ReadonlyMap<string, string> = new Map(), scope?: string | null): Promise<void> {
     const record = await this.require();
     assertSynced(record); // It may have been turned off during the wait.
     const adopt = async (): Promise<void> => {
@@ -201,7 +210,7 @@ export class Mirror {
       await this.mirrors.update(this.store.root, { isReady: true });
     };
     const save = (values: Partial<MirrorRecord>): Promise<void> => this.mirrors.update(this.store.root, values);
-    await pull(client, record, { ...(await this.own(record)), docsRoot: this.store.root, stale, adopt, check: () => this.assertRunning(), save });
+    await pull(client, record, { ...(await this.own(record)), docsRoot: this.store.root, stale, adopt, check: () => this.assertRunning(), save, onProgress: this.onProgress, scope });
   }
 
   async setSynced(isSynced: boolean, session: Session | null): Promise<void> {
@@ -218,15 +227,34 @@ export class Mirror {
     await this.sync(session);
   }
 
-  async add(path: string, under: string | null): Promise<string> {
+  async add(path: string, under: string | null, underId?: string): Promise<string> {
     await this.store.locate(path);
     if (under !== null) await this.store.locate(under);
-    const record = await this.require();
-    const own = await this.own(record);
-    const home = (await readDocs(own.store, own.links, record)).linked.get(record.homeId ?? "");
-    const added = await addToMirror(this.store, this.links, record, home ? `${record.folder}/${home.path}` : null, path, under);
-    this.onChange();
-    return added;
+    await this.require();
+    return this.exclusive(false, BUSY_WAIT_MS, () => oneMoveAtATime(async () => {
+      const record = await this.require();
+      const own = await this.own(record);
+      const docs = await readDocs(own.store, own.links, record);
+      const places = new Places(record.nodes, docs, record.homeId);
+      if (under !== null) {
+        const inside = this.inside(record, under);
+        const page = docs.docs.find((doc) => doc.path === inside);
+        const id = page ? page.link?.pageId : places.folderPaths().get(inside);
+        if ((!page && !id) || (underId !== undefined && id !== underId)) {
+          throw new StoreError("conflict", "That location changed. Choose the folder or page again.");
+        }
+      }
+      // Keep the new document's review separate from empty folders, pending
+      // deletions and page links still waiting to follow a move on disk.
+      const reserved = [
+        ...[...places.folderPaths().keys()].map((path) => path + "/"),
+        ...[...docs.deleted.values()].map(({ path }) => originOf(path)),
+        ...docs.strayed.map(({ from }) => originOf(from)),
+      ];
+      const home = docs.linked.get(record.homeId ?? "");
+      const parent = under ?? (home ? `${record.folder}/${home.path}` : null);
+      return addToMirror(this.store, this.links, record, path, parent, reserved);
+    }));
   }
 
   async copy(path: string): Promise<{ path: string; leftOut: number }> {
@@ -262,7 +290,8 @@ export class Mirror {
           await own.store.copyToTrash(doc.path);
           // Said to be the text of an old import, so it may be replaced. If it changes before that, it is not.
           const link = { ...doc.link, version: -1, hash: doc.hash, isImported: true };
-          const [item] = await new Importer(session.client, record.site, own.store, own.links).bring([{ id: pageId, title: doc.title, path: doc.path, link }], {});
+          const planned = { id: pageId, title: doc.title, path: doc.path, link };
+          const [item] = await new Importer(session.client, record.site, own.store, own.links).bring([planned], { spaceId: record.spaceId });
           if (item?.result === "skipped") throw new ConfluenceError(502, `Nothing was replaced. ${item.reason}`);
         }
         if (isMoved) await this.agree(record, new Map([[pageId, new Places(record.nodes, docs, record.homeId).parentOf(doc.path)]]));
@@ -344,7 +373,11 @@ export class Mirror {
 
   async plan(options: PushOptions, session: Session): Promise<PushPlan> {
     return this.sending(session, async (record, own) => {
-      const { steps, ...plan } = await this.pusher(session, own).plan({ ...options, spaceId: record.spaceId });
+      if (options.scope !== undefined) {
+        await checkScope(session.client, record, options.scope, options.spaceId);
+        await this.pull(session, undefined, options.scope);
+      }
+      const { steps, ...plan } = await this.pusher(session, own).plan({ onProgress: this.onProgress, ...options, spaceId: record.spaceId });
       return { ...plan, steps: steps.map((step) => toRoot(step, record)) };
     });
   }
@@ -352,21 +385,23 @@ export class Mirror {
   async push(approval: string, options: PushOptions, pictures: DrawnPictures, session: Session): Promise<PushResult> {
     return this.sending(session, async (record, own) => {
       const drawn = new Map([...pictures].map(([path, drawing]) => [this.inside(record, path), drawing]));
-      const { done, failed } = await this.pusher(session, own).apply(approval, { ...options, spaceId: record.spaceId }, drawn);
+      for (const path of drawn.keys()) if (!selected(path, options.scope)) throw new StoreError("invalid", "A picture belongs to another folder.");
+      const { done, failed } = await this.pusher(session, own).apply(approval, { onProgress: this.onProgress, ...options, spaceId: record.spaceId }, drawn);
+      if (!done.length && !failed && options.scope !== undefined) return { done, failed };
       const docs = await readDocs(own.store, own.links, record);
       const places = new Places(record.nodes, docs, record.homeId);
       const movedPaths = new Set(done.filter(({ action }) => action === "move").map(({ path }) => path));
       const moved = new Map([...docs.linked].flatMap(([id, { path }]) => (movedPaths.has(path) ? [[id, places.parentOf(path)] as const] : [])));
       if (moved.size) await this.agree(record, moved);
-      await this.refresh(session, new Map(record.nodes.flatMap(({ id, parentId }) => (moved.has(id) ? [[id, parentId]] : []))));
+      await this.refresh(session, new Map(record.nodes.flatMap(({ id, parentId }) => (moved.has(id) ? [[id, parentId]] : []))), options.scope);
       return { done: done.map((step) => toRoot(step, record)), failed: failed && toRoot(failed, record) };
     });
   }
 
   /** What was sent stays sent when this fails. The reason shows with the mirror, and the next sync tries again. */
-  private async refresh(session: Session, stale?: ReadonlyMap<string, string>): Promise<void> {
+  private async refresh(session: Session, stale?: ReadonlyMap<string, string>, scope?: string | null): Promise<void> {
     try {
-      await this.pull(session, stale);
+      await this.pull(session, stale, scope);
     } catch (error: unknown) {
       await this.fail(error);
     }
@@ -412,6 +447,7 @@ export class Mirror {
     try {
       return await work();
     } finally {
+      this.onProgress(null);
       await release();
       this.onChange();
     }

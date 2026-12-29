@@ -45,6 +45,14 @@ it("says which page each doc is, so the app can follow one that moves", async ()
   expect(pageIds).not.toHaveProperty("confluence/overview/plans/refunds.md");
 });
 
+it("reports a folder ID independently of the page beneath it", async () => {
+  kit.fake.folders.set("305", { title: "Portfolio", parentId: "200", type: "folder" });
+  kit.addPage("306", "Project", "notes", "305");
+  const mirror = await kit.sync();
+  expect(mirror.folderIds).toMatchObject({ "confluence/overview/portfolio": "305" });
+  expect(mirror.pageIds).toMatchObject({ "confluence/overview/portfolio/project.md": "306" });
+});
+
 it("says when a conflict is about the place of a page, and a push settles it", async () => {
   await kit.ask("POST", "/api/rename", { from: "confluence/overview/plans/refunds.md", to: "confluence/overview/refunds.md" });
   kit.movePage("202", "204");

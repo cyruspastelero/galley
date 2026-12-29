@@ -159,6 +159,12 @@ export async function push(folder: string, flags: PushFlags): Promise<void> {
   const { client } = session;
   const pusher = await pusherFor(store, session);
   const options = { spaceId: flags.space === undefined ? null : await findSpace(client, flags.space), canDraw: false };
+  const command = `galley push ${quote(folder)}${flags.space === undefined ? "" : ` --space ${quote(flags.space)}`}${flags.site === undefined ? "" : ` --site ${quote(flags.site)}`}`;
+  return reportPush(command, flags, pusher, options);
+}
+
+/** A bulk review pulls changes before it shows what is ready to send. */
+export async function reportPush(command: string, flags: Pick<PushFlags, "apply" | "isJson">, pusher: Pick<Pusher, "plan" | "apply">, options: PushOptions): Promise<void> {
   if (flags.apply !== undefined) {
     const result = await pusher.apply(flags.apply, options);
     if (result.failed) process.exitCode = 1;
@@ -169,11 +175,13 @@ export async function push(folder: string, flags: PushFlags): Promise<void> {
   }
   const plan = await pusher.plan(options);
   if (flags.isJson) return printJson(plan);
+  if (options.scope !== undefined) print("Refreshed this folder from Confluence. Nothing was sent to Confluence.");
   for (const { title, path, site } of plan.leftOut) print(`left out ${title}  (${path}): it belongs to ${site}`);
   if (plan.steps.length === 0) return print(`${plan.leftOut.length ? plan.site : "Confluence"} already matches this folder.`);
   for (const step of plan.steps) printStep(step);
   if (plan.steps.every(({ action }) => action === "blocked")) return;
-  print(`\nNothing has changed yet. Deleted pages go to Confluence's trash.\nTo make these changes: galley push ${quote(folder)}${flags.space === undefined ? "" : ` --space ${quote(flags.space)}`}${flags.site === undefined ? "" : ` --site ${quote(flags.site)}`} --apply ${plan.approval}`);
+  const notice = options.scope === undefined ? "Nothing has changed yet. " : "";
+  print(`\n${notice}Deleted pages go to Confluence's trash.\nTo make these changes: ${command} --apply ${plan.approval}`);
 }
 
 /** Where there is a copy of the space, only that is pushed, and always as a whole. */

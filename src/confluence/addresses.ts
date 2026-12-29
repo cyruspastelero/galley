@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { type DocStore, StoreError } from "../server/store.js";
+import type { Originals } from "./originals.js";
 
 export interface Addresses {
   /** Names what a file is, not where it is: the page it became, or the content of a picture. So moving docs changes nothing. */
@@ -30,10 +31,23 @@ export async function hashFiles(store: DocStore, paths: Iterable<string>): Promi
   const hashes = new Map<string, string>();
   for (const path of new Set(paths)) {
     try {
-      hashes.set(path, createHash("sha256").update(await store.readFile(path)).digest("hex"));
+      hashes.set(path, pictureHash(await store.readFile(path)));
     } catch (error: unknown) {
       if (!(error instanceof StoreError)) throw error;
     }
   }
   return hashes;
+}
+
+export const pictureHash = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** A picture edited in place is a local change even when no Markdown changed. Missing pictures keep their page version. */
+export async function changedPictures(store: DocStore, originals: Originals | null): Promise<boolean> {
+  for (const [file, before] of Object.entries(originals?.targets ?? {})) {
+    if (!before.startsWith("picture:")) continue;
+    const path = relative(store.root, file).split(sep).join("/");
+    const hash = (await hashFiles(store, [path])).get(path);
+    if (hash && before !== `picture:${hash}`) return true;
+  }
+  return false;
 }

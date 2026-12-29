@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import type { DocStore } from "../server/store.js";
+import { changedPictures } from "./addresses.js";
 import { findStrays, type Stray } from "./strays.js";
 import type { PageLink, PageLinks } from "./links.js";
 import type { MirrorRecord } from "./mirrors.js";
@@ -9,6 +10,7 @@ export interface MirrorDoc {
   path: string;
   title: string;
   hash: string;
+  hasPictureChanges?: boolean;
   /** Null for a doc that is not a page of the space yet. */
   link: PageLink | null;
 }
@@ -23,7 +25,7 @@ export interface MirrorDocs {
   strayed: Stray[];
 }
 
-export const isEdited = ({ hash, link }: LinkedDoc): boolean => hash === "" || hash !== link.hash;
+export const isEdited = ({ hash, link, hasPictureChanges }: LinkedDoc): boolean => hash === "" || hash !== link.hash || hasPictureChanges === true;
 
 /** Where a doc was before it went to the trash. */
 export function originOf(path: string): string {
@@ -56,6 +58,10 @@ export async function readDocs(store: DocStore, links: PageLinks, record: Pick<M
     const doc = byPath.get(to)!;
     doc.link = isGuess ? { ...link, isGuess } : link;
     linked.set(link.pageId, doc as LinkedDoc);
+  }
+  for (const doc of linked.values()) {
+    if (isEdited(doc) || doc.link.hasPictures === false) continue;
+    doc.hasPictureChanges = await changedPictures(store, await links.originals(doc.link));
   }
   return { docs, linked, deleted: new Map(gone.map(({ path, link }) => [link.pageId, { path, link }])), strayed };
 }

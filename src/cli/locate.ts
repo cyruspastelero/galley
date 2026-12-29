@@ -1,9 +1,24 @@
 import { basename, dirname, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { localId } from "../core/local-link.js";
 import { DocStore, isDocPath } from "../server/store.js";
+import { UsageError } from "./usage.js";
 
 export interface Location {
   root: string;
   path: string;
+}
+
+/** Accept exactly the local IDs Galley gives out. URL normalization must never widen a selected folder. */
+export function localPath(input: string): string {
+  if (!input.startsWith("file:")) return input;
+  try {
+    const path = fileURLToPath(input);
+    if (!path.includes("\0") && !input.startsWith("file:////") && localId(path, input.endsWith("/")) === input) return path;
+  } catch (error: unknown) {
+    if (!(error instanceof TypeError || error instanceof URIError)) throw error;
+  }
+  throw new UsageError("Copy the local ID from Galley again.");
 }
 
 /** Every command opens a folder like this, so the text of each doc it reads is in the history, also while no app is open. */

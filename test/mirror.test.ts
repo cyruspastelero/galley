@@ -215,6 +215,46 @@ describe("bringing changes from Confluence", () => {
   });
 });
 
+describe("pictures in a copy of the space", () => {
+  const path = "confluence/overview/plans.md";
+  beforeEach(() => {
+    kit.fake.attachments.set("201", ["chart.png"]);
+    kit.fake.pages.get("201")!.body.content.push({
+      type: "mediaSingle",
+      content: [{ type: "media", attrs: { type: "file", id: "file-chart.png", collection: "contentId-201", alt: "Chart" } }],
+    });
+  });
+
+  it("retries a failed download on the next sync without a page edit", async () => {
+    kit.fake.failures.set("/media/file", 500);
+    await kit.start();
+    expect(await kit.read(path)).toContain("{kept:Chart}");
+    kit.fake.failures.clear();
+    await kit.sync();
+    expect(await kit.read(path)).toContain("![Chart](assets/");
+    const before = kit.fake.requests.length;
+    await kit.sync();
+    expect(kit.fake.requests.slice(before).some(({ path }) => path === "/media/file")).toBe(false);
+  });
+
+  it("shows a local picture change, keeps it through a conflict, and can restore the remote picture", async () => {
+    await kit.start();
+    const imagePath = async () => "confluence/overview/" + /!\[Chart\]\((assets\/[^)]+)\)/.exec(await kit.read(path))![1];
+    const local = await imagePath();
+    await kit.put(local, "local image");
+    expect((await kit.view()).changes).toContainEqual({ path, title: "Plans", kind: "edited" });
+    const page = kit.fake.pages.get("201")!;
+    page.version += 1;
+    page.body.content[0]!.content![0]!.text = "edited elsewhere";
+    expect((await kit.sync()).conflicts).toMatchObject([{ path }]);
+    expect(await kit.read(local)).toBe("local image");
+    expect((await kit.resolve(path)).conflicts).toEqual([]);
+    expect(await kit.read(path)).toContain("edited elsewhere");
+    expect(await kit.read(await imagePath())).toBe("picture bytes");
+    expect(await kit.read(local)).toBe("local image");
+  });
+});
+
 describe("changes made here", () => {
   beforeEach(() => kit.start());
 
@@ -306,6 +346,31 @@ describe("between My docs and the copy", () => {
     await kit.put("b.md", "# B\n");
     expect((await kit.ask("POST", "/api/mirror/add", { path: "a.md", under: "confluence/overview/stuff" })).body).toEqual({ path: "confluence/overview/stuff/a.md" });
     expect((await kit.ask("POST", "/api/mirror/add", { path: "b.md", under: null })).body).toEqual({ path: "confluence/overview/b.md" });
+  });
+
+  it("keeps the original in My docs if the selected folder vanished or now belongs to another ID", async () => {
+    await kit.put("private.md", "# Private notes\n");
+    const add = () => kit.ask("POST", "/api/mirror/add", {
+      path: "private.md", under: "confluence/overview/stuff", underId: "300",
+    });
+    expect(await add()).toMatchObject({ status: 409 });
+    kit.fake.folders.set("301", { title: "Stuff", parentId: "200" });
+    await kit.sync();
+    expect(await add()).toMatchObject({ status: 409 });
+    expect(await kit.read("private.md")).toBe("# Private notes\n");
+    expect((await kit.view()).changes).toEqual([]);
+    expect(kit.writes()).toBe(0);
+  });
+
+  it("checks the selected page ID before moving a local document under it", async () => {
+    await kit.put("private.md", "# Private notes\n");
+    const add = (underId: unknown) => kit.ask("POST", "/api/mirror/add", {
+      path: "private.md", under: "confluence/overview.md", underId,
+    });
+    expect(await add(200)).toMatchObject({ status: 400 });
+    expect(await add("206")).toMatchObject({ status: 409 });
+    expect(await kit.read("private.md")).toBe("# Private notes\n");
+    expect(await add("200")).toMatchObject({ status: 200, body: { path: "confluence/overview/private.md" } });
   });
 
   it("copies a page to My docs without its link to Confluence, also while unsynced", async () => {

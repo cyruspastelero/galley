@@ -1,3 +1,5 @@
+import type { SyncProgress } from "./progress.js";
+
 export interface DocSummary {
   path: string;
   title: string;
@@ -10,6 +12,8 @@ export interface DocSummary {
 /** One top-level block. `key` changes when its content does, so clients can mark what changed. */
 export interface Block {
   key: string;
+  /** Destinations supplied by reference definitions elsewhere in the doc. */
+  targets?: string[];
   /** Safe to insert as HTML: built from the parsed tree, every string escaped. */
   html: string;
   /** 1-based line in the Markdown file. */
@@ -80,10 +84,12 @@ export interface SearchResult {
 
 export interface DocEvent {
   /** "history" says that old versions cannot be kept, with the reason in `message`. */
-  type: "added" | "changed" | "removed" | "mirror" | "history";
+  type: "added" | "changed" | "removed" | "mirror" | "history" | "progress";
   /** Empty for "mirror", which says that the copy of the space has a new state, and for "history". */
   path: string;
   message?: string;
+  /** Null clears the last progress event, even on failure. */
+  progress?: SyncProgress | null;
 }
 
 /** Who changed a doc, only as far as Galley can know. Which agent wrote to the disk is never known. */

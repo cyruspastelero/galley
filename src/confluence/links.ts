@@ -51,6 +51,10 @@ export interface PageLink {
   lost?: string[];
   /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
   originals?: string;
+  /** Whether the originals have picture hashes to compare. Unknown on older links. */
+  hasPictures?: boolean;
+  /** An image download failed. Refresh the untouched copy again even if the page version stays the same. */
+  retryPictures?: true;
   /** The draw.io diagrams of the page, with full paths. Missing when Galley never looked for them. */
   diagrams?: SavedDiagram[];
   /** The page holds everything the doc does, so a newer import may replace it. */
@@ -197,7 +201,7 @@ export class PageLinks {
 
   private async write(path: string, page: PageLink, originals?: Originals, seen?: PageLink): Promise<PageLink | null> {
     const saved = originals ? pack(originals) : null;
-    const link = saved ? { ...page, originals: saved.id } : page;
+    const link = saved && originals ? { ...page, originals: saved.id, hasPictures: Object.values(originals.targets).some((target) => target.startsWith("picture:")) } : page;
     let written: PageLink | null = null;
     await this.change((links) => {
       if (seen && JSON.stringify(links[this.key(path)]) !== JSON.stringify(seen)) return links;
@@ -232,7 +236,7 @@ export class PageLinks {
     return candidates.map((file) => links[file]).filter(isLink).filter((link) => link.site === site);
   }
 
-  /** `isGuess` marks the link until `confirm`, or until the doc is published. */
+  /** `isGuess` marks the link until the doc is published. */
   move(from: string, to: string, isGuess = false): Promise<void> {
     if (from === to) return Promise.resolve();
     return this.change((links) => {
@@ -243,20 +247,23 @@ export class PageLinks {
     });
   }
 
-  /** A person agreed that this doc is the page. */
-  confirm(path: string): Promise<void> {
-    return this.change((links) => {
-      const link = links[this.key(path)];
-      if (!isLink(link) || !link.isGuess) return links;
-      const { isGuess: _, ...sure } = link;
-      return { ...links, [this.key(path)]: sure };
+  /** At apply time, neither an intervening move nor a new owner can be overwritten. */
+  async moveIf(from: string, to: string, seen: PageLink, isGuess: boolean): Promise<boolean> {
+    let moved = false;
+    await this.change((links) => {
+      if (links[this.key(to)] || JSON.stringify(links[this.key(from)]) !== JSON.stringify(seen)) return links;
+      const { [this.key(from)]: _, ...rest } = links;
+      moved = true;
+      return { ...rest, [this.key(to)]: isGuess ? { ...seen, isGuess } : seen };
     });
+    return moved;
   }
 
-  remove(path: string): Promise<void> {
+  remove(path: string, seen?: PageLink): Promise<void> {
     const key = this.key(path);
     return this.change((links) => {
       const { [key]: removed, ...rest } = links;
+      if (seen && JSON.stringify(removed) !== JSON.stringify(seen)) return links;
       return removed ? rest : links;
     });
   }

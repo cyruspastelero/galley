@@ -27,7 +27,37 @@ function galley(...args: string[]): Promise<{ code: number; out: string; json: (
 it("sets up a folder that both kinds of agent instructions find", async () => {
   await galley("init", ".");
   expect(await readFile(join(root, "AGENTS.md"), "utf8")).toContain("galley list");
+  expect(await readFile(join(root, "AGENTS.md"), "utf8")).toContain("galley where");
   expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+  const first = await readFile(join(root, "AGENTS.md"), "utf8");
+  await galley("init", ".");
+  expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe(first);
+});
+
+it("lets an agent use a copied folder ID to list and place docs without opening the app", async () => {
+  const folder = join(root, "Team #2");
+  await mkdir(folder);
+  await writeFile(join(root, "other.md"), "# Unrelated\n");
+  await writeFile(join(folder, "plan.md"), "# Plan\n");
+  const id = pathToFileURL(folder).href + "/";
+  const listing = await galley("list", id, "--json");
+  expect(listing.json()).toMatchObject({ docs: [{ path: "plan.md" }] });
+  const plan = await galley("where", "Plan: Launch", "--in", id, "--json");
+  expect(plan.json()).toMatchObject({ root: await realpath(folder), path: "plan/launch.md", parent: "plan.md" });
+  for (const bad of [id + "?", id + "#other", id + "%2e%2e/", "file://remote/docs/"]) {
+    expect((await galley("list", bad, "--json")).json()).toMatchObject({ error: { code: "usage" } });
+  }
+});
+
+it("tells an agent where to write and finds the new doc under its title next time", async () => {
+  await mkdir(join(root, "library"));
+  await writeFile(join(root, "library/payments.md"), "# Payments\n");
+  const args = ["where", "Payments: Refund plan", "--in", "library", "--json"];
+  const here = await realpath(join(root, "library"));
+  const path = "payments/refund-plan.md";
+  expect((await galley(...args)).json()).toMatchObject({ action: "create", root: here, path, parent: "payments.md", linkToParent: "../payments.md", linkFromParent: path });
+  expect((await galley("new", join(here, path), "--title", "Payments: Refund plan")).code).toBe(0);
+  expect((await galley(...args)).json()).toMatchObject({ action: "edit", root: here, path, parent: "payments.md" });
 });
 
 it("never replaces instructions that are already there", async () => {
@@ -42,6 +72,7 @@ it("adds a pointer to instructions that are already there, once, and keeps every
   const first = await readFile(join(root, "AGENTS.md"), "utf8");
   expect(first.startsWith("# Mine\n\nBe kind.")).toBe(true);
   expect(first).toContain("galley guide");
+  expect(first).toContain("galley where");
   await galley("init", ".");
   expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe(first);
 });
@@ -58,6 +89,7 @@ it("gives Claude Code and Codex the same skills, and keeps ones you changed", as
   for (const name of ["galley-write", "galley-template", "galley-diagram", "galley-publish", "galley-organize", "galley-migrate"]) {
     const claude = await readFile(join(root, ".claude/skills", name, "SKILL.md"), "utf8");
     expect(claude).toMatch(new RegExp(`^---\\nname: ${name}\\ndescription: Use when .+\\n---\\n`));
+    if (name === "galley-write" || name === "galley-template") expect(claude).toContain("galley where");
     expect(await readFile(join(root, ".agents/skills", name, "SKILL.md"), "utf8")).toBe(claude);
   }
   const changed = join(root, ".claude/skills/galley-write/SKILL.md");

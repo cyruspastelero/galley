@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -214,6 +214,21 @@ describe("what the import review found", () => {
     expect(body).toMatch(/"href":"https:\/\/[^"]+\/acme\.com"/);
   });
 
+  it.each([
+    "/wiki/spaces/ENG/pages/200/Page?preview=%2F200%2F200-notes.pdf%2Fnotes.pdf",
+    "/wiki/pages/viewpageattachments.action?pageId=200",
+    "/wiki/spaces/ENG/pages/200/Page?pageVersion=2",
+  ])("keeps the exact destination of %s when editing the paragraph", async (address) => {
+    const href = `https://${SITE}${address}`;
+    addPage("200", "Page", [p(text("See "), link("notes", href))]);
+    await bring();
+    const doc = await store.read("page.md");
+    await store.save(doc.path, doc.markdown.replace("See ", "See also "), doc.hash);
+    await publish(doc.path);
+    const paragraph = fake.pages.get("200")!.body.content[0]!;
+    expect(paragraph.content!.at(-1)?.marks?.[0]?.attrs?.["href"]).toBe(href);
+  });
+
   it("keeps the web address when the page a link leads to could not be imported", async () => {
     const href = `https://${SITE}/wiki/spaces/ENG/pages/201/Other`;
     addPage("200", "Root", [p(link("see other", href))]);
@@ -245,6 +260,56 @@ describe("what the import review found", () => {
     const items = await bring();
     expect(items.map(({ result }) => result)).toEqual(["created", "created"]);
     expect(items[0]?.lost).toContain("attached files");
+  });
+
+  const pageWithPicture = () => {
+    fake.attachments.set("200", ["a.png"]);
+    addPage("200", "Page", [p(text("one")), { type: "mediaSingle", content: [{ type: "media", attrs: { type: "file", id: "file-a.png", collection: "c", alt: "Photo" } }] }]);
+  };
+
+  it("tries a failed picture again without waiting for someone to edit the page", async () => {
+    pageWithPicture();
+    fake.failures.set("/media/file", 500);
+    expect((await bring())[0]?.lost).toContain("attached files");
+    fake.failures.clear();
+    expect((await bring())[0]?.result).toBe("updated");
+    expect((await store.read("page.md")).markdown).toContain("![Photo](assets/");
+    expect((await bring())[0]?.result).toBe("unchanged");
+  });
+
+  it("leaves local words alone when retrying a picture", async () => {
+    pageWithPicture();
+    fake.failures.set("/media/file", 500);
+    await bring();
+    fake.failures.clear();
+    await writeFile(join(root, "page.md"), "# Page\n\nMy draft\n");
+    await bring();
+    expect((await store.read("page.md")).markdown).toContain("My draft");
+  });
+
+  it("treats a picture edited here as a conflict when remote text changes", async () => {
+    pageWithPicture();
+    await bring();
+    const picture = (await readdir(join(root, "assets")))[0]!;
+    await writeFile(join(root, "assets", picture), "my edited picture");
+    const page = fake.pages.get("200")!;
+    page.version += 1;
+    page.body.content[0] = p(text("two"));
+    const [item] = await bring();
+    expect(item).toMatchObject({ result: "skipped", reason: expect.stringMatching(/picture/i) });
+    expect((await store.read("page.md")).markdown).toContain("one");
+    expect(await readFile(join(root, "assets", picture), "utf8")).toBe("my edited picture");
+  });
+
+  it.each(["an older page", "a missing document body"])("leaves the previous import in place after receiving %s", async (problem) => {
+    addPage("200", "Page", [p(text("last good copy"))]);
+    await bring();
+    const page = fake.pages.get("200")!;
+    if (problem === "an older page") Object.assign(page, { version: 2, body: { ...page.body, content: [p(text("older"))] } });
+    else Object.assign(page, { version: 4, body: null });
+    expect((await bring())[0]?.result).toBe("skipped");
+    expect((await store.read("page.md")).markdown).toContain("last good copy");
+    expect((await links.all())["page.md"]!.version).toBe(3);
   });
 
   it("names the parts that would be lost even when the page was also edited", async () => {

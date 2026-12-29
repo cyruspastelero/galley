@@ -8,18 +8,28 @@ description: Use when asked to write, draft or update a doc, plan, spec, runbook
 Galley shows a folder of Markdown files to the reader and turns them into Confluence pages. You write the file. The reader
 reads it there and decides when it is published.
 
-1. **Find the folder.** Use the one the reader names, or the one whose `AGENTS.md` mentions Galley. If there is neither, ask
-   where docs go.
-2. **Look before you create.** Run `galley list <folder> --json`. If a doc on this topic exists, edit that file.
+1. **Find the folder.** Honor the reader's path. A copied Galley reference gives an absolute `path`. For `kind: "document"`,
+   edit that file. For `kind: "folder"`, work inside it. Otherwise find the docs folder whose `AGENTS.md` mentions Galley.
+   If there are several, use the one named for the project or ask which one.
+2. **Find the doc.** Run `galley where "Payments: Refund plan" --in <folder> --json` with the actual title. Add `--mine`
+   only when the reader requested their synced personal space. Never enable sync for this. Resolve `path` under `root`.
+   For `edit`, read that file. For `choose`, inspect `choices` and ask if several still fit. For `create`, check
+   `galley list <folder> --json` for the topic under another title. Stop if the result conflicts with the reader's path.
 3. **Learn the format.** Run `galley guide` once per session. It lists the blocks that become Confluence panels, statuses,
    decisions and tasks.
-4. **Write it.** For a common kind of page, such as a runbook, guide, plan or overview, use the galley-template skill. It keeps
-   pages alike. Otherwise write the file directly.
+4. **Write it.** For a new runbook, guide, plan or overview, use the galley-template skill. For other new docs use
+   `galley new <file.md> --title "<title>"`. If the name is taken, rerun `galley where`. Use `linkToParent` as a relative
+   Markdown destination where helpful. Only change the parent or move docs when asked.
    For a doc that is already there, first run `galley history <file> --json` and remember `current.version`. Change only your
    part. Afterwards run `galley history <file> --since <version> --json`: `gone` must hold only what you meant to take out. Put
    anything else back by hand, because it may be another agent's work.
 5. **Check it.** Run `galley check <file> --json` and fix every warning. It gives line numbers.
 6. **Report** the path, what the doc says in a sentence or two, and anything you guessed or left open.
+   If the reader asks for a local link, run `galley link <file-or-folder> --json` and return its `url`.
+   Use the running app. On `not-running` with Galley already open for this folder, ask the reader to save and restart
+   the older app. Otherwise open the docs root once with `galley <docs-root>` if allowed, then retry.
+   If you cannot open the app, give the reader the command.
+   Never paste the private launcher or browser key into a reply.
 
 ## Make it read like a person wrote it
 
@@ -125,5 +135,5 @@ to child pages in a folder with the same name.
 
 Stop there. Publishing is a separate request: use the galley-publish skill when the reader asks for it.
 
-If the shell can't find `galley`, write the Markdown file anyway and tell the reader the check didn't run. They can put the
-command on the PATH with `npm link` in their Galley folder.
+If the shell can't find `galley`, follow the reader's path and the surrounding docs. Ask if the destination is unclear.
+Tell the reader which checks you couldn't run.

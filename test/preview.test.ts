@@ -37,6 +37,27 @@ describe("hostile documents", () => {
 });
 
 describe("preview", () => {
+  it("marks a changed status separately and keeps it out of copies", () => {
+    const doc = (status: string) => buildDoc("plan.md", `---\nstatus: ${status}\n---\n# Plan`, "");
+    const before = doc("draft");
+    const after = doc("approved");
+    expect(before.blocks[0]?.html).toContain("draft");
+    expect(after.blocks[0]?.html).toContain("approved");
+    expect(before.blocks[0]?.key).not.toBe(after.blocks[0]?.key);
+    expect(before.blocks[1]?.line).toBe(4);
+    expect(before.blocks[1]).toEqual(after.blocks[1]);
+    expect(doc("'<script>bad</script>'").blocks[0]?.html).not.toContain("<script>");
+    for (const target of ["confluence", "google", "markdown"] as const) {
+      const { html, text } = buildCopy("plan.md", after.markdown, target);
+      expect(html + text).not.toContain("approved");
+    }
+  });
+
+  it("marks the referenced picture when its target changes, even with a fixed label", () => {
+    const picture = (path: string) => buildDoc("plan.md", `![Plan][image]\n\n[image]: ${path}`, "").blocks[0];
+    expect(picture("a.png")?.key).not.toBe(picture("b.png")?.key);
+  });
+
   it("links to other docs inside the app and resolves pictures beside the doc", () => {
     expect(htmlOf("[b](../b.md)")).toContain('href="#/b.md"');
     expect(htmlOf("![p](img/a b.png)".replace(" b", "%20b"))).toContain('src="/files/plans/img/a%20b.png"');

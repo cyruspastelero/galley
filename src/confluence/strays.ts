@@ -35,8 +35,9 @@ export const replacesPage = (title: string): string => `This replaces the page "
  * Finds docs that were moved or renamed without Galley. `gone` are the links whose file really is not there any more.
  * A doc that Galley itself brought in is a new page, whatever it says.
  */
-export async function findStrays(store: DocStore, links: PageLinks, unlinked: readonly Unlinked[], missing: readonly Missing[]): Promise<{ strays: Stray[]; gone: Missing[] }> {
+export async function findStrays(store: DocStore, links: PageLinks, unlinked: readonly Unlinked[], missing: readonly Missing[]): Promise<{ strays: Stray[]; gone: Missing[]; ambiguous: Set<string> }> {
   const strays: Stray[] = [];
+  const ambiguous = new Set<string>();
   let docs = [...unlinked];
   let gone: Missing[] = [];
   const match = (doc: Unlinked, { path, link }: Missing, isGuess: boolean): void => {
@@ -44,7 +45,7 @@ export async function findStrays(store: DocStore, links: PageLinks, unlinked: re
     docs = docs.filter((item) => item !== doc);
     gone = gone.filter((item) => item.path !== path);
   };
-  if (missing.length === 0) return { strays, gone };
+  if (missing.length === 0) return { strays, gone, ambiguous };
   for (const item of missing) {
     if (item.path.startsWith(".galley/") || (await store.isGone(item.path))) {
       gone.push(item);
@@ -55,16 +56,27 @@ export async function findStrays(store: DocStore, links: PageLinks, unlinked: re
   }
   const added = await links.added();
   docs = docs.filter(({ path }) => !added.has(path));
-  for (const doc of [...docs]) {
-    const [found, ...others] = gone.filter(({ link }) => doc.hash !== "" && link.hash === doc.hash);
-    if (found && !others.length) match(doc, found, false);
+  // The match has to be unique in both directions. Otherwise the first copy in file-name order would inherit the page.
+  for (const hash of new Set(docs.map((doc) => doc.hash).filter(Boolean))) {
+    const pages = gone.filter(({ link }) => link.hash === hash);
+    if (!pages.length) continue;
+    const copies = docs.filter((doc) => doc.hash === hash);
+    if (pages.length === 1 && copies.length === 1) match(copies[0]!, pages[0]!, false);
+    else for (const { path } of [...pages, ...copies]) ambiguous.add(path);
   }
   for (const item of [...gone]) {
-    const [doc, ...others] = docs.filter(({ title }) => title === item.title);
-    if (!doc || others.length || gone.filter(({ title }) => title === item.title).length > 1) continue;
+    if (!item.title || ambiguous.has(item.path)) continue;
+    const candidates = docs.filter(({ title, path }) => title === item.title && !ambiguous.has(path));
+    if (!candidates.length) continue;
+    const pages = gone.filter(({ title }) => title === item.title);
+    if (candidates.length > 1 || pages.length > 1) {
+      for (const { path } of [...pages, ...candidates]) ambiguous.add(path);
+      continue;
+    }
+    const doc = candidates[0]!;
     if (doc.hash !== "" && (await isRelated(store, links, doc, item.link))) match(doc, item, true);
   }
-  return { strays, gone };
+  return { strays, gone, ambiguous };
 }
 
 /** Gives the docs the links of their pages. Until a person agrees, a guess stays marked as one. */

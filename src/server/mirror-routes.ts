@@ -46,7 +46,9 @@ export class MirrorRoutes {
 
   async add(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const under = body["under"] === undefined || body["under"] === null ? null : requireString(body, "under");
-    sendJson(response, 200, { path: await this.mirror.add(requireString(body, "path"), under) });
+    const underId = body["underId"] === undefined ? undefined : requireString(body, "underId");
+    if (underId !== undefined && !under) throw new HttpError(400, "Choose a folder or page for this ID.");
+    sendJson(response, 200, { path: await this.mirror.add(requireString(body, "path"), under, underId) });
   }
 
   async copy(body: Record<string, unknown>, response: ServerResponse): Promise<void> {

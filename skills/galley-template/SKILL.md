@@ -30,6 +30,11 @@ there is something to say on most of its pages.
 
 ## 2. Make it
 
+Honor the reader's path. If they gave you a folder, stay inside it. Use the real title with
+`galley where "Payments" --in <folder> --json`. Only add `--mine` for an explicitly requested personal copy.
+For `edit`, work in the existing doc. For `choose`, check the matches with the reader. For `create`, use the returned
+`path` inside `root`. Check `galley list <folder> --json` for existing pages in the set before creating it.
+
 ```sh
 galley new payments.md --template system --title "Payments" --json
 ```

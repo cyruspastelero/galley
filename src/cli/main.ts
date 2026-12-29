@@ -7,32 +7,33 @@ import { buildCopy } from "../core/document.js";
 import { guide } from "../core/guide.js";
 import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
-import { startServer, VERSION } from "../server/server.js";
+import { VERSION } from "../server/server.js";
 import { createFromTemplate } from "../server/new-doc.js";
-import { openBrowser } from "./browser.js";
+import { DEFAULT_PORT, linkTo, serve } from "./running.js";
 import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
 import { diagrams } from "./diagrams.js";
 import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
 import { history } from "./history.js";
 import { replace } from "./replace.js";
 import { surveyCommand } from "./survey.js";
-import { sync } from "./sync.js";
+import { bulkSync, sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
+import { where } from "./where.js";
 import { writeClipboard } from "./clipboard.js";
-import { count, locate, openDocs } from "./locate.js";
+import { count, localPath, locate, openDocs } from "./locate.js";
 
-const DEFAULT_PORT = 4517;
-const PORT_ATTEMPTS = 20;
-const SYNC_EVERY_MS = 5 * 60_000;
 const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfies CopyTarget[];
 
 const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Confluence
 
-  galley [folder]             Open a folder of Markdown docs (default: this folder)
+  galley [folder]             Open a folder of Markdown docs or reuse the running app (default: this folder)
+  galley link <file|folder>   Print a local link for a doc or folder in the running app
   galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and the skills
   galley skills               Install the skills for every project, in ~/.claude and ~/.agents
+  galley where "<title>"      Find the doc to edit or suggest a place for a new one. Changes nothing
+                              --in <folder> accepts a path or local ID. --mine looks in its synced personal space
   galley new <file.md>        Create a doc     --title "…"  --template <name>
                               One page: ${templates.filter(({ pages }) => pages === 1).map(({ id }) => id).join(", ")}
                               With pages under it: ${templates.filter(({ pages }) => pages > 1).map(({ id }) => id).join(", ")}
@@ -67,6 +68,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley sync [folder]        Copy your personal space into the folder "confluence", and later bring what changed there
                               Never sends anything. Docs outside that folder then stay on this computer
                               --off stops syncing and publishing  --on starts again
+  galley bulk-sync [folder]   Refresh your personal space or one folder inside it and review what to send
+                              --apply <approval> sends only the changes you reviewed
   galley push [folder]        Show what would change in Confluence: new, moved, edited and deleted docs
                               --apply <approval> makes exactly those changes  --space KEY for new docs
                               Deletes only pages you created in your personal space
@@ -79,26 +82,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, draw, diagrams, list, survey, move, history, publish, replace, import, sync and push
+  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, history, publish, replace, import, sync, bulk-sync and push
   --version, --help
 `;
-
-async function serve(folder: string, port: number | null, shouldOpen: boolean): Promise<void> {
-  const first = port ?? DEFAULT_PORT;
-  const attempts = port === null ? PORT_ATTEMPTS : 1;
-  for (let offset = 0; offset < attempts; offset += 1) {
-    try {
-      const server = await startServer(folder, first + offset, { syncEveryMs: SYNC_EVERY_MS });
-      print(`Galley is open at ${server.link}\nDocs folder: ${resolve(folder)}\nPress Ctrl+C to stop.`);
-      if (shouldOpen) await openBrowser(server.link);
-      for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void server.close().then(() => process.exit(0)));
-      return;
-    } catch (error: unknown) {
-      if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) throw error;
-    }
-  }
-  throw new UsageError(`Port ${first} is in use. Choose another with --port.`);
-}
 
 async function init(folder: string): Promise<void> {
   await mkdir(folder, { recursive: true });
@@ -164,8 +150,9 @@ function parsePort(value: string | undefined): number | null {
 }
 
 async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
     allowPositionals: true,
+    tokens: true,
     options: {
       port: { type: "string" },
       "no-open": { type: "boolean", default: false },
@@ -178,6 +165,7 @@ async function main(): Promise<void> {
       overwrite: { type: "string" },
       site: { type: "string" },
       mine: { type: "boolean", default: false },
+      in: { type: "string", default: "." },
       apply: { type: "string" },
       on: { type: "boolean", default: false },
       off: { type: "boolean", default: false },
@@ -210,6 +198,9 @@ async function main(): Promise<void> {
   switch (command) {
     case "init":
       return init(rest[0] ?? ".");
+    case "link":
+      if (rest.length !== 1) throw new UsageError('Give "galley link" one file or folder, for example galley link plans/review.md.');
+      return linkTo(rest[0]!, values.json);
     case "skills":
       return report(await installSkills(homedir(), { followLinks: true }));
     case "move":
@@ -217,6 +208,9 @@ async function main(): Promise<void> {
       return move(needFile(), rest[1], values.json);
     case "new":
       return create(needFile(), values.template, values.title, values.json);
+    case "where":
+      if (rest.length !== 1) throw new UsageError('Give "galley where" one title in quotes, for example galley where "Payments: Refund plan".');
+      return where(rest[0]!, localPath(values.in), values.mine, values.json);
     case "check":
       needFile();
       return check(rest, values.json);
@@ -227,7 +221,7 @@ async function main(): Promise<void> {
     case "diagrams":
       return diagrams(needFile(), { against: values.against, page: values.page, isJson: values.json });
     case "list":
-      return list(rest[0] ?? ".", values.json);
+      return list(localPath(rest[0] ?? "."), values.json);
     case "survey":
       return surveyCommand(rest[0] ?? ".", values.json, values.authors);
     case "import":
@@ -237,6 +231,11 @@ async function main(): Promise<void> {
       return replace(needFile(), { apply: values.apply, anyway: values.anyway, changeAuthor: values["change-author"], cancel: values.cancel, site: values.site, isJson: values.json });
     case "sync":
       return sync(rest[0] ?? ".", { on: values.on, off: values.off, site: values.site, isJson: values.json });
+    case "bulk-sync":
+      if (rest.length > 1 || tokens.some((token) => token.kind === "option" && token.name !== "apply" && token.name !== "json")) {
+        throw new UsageError('Use "galley bulk-sync [folder] [--apply <approval>] [--json]". It uses the site and personal space this folder copies.');
+      }
+      return bulkSync(rest[0] ?? ".", { apply: values.apply, isJson: values.json });
     case "push":
       return push(rest[0] ?? ".", { space: values.space, apply: values.apply, site: values.site, isJson: values.json });
     case "history":

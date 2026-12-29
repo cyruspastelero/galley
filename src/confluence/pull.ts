@@ -1,3 +1,4 @@
+import type { SyncProgress } from "../core/progress.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError } from "./client.js";
 import { Importer } from "./import.js";
@@ -5,6 +6,7 @@ import type { PageLink, PageLinks } from "./links.js";
 import { isEdited, type LinkedDoc, readDocs } from "./mirror-docs.js";
 import type { MirrorRecord, StoredConflict } from "./mirrors.js";
 import { Placement } from "./placement.js";
+import { PullScope } from "./pull-scope.js";
 import { inChunks } from "./push.js";
 import { readSpace, type SpaceNode } from "./space-tree.js";
 
@@ -19,6 +21,9 @@ export interface PullOptions {
   adopt: () => Promise<void>;
   /** Runs before every step, and throws to stop there. */
   check: () => void;
+  onProgress?: (value: SyncProgress) => void;
+  /** Undefined for a regular sync, null for the whole personal space, or a folder within it. */
+  scope?: string | null;
   /** Keeps what is known so far, so a sync that stops halfway does not look like changes made here. */
   save: (values: Partial<MirrorRecord>) => Promise<void>;
 }
@@ -27,27 +32,42 @@ type Fate = { state: "present" } | { state: "unknown" } | { state: "gone"; reaso
 
 /** Makes the mirror folder match the space. Everything is asked first, so a request that fails changes nothing here. */
 export async function pull(client: ConfluenceClient, record: MirrorRecord, options: PullOptions): Promise<void> {
-  const { store, links, docsRoot, stale = new Map(), adopt, check, save } = options;
+  const { store, links, docsRoot, stale = new Map(), adopt, check, save, onProgress } = options;
+  onProgress?.({ phase: "listing", completed: 0, total: 0, path: "" });
   const known = new Map(record.nodes.map((node) => [node.id, node]));
   const { name: spaceName, homePageId: homeId } = await client.space(record.spaceId);
-  const listed = await readSpace(client, record.spaceId, homeId, known);
+  const listed = await readSpace(client, record.spaceId, homeId, known, onProgress);
   await adopt();
-  const { space, unfinished } = hideReplaced(listed, Object.values(await links.all()));
-  const pages = new Set(space.filter(({ kind }) => kind === "page").map(({ id }) => id));
-  const { linked } = await readDocs(store, links, record);
+  const own = Object.values(await links.all()).filter(({ site, spaceId }) => site === record.site && spaceId === record.spaceId);
+  const { space, unfinished } = hideReplaced(listed, own);
+  const pages = new Map(space.filter(({ kind }) => kind === "page").map(({ id, parentId }) => [id, parentId]));
+  const docs = await readDocs(store, links, record);
+  const { linked } = docs;
+  const scope = options.scope === undefined ? undefined : new PullScope(options.scope, docs, record, space);
   if (pages.size === 0 && linked.size > 0) throw new ConfluenceError(502, `Confluence listed no pages at all in "${spaceName}", so nothing was changed here.`);
-  const missing = [...linked.keys()].filter((id) => !pages.has(id));
+  const missing = [...linked.keys()].filter((id) => !pages.has(id) && (!scope || scope.has(id)));
   const fates = new Map(await inChunks(missing, async (id) => [id, await fateOf(client, id, record.spaceId)] as const));
 
-  const placed = await new Placement(store, links, { ...record, homeId }, docsRoot, stale, check).run(space);
+  const placed = await new Placement(store, links, { ...record, homeId }, docsRoot, stale, check, scope).run(space);
+  if (scope) await inChunks(placed.wanted, ({ path }) => scope.check(store, path));
   const kept = [...fates].flatMap(([id, { state }]) => (state !== "gone" && known.has(id) ? [known.get(id)!] : []));
+  if (scope?.folder) {
+    const present = new Set(placed.nodes.map(({ id }) => id));
+    kept.push(...record.nodes.filter(({ id }) => !scope.has(id) && !present.has(id)));
+    placed.conflicts.push(...record.conflicts.filter(({ pageId }) => !scope.has(pageId)));
+  }
   const nodes: SpaceNode[] = [...placed.nodes, ...kept];
-  await save({ nodes, spaceName, homeId });
+  await save({ nodes, spaceName, homeId, previousPaths: placed.previousPaths });
 
   const { conflicts, problems, rereads } = placed;
-  problems.push(...unfinished);
+  for (const [id, reason] of unfinished) if (!scope || scope.has(id)) problems.push(reason);
   const reread = new Set<string>();
-  const items = await new Importer(client, record.site, store, links).bring(placed.wanted, { before: check });
+  const items = await new Importer(client, record.site, store, links).bring(placed.wanted, {
+    before: check,
+    onProgress,
+    spaceId: record.spaceId,
+    ...(scope?.folder ? { parents: pages } : {}),
+  });
   items.forEach(({ path, title, result, reason, isUnread, diagrams = [] }, index) => {
     const { id: pageId, link } = placed.wanted[index]!;
     if (rereads.has(pageId) && !isUnread) reread.add(pageId);
@@ -58,23 +78,25 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
   });
   for (const [pageId, fate] of fates) {
     check();
-    const conflict = await settleMissing(pageId, fate, options, record);
+    const conflict = await settleMissing(pageId, fate, options, record, scope);
     if (conflict) conflicts.push(conflict);
   }
   const error = problems.length ? problems.join(" ") : null;
-  await save({ nodes: nodes.map((node) => (reread.has(node.id) ? { ...node, reread: node.version } : node)), conflicts, lastSyncedAt: new Date().toISOString(), error, errorCode: error && "incomplete" });
+  const status = scope?.folder ? {} : { lastSyncedAt: new Date().toISOString(), error, errorCode: error && "incomplete" };
+  await save({ nodes: nodes.map((node) => (reread.has(node.id) ? { ...node, reread: node.version } : node)), conflicts, ...status });
+  if (options.scope !== undefined && error) throw new ConfluenceError(502, error);
 }
 
 /** While a page is being replaced there are two of it, and only the one its doc has counts. */
-function hideReplaced(listed: SpaceNode[], links: PageLink[]): { space: SpaceNode[]; unfinished: string[] } {
+function hideReplaced(listed: SpaceNode[], links: PageLink[]): { space: SpaceNode[]; unfinished: Map<string, string> } {
   let space = listed;
-  const unfinished: string[] = [];
+  const unfinished = new Map<string, string>();
   for (const { pageId, replacement } of links) {
     if (!replacement) continue;
     const { from, fromUrl, to, temporary, title } = replacement;
     const other = pageId === from ? (to || listed.find((node) => node.title === temporary)?.id) : from;
     space = space.filter(({ id }) => id !== other).map((node) => (node.parentId === other ? { ...node, parentId: pageId } : node));
-    unfinished.push(`"${title}" is not replaced yet. Choose "Replace with a fresh page" in its menu, or run "galley replace", to go on. The old page is ${fromUrl}`);
+    unfinished.set(pageId, `"${title}" is not replaced yet. Choose "Replace with a fresh page" in its menu, or run "galley replace", to go on. The old page is ${fromUrl}`);
   }
   return { space, unfinished };
 }
@@ -89,10 +111,11 @@ async function fateOf(client: ConfluenceClient, id: string, spaceId: string): Pr
   return { state: "present" };
 }
 
-async function settleMissing(pageId: string, fate: Fate, { store, links }: PullOptions, record: MirrorRecord): Promise<StoredConflict | null> {
+async function settleMissing(pageId: string, fate: Fate, { store, links }: PullOptions, record: MirrorRecord, scope?: PullScope): Promise<StoredConflict | null> {
   if (fate.state === "present") return null;
   const doc: LinkedDoc | undefined = (await readDocs(store, links, record)).linked.get(pageId);
   if (!doc) return null;
+  await scope?.check(store, doc.path);
   const conflict = { pageId, path: doc.path, title: doc.title, isMoved: false };
   if (fate.state === "unknown") return { ...conflict, reason: "Confluence cannot find its page any more. It may have been deleted for good, or hidden from your account." };
   if (isEdited(doc)) return { ...conflict, reason: fate.reason };

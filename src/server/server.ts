@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,12 +11,14 @@ import { Mirror } from "../confluence/mirror.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
-import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
+import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, SECURITY_HEADERS, sendError, sendJson } from "./http.js";
 import { MirrorRoutes } from "./mirror-routes.js";
 import { createFromTemplate } from "./new-doc.js";
 import { DocStore, StoreError } from "./store.js";
 
 export const VERSION = "0.3.0";
+/** A stable label for links, never a credential. The root is the canonical path from DocStore. */
+export const workspaceId = (root: string) => createHash("sha256").update(root).digest("hex").slice(0, 24);
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));
 const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfies CopyTarget[];
 
@@ -38,7 +41,7 @@ function requireQuery(url: URL, name: string): string {
 
 const routes: Record<string, Handler> = {
   "GET /api/state": ({ store, response }) =>
-    sendJson(response, 200, { name: basename(store.root), root: store.root, version: VERSION, templates }),
+    sendJson(response, 200, { name: basename(store.root), root: store.root, workspace: workspaceId(store.root), version: VERSION, templates }),
   "GET /api/tree": async ({ store, response }) => sendJson(response, 200, { docs: await store.list() }),
   "GET /api/doc": async ({ store, confluence, response, url }) => sendJson(response, 200, await confluence.withDrawings(await store.read(requireQuery(url, "path")))),
   "GET /api/search": async ({ store, response, url }) =>
@@ -88,6 +91,8 @@ const routes: Record<string, Handler> = {
   "GET /api/mirror": ({ mirror, response }) => mirror.read(response),
   "POST /api/mirror/start": async ({ mirror, request, response }) => mirror.start(await readJson(request), response),
   "POST /api/mirror/sync": ({ mirror, response }) => mirror.sync(response),
+  "POST /api/mirror/bulk/plan": async ({ confluence, request, response }) => confluence.bulk(await readJson(request), response, false),
+  "POST /api/mirror/bulk": async ({ confluence, request, response }) => confluence.bulk(await readJson(request, MAX_PUBLISH_BYTES), response, true),
   "POST /api/mirror/synced": async ({ mirror, request, response }) => mirror.setSynced(await readJson(request), response),
   "POST /api/mirror/add": async ({ mirror, request, response }) => mirror.add(await readJson(request), response),
   "POST /api/mirror/copy": async ({ mirror, request, response }) => mirror.copy(await readJson(request), response),
@@ -119,9 +124,9 @@ function decodePath(path: string): string {
   }
 }
 
-const SIGNED_OUT = "Galley does not know this browser. Open the link shown in the terminal where Galley is running.";
+const SIGNED_OUT = "Galley does not know this browser. Open the private file shown in Galley’s terminal, then try this link again.";
 
-async function handle(shared: Omit<Context, "url">, access: Access): Promise<void> {
+async function handle(shared: Omit<Context, "url">, access: Access, instance?: string): Promise<void> {
   const { request, response, store } = shared;
   assertLocalRequest(request);
   const address = `http://localhost${request.url ?? "/"}`;
@@ -129,8 +134,23 @@ async function handle(shared: Omit<Context, "url">, access: Access): Promise<voi
     throw new HttpError(400, "That address is not valid.");
   }
   const url = new URL(address);
+  const workspace = url.searchParams.get("workspace");
+  if (workspace !== null && workspace !== workspaceId(store.root)) {
+    throw new HttpError(409, "This link belongs to a different folder. Open its folder in Galley and make a new link.", "wrong-root");
+  }
+  // The CLI can check that the same process still owns this port without sending or receiving a key.
+  if (instance && request.method === "HEAD" && url.pathname === "/") {
+    response.writeHead(204, { ...SECURITY_HEADERS, "cache-control": "no-store", "x-galley-instance": instance });
+    response.end();
+    return;
+  }
   // The app's own files are public. Everything that touches the docs or Confluence is not.
   if (/^\/(api|files)\//.test(url.pathname) && !access.allows(request, url)) throw new HttpError(401, SIGNED_OUT);
+  // An old tab may pick up a new key on the same port. It still belongs to the folder it opened.
+  const root = request.headers["x-galley-root"];
+  if (root !== undefined && root !== encodeURIComponent(store.root)) {
+    throw new HttpError(409, "This address now opens another folder. Restart Galley with the original folder to save here.", "wrong-root");
+  }
   const context: Context = { ...shared, url };
   const route = routes[`${request.method} ${url.pathname}`];
   if (route) return route(context);
@@ -159,11 +179,13 @@ function listen(server: Server, port: number): Promise<number> {
 }
 
 export interface ServerOptions {
+  /** Public, random identifier for a CLI process, never used for access. */
+  instance?: string;
   /** How often to bring changes from Confluence, starting right away. Left out, that only happens when asked. */
   syncEveryMs?: number;
 }
 
-export async function startServer(folder: string, port: number, { syncEveryMs }: ServerOptions = {}): Promise<RunningServer> {
+export async function startServer(folder: string, port: number, { syncEveryMs, instance }: ServerOptions = {}): Promise<RunningServer> {
   const store = await DocStore.open(folder);
   const noted = (work: Promise<void>): void => {
     work.catch((error: unknown) => {
@@ -177,12 +199,12 @@ export async function startServer(folder: string, port: number, { syncEveryMs }:
     onProblem(message);
     events.historyFailed(message);
   };
-  const copy = new Mirror(store, () => events.mirrorChanged());
+  const copy = new Mirror(store, () => events.mirrorChanged(), (progress) => events.report(progress));
   const confluence = new ConfluenceRoutes(store, copy);
   const mirror = new MirrorRoutes(copy, (site) => confluence.require(site), (error) => confluence.forgetRefused(error));
   const access = new Access();
   const server = createServer((request, response) => {
-    handle({ store, events, confluence, mirror, request, response }, access).catch((error: unknown) => {
+    handle({ store, events, confluence, mirror, request, response }, access, instance).catch((error: unknown) => {
       confluence.forgetRefused(error);
       sendError(response, error);
     });

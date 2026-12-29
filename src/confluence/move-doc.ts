@@ -22,11 +22,11 @@ export function moveDoc(store: DocStore, links: PageLinks, from: string, to: str
 }
 
 /** Moves exactly these docs, from old path to new one. */
-export function moveDocs(store: DocStore, links: PageLinks, moved: ReadonlyMap<string, string>): Promise<void> {
-  return oneMoveAtATime(() => moveAll(store, links, moved));
+export function moveDocs(store: DocStore, links: PageLinks, moved: ReadonlyMap<string, string>, included?: (path: string) => boolean): Promise<void> {
+  return oneMoveAtATime(() => moveAll(store, links, moved, included));
 }
 
-async function moveAll(store: DocStore, links: PageLinks, moved: ReadonlyMap<string, string>): Promise<void> {
+async function moveAll(store: DocStore, links: PageLinks, moved: ReadonlyMap<string, string>, included?: (path: string) => boolean): Promise<void> {
   const paths = (await store.list()).map(({ path }) => path);
   // Everything is checked first, ignoring letter case as Macs and Windows do, so a move never stops halfway.
   const staying = new Set(paths.filter((path) => !moved.has(path)).map(foldCase));
@@ -36,6 +36,7 @@ async function moveAll(store: DocStore, links: PageLinks, moved: ReadonlyMap<str
   const back = new Map([...moved].map(([source, target]) => [target, source]));
   const busy: string[] = [];
   for (const path of new Set([...moved.values(), ...paths.filter((item) => !moved.has(item))])) {
+    if (included && (!included(path) || await store.isLink(path))) continue;
     if (!(await updateLinks(store, links, path, back.get(path) ?? path, moved))) busy.push(path);
   }
   if (busy.length) throw new StoreError("conflict", `The docs were moved, but ${busy.join(", ")} kept changing, so links in there may still have the old address.`);

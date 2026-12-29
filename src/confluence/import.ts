@@ -1,11 +1,12 @@
 import { join, posix } from "node:path";
 import { encodePath } from "../core/html.js";
 import { summarize } from "../core/document.js";
+import type { SyncProgress } from "../core/progress.js";
 import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
-import { type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
+import { type AdfDoc, type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
-import { type Addresses, addressesIn, hashFiles } from "./addresses.js";
+import { type Addresses, addressesIn, changedPictures, pictureHash } from "./addresses.js";
 import { saysTheSame } from "./compare.js";
 import { type SavedDiagram, saveDiagrams } from "./drawio.js";
 import { type Original, type Originals, pack, pairUp } from "./originals.js";
@@ -23,6 +24,7 @@ export interface ImportOptions {
   folder: string;
   children: boolean;
   onPage?: ((item: ImportedPage) => void) | undefined;
+  onProgress?: (value: SyncProgress) => void;
   /** Folders inside the docs folder that no page may be put in. */
   avoid?: readonly string[];
 }
@@ -44,13 +46,20 @@ export class ImportError extends Error {}
 
 interface Source {
   page: Page;
-  body: unknown;
+  body: AdfDoc;
 }
 
 interface Converted {
   markdown: string;
   lost: string[];
   originals: Originals;
+  retryPictures: boolean;
+}
+
+interface Pictures {
+  paths: Map<string, string>;
+  hashes: Map<string, string>;
+  retry: boolean;
 }
 
 export interface PlannedPage {
@@ -61,11 +70,24 @@ export interface PlannedPage {
   link: PageLink | null;
 }
 
-function pageIdIn(href: string, site: string): string | null {
+type BringOptions = Pick<ImportOptions, "onPage" | "onProgress"> & {
+  before?: () => void;
+  /** Check the location returned with the body, in case the page moved after the listing. */
+  spaceId?: string;
+  parents?: ReadonlyMap<string, string>;
+};
+
+/** Only plain page links can become local paths. A preview, a particular version or an attachment list is a distinct destination. */
+function pageIdIn(href: string, site: string, direct = false): string | null {
   if (!URL.canParse(href)) return null;
   const url = new URL(href);
   if (url.hostname !== site || url.hash) return null;
-  return /\/pages\/(\d+)(?:\/|$)/.exec(url.pathname)?.[1] ?? /^\d+$/.exec(url.searchParams.get("pageId") ?? "")?.[0] ?? null;
+  if (/\/pages\/viewpage\.action$/.test(url.pathname)) {
+    if (!direct && url.searchParams.size !== 1) return null;
+    return /^\d+$/.exec(url.searchParams.get("pageId") ?? "")?.[0] ?? null;
+  }
+  if (!direct && url.search) return null;
+  return /^\/(?:wiki\/)?(?:spaces\/[^/]+\/)?pages\/(\d+)(?:\/[^/]*)?\/?$/.exec(url.pathname)?.[1] ?? null;
 }
 
 /** A relative link on a page leads somewhere on its site. Kept as it is, it would lead to a file in the docs folder. */
@@ -78,7 +100,7 @@ export function parsePageLink(input: string, site: string): { pageId: string } |
   const text = input.trim();
   if (/^\d+$/.test(text)) return { pageId: text };
   const address = text.split("#")[0] ?? "";
-  const pageId = pageIdIn(address, site);
+  const pageId = pageIdIn(address, site, true);
   if (pageId) return { pageId };
   const url = URL.canParse(address) ? new URL(address) : null;
   if (url && url.hostname !== site) throw new ImportError(`That link is not on ${site}, the site you are connected to.`);
@@ -111,22 +133,35 @@ export class Importer {
   }
 
   /** `before` runs ahead of every page that is read or written, and may throw to stop there. */
-  async bring(plan: readonly PlannedPage[], { onPage, before }: Pick<ImportOptions, "onPage"> & { before?: () => void }, avoid: readonly string[] = []): Promise<ImportedPage[]> {
+  async bring(plan: readonly PlannedPage[], options: BringOptions, avoid: readonly string[] = []): Promise<ImportedPage[]> {
+    if (!plan.length) return [];
+    const { onPage, onProgress, before, spaceId, parents } = options;
+    const progress = (phase: "reading" | "saving", completed: number) =>
+      onProgress?.({ phase, completed, total: plan.length, path: plan[completed]?.path ?? "" });
     // Everything is read first. A page that cannot be read gets no file, so links to it must keep their web address.
     const read = new Map<string, Source | string>();
+    progress("reading", 0);
     for (const { id: pageId, path, link } of plan) {
       before?.();
-      read.set(pageId, this.whyNot(path, link !== null, avoid) ?? (await this.read(pageId)));
+      const source = this.whyNot(path, link !== null, avoid) ?? (await this.read(pageId));
+      if (typeof source !== "string") {
+        if (spaceId && source.page.spaceId !== spaceId) throw new StoreError("conflict", "A page left your personal space during sync. Check for changes again.");
+        if (parents && (source.page.parentId ?? "") !== parents.get(pageId)) throw new StoreError("conflict", "A page moved during sync. Review the folder again.");
+      }
+      read.set(pageId, source);
+      progress("reading", read.size);
     }
     const readable = plan.filter(({ id: pageId }) => typeof read.get(pageId) !== "string");
     const paths = new Map([...(await this.knownPages()), ...readable.map(({ id: pageId, path }) => [pageId, path] as const)]);
     const items: ImportedPage[] = [];
+    progress("saving", 0);
     for (const planned of plan) {
       const source = read.get(planned.id) as Source | string;
       before?.();
       const item = await this.importOne(planned, source, paths);
       onPage?.(item);
       items.push(item);
+      progress("saving", items.length);
     }
     return items;
   }
@@ -195,8 +230,9 @@ export class Importer {
     try {
       const item = { ...base, title: page.title, url: page.url };
       const current = link ? await this.store.read(path) : null;
-      const saveSources = (): Promise<SavedDiagram[]> => saveDiagrams(this.client, this.store, page.id, (body as AdfNode | null)?.content ?? [], posix.dirname(path));
-      if (link && page.version === link.version) {
+      const saveSources = (): Promise<SavedDiagram[]> => saveDiagrams(this.client, this.store, page.id, body.content, posix.dirname(path));
+      if (link && page.version < link.version) return { ...item, result: "skipped", reason: "Confluence sent an older version of this page. Try again later." };
+      if (link && page.version === link.version && (!link.retryPictures || current?.hash !== link.hash)) {
         const diagrams = await saveSources();
         if (diagrams.length) await this.links.set(path, { ...link, diagrams: this.located(diagrams) });
         return { ...item, result: "unchanged", lost: link.lost ?? [], ...(diagrams.length ? { diagrams } : {}) };
@@ -204,13 +240,17 @@ export class Importer {
       if (link && current?.hash !== link.hash) {
         return { ...item, result: "skipped", reason: "It changed both here and in Confluence. Publish or undo your edits first." };
       }
+      if (link && link.version !== -1 && link.hasPictures !== false && await changedPictures(this.store, await this.links.originals(link))) {
+        return { ...item, result: "skipped", reason: "A picture changed here. Publish or undo that edit before refreshing the doc." };
+      }
       if (link && current && !link.isImported && !isPlain(current)) {
         return { ...item, result: "skipped", reason: "It was written here, and the page cannot hold all of it. Copy the changes over by hand." };
       }
-      const { markdown, lost, originals } = await this.convert(page, body, path, paths);
+      const converted = await this.convert(page, body.content, path, paths);
+      const { markdown, lost } = converted;
       const diagrams = await saveSources();
       const doc = current ? await this.store.save(path, markdown, current.hash, "synced") : await this.store.create(path, markdown, "synced");
-      await this.remember(doc, page, lost, originals, diagrams);
+      await this.remember(doc, page, converted, diagrams);
       return { ...item, result: current ? "updated" : "created", lost, ...(diagrams.length ? { diagrams } : {}) };
     } catch (error: unknown) {
       const isExpected = error instanceof ConfluenceError || error instanceof StoreError || error instanceof RangeError;
@@ -219,21 +259,19 @@ export class Importer {
     }
   }
 
-  private async convert(page: Page, body: unknown, path: string, paths: ReadonlyMap<string, string>): Promise<Converted> {
-    const raw = (body as AdfNode | null)?.content ?? [];
+  private async convert(page: Page, raw: AdfNode[], path: string, paths: ReadonlyMap<string, string>): Promise<Converted> {
     const content = unifyLines(raw);
     const folder = posix.dirname(path);
     const pictures = await this.downloadPictures(page, content, folder);
     const { markdown, blocks: converted } = adfToMarkdown(page.title, content, {
-      picture: (fileId) => pictures.get(fileId) ?? null,
+      picture: (fileId) => pictures.paths.get(fileId) ?? null,
       link: (href) => {
         const target = paths.get(pageIdIn(absolute(href, page.url), this.site) ?? "");
         return target ? encodePath(posix.relative(folder, target)) : absolute(href, page.url);
       },
     });
     const ids = new Map([...paths].map(([id, file]) => [file, id]));
-    const files = [...pictures.values()].map((file) => posix.join(folder, decodeURIComponent(file)));
-    const { address, targets }: Addresses = addressesIn(this.store.root, (file) => (ids.has(file) ? `${this.site}/${ids.get(file)}` : null), await hashFiles(this.store, files));
+    const { address, targets }: Addresses = addressesIn(this.store.root, (file) => (ids.has(file) ? `${this.site}/${ids.get(file)}` : null), pictures.hashes);
     const { blocks, assets } = toPageBody({ path, markdown }, (file) => (ids.has(file) ? `https://${this.site}/wiki/pages/${ids.get(file)}` : null), address);
     const placed = new Map<number, PlacedFile>(assets.map(({ index }) => [index, { fileId: "x", collection: "x", alt: "", size: null, isDiagram: false }]));
     const pairs = pairUp(content, converted, blocks);
@@ -249,7 +287,7 @@ export class Importer {
     const originals: Originals = { format: 1, title: { page: page.title, doc: title }, targets: targets(), blocks: kept };
     // Before the doc is written: a page nested too deeply to remember fails here, and leaves nothing half done.
     pack(originals);
-    return { markdown, lost: [...new Set(lost)], originals };
+    return { markdown, lost: [...new Set(lost)], originals, retryPictures: pictures.retry };
   }
 
   /** Compares a block with what its Markdown turns back into. This catches losses the converter does not know about. */
@@ -260,27 +298,41 @@ export class Importer {
     });
   }
 
-  private async downloadPictures(page: Page, content: AdfNode[], folder: string): Promise<Map<string, string>> {
+  private async downloadPictures(page: Page, content: AdfNode[], folder: string): Promise<Pictures> {
     const wanted = new Set(findPictures(content));
-    if (wanted.size === 0) return new Map();
-    const saved = new Map<string, string>();
+    const saved: Pictures = { paths: new Map(), hashes: new Map(), retry: false };
+    if (wanted.size === 0) return saved;
     for (const { id, name, fileId } of await this.client.attachments(page.id)) {
       const extension = posix.extname(name).toLowerCase();
       if (!wanted.has(fileId) || !PICTURE_TYPES[extension]) continue;
       // The file id is in the name, so a new version of a picture is a new file.
-      const file = `assets/${fileName(posix.basename(name, posix.extname(name)))}-${fileName(fileId).slice(0, 8)}${extension}`;
+      const stem = `assets/${fileName(posix.basename(name, posix.extname(name)))}-${fileName(fileId).slice(0, 8)}`;
       try {
-        await this.store.addFile(posix.join(folder, file), await this.client.download(page.id, id));
-        saved.set(fileId, encodePath(file));
+        const bytes = await this.client.download(page.id, id);
+        const hash = pictureHash(bytes);
+        const file = await this.savePicture(folder, stem, extension, bytes, hash);
+        saved.paths.set(fileId, encodePath(file));
+        saved.hashes.set(posix.join(folder, file), hash);
       } catch (error: unknown) {
         // The text matters more. The missing picture is marked in the doc and reported as lost.
         if (!(error instanceof ConfluenceError)) throw error;
+        saved.retry = true;
       }
     }
     return saved;
   }
 
-  private remember(doc: Doc, page: Page, lost: string[], originals: Originals, diagrams: SavedDiagram[]): Promise<void> {
+  /** A local edit or a name collision keeps its file, even when the reader chooses Confluence's version in a conflict. */
+  private async savePicture(folder: string, stem: string, extension: string, bytes: Uint8Array, hash: string): Promise<string> {
+    for (const file of [stem + extension, `${stem}-${hash.slice(0, 12)}${extension}`]) {
+      const path = posix.join(folder, file);
+      await this.store.addFile(path, bytes);
+      if (pictureHash(await this.store.readFile(path)) === hash) return file;
+    }
+    throw new StoreError("exists", `"${stem + extension}" already has local edits. Move it aside before importing this picture.`);
+  }
+
+  private remember(doc: Doc, page: Page, { lost, originals, retryPictures }: Converted, diagrams: SavedDiagram[]): Promise<void> {
     const link: PageLink = {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -289,6 +341,7 @@ export class Importer {
       version: page.version,
       hash: doc.hash,
       isImported: true,
+      ...(retryPictures ? { retryPictures: true } : {}),
       ...(lost.length ? { lost } : {}),
       diagrams: this.located(diagrams),
     };

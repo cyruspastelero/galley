@@ -3,17 +3,19 @@ import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.
 import { isDrawioName } from "./drawio.js";
 import { fileName, fitsPath, shortened } from "./file-name.js";
 import { type PlannedPage, TOO_LONG } from "./import.js";
-import { keepStrays } from "./strays.js";
+import { deferredLinks, followRenames } from "./repair-links.js";
 import type { PageLinks } from "./links.js";
 import { folderOf, isEdited, type LinkedDoc, type MirrorDocs, originOf, Places, readDocs } from "./mirror-docs.js";
 import type { MirrorRecord, StoredConflict } from "./mirrors.js";
 import { moveDocs } from "./move-doc.js";
+import type { PullScope } from "./pull-scope.js";
 import type { SpaceNode } from "./space-tree.js";
 
 const MAX_ROUNDS = 5;
 
 export interface PlacedSpace {
   nodes: SpaceNode[];
+  previousPaths?: Record<string, string>;
   /** Pages to read: new ones, and those that changed in Confluence only. */
   wanted: PlannedPage[];
   /** Those of them that did not change, but were copied before Galley remembered the blocks of a page, or looked for its draw.io diagrams. */
@@ -38,6 +40,7 @@ export class Placement {
   private unplaced = new Set<string>();
   private result = nothing();
   private hasMoved = false;
+  private previousPaths: Map<string, string>;
 
   constructor(
     private readonly store: DocStore,
@@ -46,8 +49,10 @@ export class Placement {
     private readonly docsRoot: string,
     private readonly stale: ReadonlyMap<string, string>,
     private readonly check: () => void,
+    private readonly scope?: PullScope,
   ) {
     this.before = new Map(record.nodes.map((node) => [node.id, node]));
+    this.previousPaths = new Map(Object.entries(record.previousPaths ?? {}));
   }
 
   async run(space: readonly SpaceNode[]): Promise<PlacedSpace> {
@@ -62,6 +67,11 @@ export class Placement {
       await this.look();
       for (const node of space) {
         this.check();
+        if (this.scope && !this.scope.has(node.id)) {
+          const previous = this.before.get(node.id);
+          if (previous) this.result.nodes.push(previous);
+          continue;
+        }
         if (node.kind === "folder") await this.placeFolder(node);
         else if (this.docs.linked.has(node.id)) await this.placeDoc(node);
         else await this.placePage(node);
@@ -69,12 +79,23 @@ export class Placement {
       this.before = new Map(this.result.nodes.map((node) => [node.id, node]));
       if (!this.hasMoved) break;
     }
+    if (this.previousPaths.size) this.result.previousPaths = Object.fromEntries(this.previousPaths);
     return this.result;
   }
 
   private async look(): Promise<void> {
     this.docs = await readDocs(this.store, this.links, { ...this.record, nodes: [...this.before.values()] });
-    await keepStrays(this.links, this.docs.strayed);
+    const sameFolder = ({ from, to }: { from: string; to: string }) => !this.scope || (this.scope.includes(from) && this.scope.includes(to));
+    const here = this.scope ? this.docs.docs.filter(({ path }) => this.scope!.includes(path)) : this.docs.docs;
+    const strays = this.docs.strayed.filter(sameFolder);
+    const deferred = deferredLinks(this.scope?.folder ? undefined : Object.fromEntries(this.previousPaths), this.docs);
+    if (await followRenames(this.store, this.links, strays, here, deferred)) {
+      this.docs = await readDocs(this.store, this.links, this.record);
+    }
+    if (!this.scope?.folder) this.previousPaths.clear();
+    else for (const { from, link, isGuess } of strays) {
+      if (!isGuess && !link.isGuess && !from.startsWith(".galley/")) this.previousPaths.set(from, link.pageId);
+    }
     this.arrange();
   }
 
@@ -96,6 +117,9 @@ export class Placement {
     try {
       if (!isInPlace) folder = this.freeName(parent ?? "", name, node.id, []);
       if (!isInPlace && inside.length) await this.move(new Map(inside.map((path) => [path, folder + path.slice(current!.length)])));
+      if (node.kind === "folder" && folder && !inside.length && (!this.scope || this.scope.includes(folder + "/"))) {
+        await this.store.ensureFolder(folder);
+      }
     } catch (error: unknown) {
       if (!(error instanceof StoreError)) throw error;
       this.result.problems.push(`"${node.title}" was not ${current ? "moved" : "copied"}: ${error.message}`);
@@ -157,6 +181,10 @@ export class Placement {
     const reread = this.before.get(id)?.reread;
     this.result.nodes.push({ ...node, parentId: base, ...(reread === undefined ? {} : { reread }) });
     if (version <= doc.link.version) {
+      if (doc.link.retryPictures && version === doc.link.version && !isEdited(doc)) {
+        this.result.wanted.push({ id, title, path: doc.path, link: doc.link });
+        return;
+      }
       const lacksDiagrams = doc.link.isImported && !doc.link.diagrams && doc.link.lost?.some(isDrawioName);
       if (isEdited(doc) || (!lacksDiagrams && (doc.link.originals || reread === version))) return;
       this.result.rereads.add(id);
@@ -190,9 +218,18 @@ export class Placement {
 
   private async move(moved: ReadonlyMap<string, string>): Promise<void> {
     this.check();
+    for (const [from, to] of moved) {
+      await this.scope?.check(this.store, from);
+      await this.scope?.check(this.store, to);
+    }
     this.hasMoved = true;
     try {
-      await moveDocs(this.store, this.links, moved);
+      await moveDocs(this.store, this.links, moved, this.scope?.includes);
+      if (this.scope?.folder) {
+        for (const [id, doc] of this.docs.linked) {
+          if (moved.has(doc.path) && !doc.link.isGuess) this.previousPaths.set(doc.path, id);
+        }
+      }
     } finally {
       await this.look();
     }

@@ -5,28 +5,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { escapeHtml } from "../core/html.js";
 
-const LAUNCHER_LIFETIME_MS = 60_000;
-
 export interface Launcher {
   file: string;
   remove(): void;
 }
 
 /** Other accounts can read the arguments of every process. The browser is given a private file that leads to the link instead. */
-export async function writeLauncher(link: string): Promise<Launcher> {
-  const folder = await mkdtemp(join(tmpdir(), "galley-open-"));
+export async function writeLauncher(link: string, parent = tmpdir()): Promise<Launcher> {
+  const folder = await mkdtemp(join(parent, "galley-open-"));
   const file = join(folder, "open.html");
   const page = `<!doctype html><meta charset="utf-8"><title>Galley</title><meta http-equiv="refresh" content="0;url=${escapeHtml(link)}">`;
   await writeFile(file, page, { mode: 0o600 });
   return { file, remove: () => rmSync(folder, { recursive: true, force: true }) };
 }
 
-export async function openBrowser(link: string): Promise<void> {
-  const { file, remove } = await writeLauncher(link);
-  process.once("exit", remove);
-  setTimeout(remove, LAUNCHER_LIFETIME_MS).unref();
+export function openBrowser(file: string): void {
   const [command, args] =
     process.platform === "darwin" ? ["open", [file]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", file]] : ["xdg-open", [file]];
-  // The link is already printed, so a machine without a browser is not an error.
+  // The private file is also available by hand on machines without a browser.
   spawn(command as string, args as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
 }

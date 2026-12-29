@@ -22,16 +22,21 @@ const hasCode = (error: unknown, code: string): boolean => error instanceof Erro
  */
 export async function oneMoveAtATime<T>(work: () => Promise<T>): Promise<T> {
   if (isMoving.getStore()) return work();
-  const lock = join(configFolder(), "moves.lock");
-  await acquire(lock);
+  return withConfigLock("moves", () => isMoving.run(true, work));
+}
+
+/** Opening a folder and moving docs use independent locks with the same stale-process checks. */
+export async function withConfigLock<T>(name: "moves" | "open", work: () => Promise<T>): Promise<T> {
+  const lock = join(configFolder(), name + ".lock");
+  await acquire(lock, name);
   try {
-    return await isMoving.run(true, work);
+    return await work();
   } finally {
     await rm(lock, { force: true });
   }
 }
 
-async function acquire(lock: string): Promise<void> {
+async function acquire(lock: string, name: string): Promise<void> {
   await mkdir(configFolder(), { recursive: true, mode: 0o700 });
   const mine = JSON.stringify({ id: randomUUID(), pid: process.pid });
   for (const start = Date.now(); Date.now() - start < LONGEST_WAIT_MS; await sleep(WAIT_MS)) {
@@ -43,6 +48,7 @@ async function acquire(lock: string): Promise<void> {
     }
     if (await isLeftBehind(lock)) await clear(lock);
   }
+  if (name === "open") throw new StoreError("conflict", "Galley is still opening a folder. Try again in a minute.");
   throw new StoreError("conflict", "Another Galley is still moving docs. Nothing was moved. Try again in a minute.");
 }
 

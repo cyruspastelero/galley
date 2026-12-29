@@ -23,9 +23,9 @@ export class NoLinks extends PageLinks {
   }
 }
 
-/** `path` and `more` as a new name that no doc has yet. */
-async function freePath(store: DocStore, folder: string, name: string, own: readonly string[] = []): Promise<string> {
-  const docs = (await store.list()).map(({ path }) => path).filter((path) => !own.includes(path)).map(foldCase);
+/** Find a free document name and a free subtree for its children. */
+async function freePath(store: DocStore, folder: string, name: string, reserved: readonly string[] = []): Promise<string> {
+  const docs = (await store.list()).map(({ path }) => path).concat(reserved).map(foldCase);
   for (let count = 1; ; count += 1) {
     const base = posix.join(folder, count === 1 ? name : `${name}-${count}`);
     if (!docs.some((path) => path === foldCase(`${base}.md`) || path.startsWith(foldCase(`${base}/`)))) return `${base}.md`;
@@ -94,19 +94,18 @@ async function bringPictures(store: DocStore, path: string, mirror: string): Pro
   if (markdown !== doc.markdown) await store.save(path, markdown, doc.hash);
 }
 
-/** From My docs into the mirror, together with the docs under it. `under` is a doc or a folder there, or null for the top. */
-export async function addToMirror(store: DocStore, links: PageLinks, record: MirrorRecord, home: string | null, path: string, under: string | null): Promise<string> {
+/** From My docs into the mirror, together with the docs under it. The parent is a doc or a folder there, or null for the top. */
+export async function addToMirror(store: DocStore, links: PageLinks, record: MirrorRecord, path: string, parent: string | null, reserved: string[]): Promise<string> {
   if (path.startsWith(`${record.folder}/`)) throw new StoreError("invalid", `"${path}" is already in "${record.folder}".`);
   const doc = await store.read(path);
-  // Confluence puts a page without a parent under the home page, so that is where it goes here too.
-  const parent = under ?? home;
   let folder = record.folder;
   if (parent !== null) {
     if (!parent.startsWith(`${record.folder}/`) || parent.split("/").some((part) => part === "" || part.startsWith("."))) throw new StoreError("invalid", `"${parent}" is not in "${record.folder}".`);
     folder = folderOf(parent);
     if (parent.toLowerCase().endsWith(".md")) await store.read(parent);
   }
-  return (await moveByHand(store, links, path, await freePath(store, folder, nameOf(doc)))).path;
+  const target = await freePath(store, folder, nameOf(doc), reserved.map((item) => record.folder + "/" + item));
+  return (await moveByHand(store, links, path, target)).path;
 }
 
 /** Out of the mirror, as a doc of its own that is never published. `leftOut` counts the parts that only its page has. */

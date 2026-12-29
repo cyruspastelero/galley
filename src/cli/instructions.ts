@@ -11,6 +11,8 @@ const POINTER = `${MARK}
 ## Docs in this folder
 
 This folder is open in Galley. Run \`galley guide\` before you write, move or publish a doc here.
+Use \`galley where "Title" --json\` to find the doc or choose where to write it.
+When the reader asks for a local link, run \`galley link <file-or-folder> --json\` and give them its \`url\`.
 `;
 
 function hasCode(error: unknown, code: string): boolean {
@@ -41,7 +43,7 @@ export async function writeInstructions(folder: string): Promise<string[]> {
     return [`${resolve(file)} is a link, so it was left alone. Add this line to it yourself: Run "galley guide" before you write docs here.`];
   }
   const current = await readFile(file, "utf8");
-  if (current.includes("galley guide") || current.includes(MARK)) return [`${resolve(file)} already mentions Galley.`];
+  if (current === guide || current.includes("galley guide") || current.includes(MARK)) return [`${resolve(file)} already mentions Galley.`];
   await writeFile(file, `\n\n${POINTER}`, { flag: "a" });
   return [`Added a section about Galley to the end of ${resolve(file)}`];
 }

@@ -77,7 +77,9 @@ describe.each(ROUTES)("%s", (route, send) => {
   it.each(paths)("does not leave the folder of its own copy with %s", async (_, make) => {
     await symlink(open, join(other, "out"));
     await symlink(join(open, "nothing.md"), join(other, "out.md"));
-    await kit.put("mine.md", "# Mine\n");
+    // The app records this seed in history before the filesystem snapshot, instead of the watcher racing the request.
+    const created = await kit.ask("POST", "/api/doc", { path: "mine.md", markdown: "# Mine\n" });
+    expect(created.status).toBeLessThan(300);
     const before = await filesIn(open);
     // An absolute path or ".." that comes back to the same doc is refused too.
     await expectRefused(send, make(other.split("/").at(-1)!));

@@ -230,12 +230,27 @@ export class ConfluenceRoutes {
 
   async push(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const session = await this.require(siteIn(body));
-    const byPath = body["pictures"] ?? {};
-    if (typeof byPath !== "object") throw new HttpError(400, '"pictures" must be an object.');
-    const pictures = new Map(Object.entries(byPath).map(([path, drawn]) => [path, parsePictures(drawn)] as const));
+    const pictures = picturesByPath(body["pictures"]);
     const spaceId = typeof body["spaceId"] === "string" ? body["spaceId"] : "";
     const [approval, options] = [requireString(body, "approval"), { spaceId: spaceId || null, canDraw: true }];
     sendJson(response, 200, (await this.hasMirror()) ? await this.mirror.push(approval, options, pictures, session) : await session.pusher.apply(approval, options, pictures));
+  }
+
+  /** A bulk request must name its scope. It can never fall back to pushing the surrounding docs folder. */
+  async bulk(body: Record<string, unknown>, response: ServerResponse, apply: boolean): Promise<void> {
+    const fields = apply ? ["folder", "approval", "pictures"] : ["folder"];
+    if (Object.keys(body).some((key) => !fields.includes(key))) throw new HttpError(400, "Bulk sync only works in your personal space.");
+    const folder = body["folder"] === null ? null : requireString(body, "folder");
+    const record = await this.mirror.record();
+    if (!record?.isReady) throw new PublishError("no-mirror", "Copy your personal space before using Bulk sync.");
+    if (folder !== null && !folder.startsWith(record.folder + "/")) throw new HttpError(400, "Choose a folder in your personal space.");
+    const scope = folder === null ? null : folder.slice(record.folder.length + 1);
+    const options = { spaceId: record.spaceId, canDraw: true, scope };
+    const session = await this.require(record.site);
+    const answer = apply
+      ? await this.mirror.push(requireString(body, "approval"), options, picturesByPath(body["pictures"]), session)
+      : await this.mirror.plan(options, session);
+    sendJson(response, 200, answer);
   }
 
   /** The file has already moved, so a problem with its page link must not look like a failed move. */
@@ -299,6 +314,12 @@ function siteIn(body: Record<string, unknown>): string | null {
 function ignoreDamage(error: unknown): null {
   if (error instanceof PublishError && error.code === "damaged") return null;
   throw error;
+}
+
+function picturesByPath(value: unknown) {
+  const entries = value ?? {};
+  if (typeof entries !== "object" || Array.isArray(entries)) throw new HttpError(400, '"pictures" must be an object.');
+  return new Map(Object.entries(entries).map(([path, drawn]) => [path, parsePictures(drawn)] as const));
 }
 
 function parsePictures(value: unknown): Map<number, Uint8Array<ArrayBuffer>> {

@@ -61,14 +61,22 @@ export function buildDoc(path: string, markdown: string, modifiedAt: string): Do
 
 function docFrom(parsed: ParsedDoc, path: string, markdown: string, modifiedAt: string): Doc {
   const rendered = renderDoc(parsed, path, preview);
+  const summary = summaryOf(parsed, path, modifiedAt);
   const blocks = parsed.blocks
-    .map(({ key, line }, index) => ({ key, line, html: rendered.blocks[index] ?? "" }))
+    .map(({ key, line }, index) => {
+      const html = rendered.blocks[index] ?? "";
+      const targets = rendered.blockTargets[index];
+      return targets?.length ? { key: `${key}-${hashText(JSON.stringify(targets))}`, line, html, targets } : { key, line, html };
+    })
     .filter((block) => block.html);
+  if (summary.status !== null) {
+    blocks.unshift({ key: `status-${hashText(summary.status)}`, line: 1, html: preview.status("neutral", summary.status) });
+  }
   if (rendered.footnotes) {
     blocks.push({ key: `footnotes-${hashText(rendered.footnotes)}`, line: blocks.at(-1)?.line ?? 1, html: rendered.footnotes });
   }
   return {
-    ...summaryOf(parsed, path, modifiedAt),
+    ...summary,
     markdown,
     hash: hashText(markdown),
     blocks,

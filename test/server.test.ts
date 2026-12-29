@@ -42,6 +42,19 @@ function rawStatus(path: string, headers: Record<string, string>, method = "GET"
 }
 
 describe("docs", () => {
+  it("rejects a link when a different workspace takes the port", async () => {
+    const { workspace } = (await (await get("/api/state")).json()) as { workspace: string };
+    expect(workspace).toMatch(/^[0-9a-f]{24}$/);
+    const next = await startServer(base, 0);
+    try {
+      const wrong = await fetch(next.url + "/?workspace=" + workspace + "#/plans/a.md");
+      expect(wrong.status).toBe(409);
+      expect(await wrong.text()).toMatch(/folder/);
+    } finally {
+      await next.close();
+    }
+  });
+
   it("lists docs but not agent files or hidden folders", async () => {
     await writeFile(join(root, "AGENTS.md"), "# Rules");
     await mkdir(join(root, ".galley"));
@@ -71,6 +84,22 @@ describe("docs", () => {
     const { hash } = await readDoc("plans/a.md");
     const saves = ["one", "two"].map((markdown) => send("PUT", "/api/doc", { path: "plans/a.md", markdown, baseHash: hash }));
     expect((await Promise.all(saves)).map((response) => response.status).sort()).toEqual([200, 409]);
+  });
+
+  it("refuses an old tab's save when a different folder reuses the port and the same template", async () => {
+    const { path, hash, markdown } = await readDoc("plans/a.md");
+    const { root: here } = (await (await get("/api/state")).json()) as { root: string };
+    const save = (folder: string) =>
+      fetch(server.url + "/api/doc", {
+        method: "PUT",
+        headers: { "x-galley": key, "x-galley-root": encodeURIComponent(folder) },
+        body: JSON.stringify({ path, markdown: "Typed in another folder", baseHash: hash }),
+      });
+    const refused = await save(join(base, "other docs"));
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "wrong-root" });
+    expect((await readDoc(path)).markdown).toBe(markdown);
+    expect((await save(here)).status).toBe(200);
   });
 
   it("keeps the key of unchanged blocks when another block changes", async () => {

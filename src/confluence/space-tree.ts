@@ -1,3 +1,4 @@
+import type { SyncProgress } from "../core/progress.js";
 import type { ConfluenceClient, PlacedPage } from "./client.js";
 
 /** A page, or something else in the page tree that has pages under it. Those become plain folders here. */
@@ -25,11 +26,21 @@ type Placed = SpaceNode & Pick<PlacedPage, "position">;
  * Every page and folder of a space and what it is under, in Confluence's order, parents first. `known` are the nodes from
  * last time. When any request fails there is no answer at all, so half a list can never look like deleted pages.
  */
-export async function readSpace(client: ConfluenceClient, spaceId: string, homeId: string | null, known: ReadonlyMap<string, SpaceNode>): Promise<SpaceNode[]> {
-  const pages = await client.spacePages(spaceId);
+export async function readSpace(
+  client: ConfluenceClient,
+  spaceId: string,
+  homeId: string | null,
+  known: ReadonlyMap<string, SpaceNode>,
+  onProgress?: (value: SyncProgress) => void,
+): Promise<SpaceNode[]> {
+  const count = (phase: "listing" | "checking") => (completed: number) => onProgress?.({ phase, completed, total: 0, path: "" });
+  const pages = await client.spacePages(spaceId, count("listing"));
   const nodes = new Map(pages.map((page): [string, Placed] => [page.id, { ...toNode(page, "page", page.version), ...(page.changedAt ? { changedAt: page.changedAt } : {}) }]));
   // Folders are not in the list of pages. Those without any page can only be found from the home page down.
-  const others = new Map((homeId === null ? [] : await client.descendants(homeId)).filter(({ type }) => type !== "page").map((item) => [item.id, item]));
+  const checking = count("checking");
+  checking(0);
+  const contents = homeId === null ? [] : await client.descendants(homeId, checking);
+  const others = new Map(contents.filter(({ type }) => type !== "page").map((item) => [item.id, item]));
   for (const item of others.values()) if (item.type === "folder") nodes.set(item.id, toNode(item, "folder", 0));
   const parents = new Map(pages.flatMap(({ parentId, parentType }) => (parentId && parentType !== "page" ? [[parentId, parentType] as const] : [])));
   for (const { parentId, parentType } of others.values()) if (parentType !== "page" && parentId) parents.set(parentId, parentType);

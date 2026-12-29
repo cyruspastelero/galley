@@ -5,7 +5,13 @@ description: Use when asked to set up Galley on a folder that already has Markdo
 
 # Organizing docs with Galley
 
+When the reader gives you a Galley folder reference, limit the work to its `path`. If you only have a local folder ID,
+use `galley list "<localId>" --json` to inspect that branch. A Confluence page ID alone is a different identifier.
+
 Folders are the page tree. `payments.md` is the parent page of everything in `payments/`.
+When the parent is `payments/index.md`, children go beside it. For a new topic, run
+`galley where "Payments: Refund plan" --in <folder> --json` first. It shows an existing doc or suggests a path
+and relative links. If it returns `choose`, check the matches before writing. Never move existing docs to make a suggestion fit.
 
 ## A folder that already has files
 
@@ -21,13 +27,14 @@ Folders are the page tree. `payments.md` is the parent page of everything in `pa
 2. Move each doc with `galley move <from> <to>`. The docs in the folder of the same name go with it. Links to and from every
    moved doc, and its pictures, keep working.
 3. Don't use `mv` or `git mv`. They break links and pictures.
-4. Give a folder of docs a parent: `payments.md` beside `payments/`, with a title and a line on what is inside.
+4. For a new group of docs, put a parent like `payments.md` beside `payments/`. An existing Confluence folder already
+   has an ID. Put the docs directly inside it and skip the extra parent.
 5. Run `galley check` on what you touched and `galley list` once more. No doc should be missing.
 
 Merging or deleting docs loses text, so ask about each one.
 
-Nothing changes in Confluence until the folder is pushed. When the reader wants the pages rearranged there too, use the
-galley-publish skill.
+Moving files changes only the local copy. If the reader wants the same changes in their synced personal space,
+review the requested folder with `galley bulk-sync <folder> --json` and follow the galley-publish skill.
 
 ## Docs that are already in Confluence
 

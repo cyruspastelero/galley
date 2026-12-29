@@ -35,6 +35,8 @@ export interface MirrorRecord {
   /** The space as it was at the last sync. `parentId` is where both sides last agreed the page is. */
   nodes: SpaceNode[];
   conflicts: StoredConflict[];
+  /** Old address to page ID for links in files a folder-only sync had to leave alone. */
+  previousPaths?: Record<string, string>;
   running: SyncClaim | null;
 }
 interface SyncClaim extends Claim {
@@ -61,7 +63,9 @@ function hasCode(error: unknown, code: string): boolean {
 
 function isRecord(value: unknown): value is MirrorRecord {
   if (typeof value !== "object" || value === null) return false;
-  const { folder, site, accountId, spaceId, spaceKey, isSynced, nodes, conflicts } = value as Partial<Record<keyof MirrorRecord, unknown>>;
+  const { folder, site, accountId, spaceId, spaceKey, isSynced, nodes, conflicts, previousPaths } = value as Partial<Record<keyof MirrorRecord, unknown>>;
+  if (previousPaths !== undefined && (typeof previousPaths !== "object" || previousPaths === null || Array.isArray(previousPaths)
+    || Object.values(previousPaths).some((id) => typeof id !== "string"))) return false;
   const areText = [folder, site, accountId, spaceId, spaceKey].every((item) => typeof item === "string" && item !== "");
   return areText && /^[\w-]+$/.test(String(folder)) && typeof isSynced === "boolean" && Array.isArray(nodes) && Array.isArray(conflicts);
 }
