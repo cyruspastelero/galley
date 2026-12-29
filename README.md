@@ -119,10 +119,10 @@ This is the sample plan after one paste into Atlassian's editor:
 ## Get started
 
 Use [Node](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-The download below installs the published release. For the latest changes on this branch, use the source build.
+Install Galley 0.4.0 from the GitHub release.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.3.0/galley-docs-0.3.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.4.0/galley-docs-0.4.0.tgz
 galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```

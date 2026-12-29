@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -7,6 +8,13 @@ import { compiled } from "./build-once.js";
 const manifest = readFileSync("package.json", "utf8");
 const pkg = JSON.parse(manifest);
 const require = createRequire(import.meta.url);
+
+it("the installed command and the README download use the package version", () => {
+  const version = execFileSync(process.execPath, [compiled("cli/main.js"), "--version"], { encoding: "utf8" }).trim();
+  expect(version).toBe(pkg.version);
+  const download = "/releases/download/v" + pkg.version + "/" + pkg.name + "-" + pkg.version + ".tgz";
+  expect(readFileSync("README.md", "utf8")).toContain(download);
+});
 
 it("states each project link once and supports the Node versions required by the HTML converter", () => {
   for (const field of ["repository", "bugs", "homepage"]) expect(manifest.match(new RegExp(`"${field}"\\s*:`, "g"))).toHaveLength(1);
