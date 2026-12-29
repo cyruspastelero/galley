@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Block, Doc, DocVersion } from "../src/core/types.js";
+import { History } from "../src/server/history.js";
 import { keyOf } from "./key-of.js";
 import { kinds, type Kit, openKit } from "./mirror-kit.js";
 
@@ -17,9 +18,12 @@ const PAGE = "confluence/overview/plans/refunds.md";
 it("notes what is there when the app opens, and each change on disk", async () => {
   await kit.put("a.md", "# A\n\nfirst agent\n");
   await kit.reopen();
-  await vi.waitFor(async () => expect(await readFile(join(kit.root, ".galley/history/.gitignore"), "utf8")).toBe("*\n"));
+  // Reading the API would itself save a version. Wait for the startup scan to finish its write.
+  const history = new History(kit.root);
+  await vi.waitFor(async () => expect(await history.versions(join(kit.root, "a.md"))).toHaveLength(1), { timeout: 10_000 });
+  expect(await readFile(join(kit.root, ".galley/history/.gitignore"), "utf8")).toBe("*\n");
   await kit.put("a.md", "# A\n\nsecond agent\n");
-  await vi.waitFor(async () => expect(await what("a.md")).toEqual(["Changed on disk", "First seen by Galley"]));
+  await vi.waitFor(async () => expect(await what("a.md")).toEqual(["Changed on disk", "First seen by Galley"]), { timeout: 10_000 });
 });
 
 it("shows a version with the blocks of the one before", async () => {

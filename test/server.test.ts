@@ -57,7 +57,7 @@ describe("docs", () => {
 
   it("lists docs but not agent files or hidden folders", async () => {
     await writeFile(join(root, "AGENTS.md"), "# Rules");
-    await mkdir(join(root, ".galley"));
+    await mkdir(join(root, ".galley"), { recursive: true });
     await writeFile(join(root, ".galley/x.md"), "# Hidden");
     const { docs } = (await (await get("/api/tree")).json()) as { docs: Doc[] };
     expect(docs.map(({ path, title }) => [path, title])).toEqual([["plans/a.md", "Alpha"]]);
