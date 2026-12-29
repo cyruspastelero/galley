@@ -19,6 +19,21 @@ then pastes it into Confluence, where the blocks below become native Confluence 
    \`linkFromParent\` as relative Markdown destinations. Only change the parent, move docs or publish if asked.
    In an existing Confluence folder, put the new docs directly inside it. A plain directory alone creates no page.
 
+## Live edits
+
+Report your own work so the reader can follow it in Galley. Start after the file exists and before editing its text.
+
+1. Run \`galley live start <file.md> --agent "Codex" --line 18 --json\`. Use your own short agent name and the actual
+   Markdown line, counting from 1 including frontmatter. Omit \`--line\` when working on the whole doc. Keep the returned
+   \`id\` private. Start a separate report for each doc you edit.
+2. Run \`galley live update <id> --line 24 --json\` as you move. If still working in the same place, renew without
+   \`--line\` about once a minute. Reports expire after two minutes. Start again if yours expired.
+3. Run \`galley live finish <id> --json\` when done, cancelled or interrupted. Finish before moving a file and start a
+   new report at its new path if you continue editing.
+
+If reporting fails, continue the task and tell the reader. These reports never lock a file or prove who saved it.
+Keep checking history when others may be writing. Don't start a server for reporting.
+
 ## Rules
 
 - One topic per file, in kebab-case, ending in \`.md\`. Group related files in folders: \`payments/refund-plan.md\`.

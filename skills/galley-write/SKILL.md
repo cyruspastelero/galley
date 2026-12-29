@@ -16,7 +16,8 @@ reads it there and decides when it is published.
    For `edit`, read that file. For `choose`, inspect `choices` and ask if several still fit. For `create`, check
    `galley list <folder> --json` for the topic under another title. Stop if the result conflicts with the reader's path.
 3. **Learn the format.** Run `galley guide` once per session. It lists the blocks that become Confluence panels, statuses,
-   decisions and tasks.
+   decisions and tasks. Follow **Live edits** there for each document you edit. Start after the file exists, update
+   your line as you work and finish your report even if you stop early.
 4. **Write it.** For a new runbook, guide, plan or overview, use the galley-template skill. For other new docs use
    `galley new <file.md> --title "<title>"`. If the name is taken, rerun `galley where`. Use `linkToParent` as a relative
    Markdown destination where helpful. Only change the parent or move docs when asked.

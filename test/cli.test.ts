@@ -34,6 +34,20 @@ it("sets up a folder that both kinds of agent instructions find", async () => {
   expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe(first);
 });
 
+it("teaches agents to start, renew and end their own live reports", async () => {
+  await galley("init", ".");
+  const instructions = await readFile(join(root, "AGENTS.md"), "utf8");
+  expect((await galley("guide")).out.trim()).toBe(instructions.trim());
+  for (const command of ["live start", "live update", "live finish"]) {
+    expect(instructions).toContain("galley " + command);
+  }
+  for (const skill of ["galley-write", "galley-organize"]) {
+    const text = await readFile(join(root, ".agents/skills", skill, "SKILL.md"), "utf8");
+    expect(text).toContain("galley guide");
+    expect(text).toContain("Live edits");
+  }
+});
+
 it("lets an agent use a copied folder ID to list and place docs without opening the app", async () => {
   const folder = join(root, "Team #2");
   await mkdir(folder);
@@ -73,6 +87,7 @@ it("adds a pointer to instructions that are already there, once, and keeps every
   expect(first.startsWith("# Mine\n\nBe kind.")).toBe(true);
   expect(first).toContain("galley guide");
   expect(first).toContain("galley where");
+  expect(first).toContain("Live edits");
   await galley("init", ".");
   expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe(first);
 });

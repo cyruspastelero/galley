@@ -12,6 +12,7 @@ const POINTER = `${MARK}
 
 This folder is open in Galley. Run \`galley guide\` before you write, move or publish a doc here.
 Use \`galley where "Title" --json\` to find the doc or choose where to write it.
+Follow **Live edits** in \`galley guide\` to report your name, document and current line while editing.
 When the reader asks for a local link, run \`galley link <file-or-folder> --json\` and give them its \`url\`.
 `;
 

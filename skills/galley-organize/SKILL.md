@@ -13,6 +13,9 @@ When the parent is `payments/index.md`, children go beside it. For a new topic, 
 `galley where "Payments: Refund plan" --in <folder> --json` first. It shows an existing doc or suggests a path
 and relative links. If it returns `choose`, check the matches before writing. Never move existing docs to make a suggestion fit.
 
+When editing a document, follow **Live edits** in `galley guide`. Finish your report before moving the file.
+If you continue editing, start a new report at its new path.
+
 ## A folder that already has files
 
 1. Run `galley init <folder>`. It adds instructions for agents and changes none of the docs. An existing `AGENTS.md` keeps

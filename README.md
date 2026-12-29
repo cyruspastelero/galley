@@ -41,6 +41,17 @@ marked, and publish the ones that are ready. Your own account creates the page, 
 4. **You publish or copy.** Publishing creates the page, and publishing again updates it. Or copy the doc and paste it
    into a page you already have open.
 
+### Follow an agent’s edits
+
+[Watch the Live edits demo](https://github.com/cyruspastelero/galley/releases/download/v0.5.0/galley-live-edits.mp4)
+
+Open **Live edits** above **Go to** in the sidebar. Choose an agent to open its document at the reported line.
+The green marker moves as the agent reports its position. Choose the agent again to jump there. You can keep
+reading elsewhere while the agent works.
+
+You see saved text. Agents report their own names and positions. **Changed on disk** lists recent saves
+without guessing who made them. A blue mark in the margin shows what changed.
+
 ### See what the agent changed
 
 Press <kbd>n</kbd> and <kbd>p</kbd> to move between changes. If you were typing while the agent saved the same file,
@@ -344,6 +355,23 @@ the text to put back.
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 
+**Live edits** works with agents that follow `galley guide`. After upgrading, save your drafts, restart Galley
+once and run `galley init <docs-folder>` to add instructions to an existing folder. Galley preserves customized
+skills. If your agent already has its own instructions, ask it to follow the **Live edits** section of `galley guide`.
+
+An agent runs these commands as it works. It uses its own name, the line in the Markdown file and the
+`id` from the first command.
+
+```sh
+galley live start plans/export-queue.md --agent "Codex" --line 18 --json
+galley live update <id> --line 24 --json
+galley live finish <id> --json
+```
+
+The file must exist. Omit `--line` on start to report only the document. Update without a line to keep the
+same position. Each report expires two minutes after the last update. Reporting works locally and never opens
+another Galley instance.
+
 `galley where "Payments refund plan" --in ~/docs --json` helps an agent find an existing document or choose a folder
 and relative links for a new one. It lists choices when the title is ambiguous. It stays in My docs unless you ask
 for your synced personal space with `--mine`. Pass the folder path from **Copy for agent** to `--in` to search just that branch.
@@ -407,6 +435,9 @@ template doesn't get published by accident.
 | `galley init [folder]` | Set up a new or existing folder for agents |
 | `galley where "Title" --in docs` | Find the document or suggest where to write it |
 | `galley link <file-or-folder>` | Get the local Galley link from the running app |
+| `galley live start <file> --agent <name> [--line N]` | Report where an agent is working |
+| `galley live update <id> [--line N]` | Renew the report or change its line |
+| `galley live finish <id>` | End the report |
 | `galley skills` | Install the agent skills for every project |
 | `galley new plan.md --template plan` | Create a doc from a template. `system` and `project` also make the pages under it |
 | `galley check plan.md` | List what will not survive a paste, with line numbers |
@@ -440,8 +471,8 @@ template doesn't get published by accident.
   never hidden ones such as `.env`.
 - Replacing a page that Galley didn't write last needs your yes, for that exact version. If the page changes first, Galley
   asks again. On the command line an agent could give that yes itself, so its instructions tell it to ask you first.
-- Deleting a doc moves it to `.galley/trash` in the same folder. In Confluence, Galley only deletes pages you created in your
-  personal space.
+- Deleting a doc moves it to `.galley/trash` in the same folder. Replacing another creator’s page in your
+  personal space requires [separate approval](#take-other-names-off-a-page).
 - Old versions are in `.galley/history` in your docs folder, also of docs you deleted. They are never synced, published or
   added to git. Delete that folder to forget them.
 
