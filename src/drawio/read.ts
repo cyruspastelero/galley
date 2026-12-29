@@ -14,6 +14,9 @@ const MOST_PLACED = 3000;
 /** How far below a picture its name can be. */
 const CAPTION_GAP = 30;
 
+/** Only a command reads these files, so nothing else waits for it. A slow computer needs seconds for the first label alone. */
+const LIMIT_MS = 15_000;
+
 /** What every page of a draw.io file says. A page that cannot be read is empty, and says why in `problems`. */
 export function readDrawio(bytes: Uint8Array): DrawioPage[] {
   const read = withinLimit(() => {
@@ -24,7 +27,7 @@ export function readDrawio(bytes: Uint8Array): DrawioPage[] {
       left = Math.max(0, left - (source.root?.children.length ?? 0));
       return page;
     });
-  });
+  }, LIMIT_MS);
   if (!read) throw new DrawioError("It takes too long to read.");
   return read.value;
 }

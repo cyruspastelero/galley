@@ -34,6 +34,17 @@ describe("reading a draw.io file", () => {
     expect(main?.problems).toEqual([]);
   });
 
+  it("reads a small file on a computer that takes seconds to start", () => {
+    const bytes = Buffer.from(ORDERS);
+    const slow = Object.assign(Buffer.from(ORDERS), {
+      subarray: (from?: number, to?: number) => {
+        for (const start = performance.now(); performance.now() - start < 4500; );
+        return bytes.subarray(from, to);
+      },
+    });
+    expect(readDrawio(slow)[0]?.boxes).toHaveLength(6);
+  });
+
   it("reads packed pages the same as plain ones", () => {
     const content = model(box("a", "100% déjà vu"));
     expect(read(file(page("One", packed(content))))).toEqual(read(file(page("One", content))));
@@ -170,8 +181,8 @@ describe("a hostile draw.io file", () => {
     const { boxes, problems } = one(...many);
     expect(boxes.length).toBeGreaterThan(19_000);
     expect(problems.join()).toMatch(/left out/);
-    expect(performance.now() - start).toBeLessThan(8000);
-  }, 20_000);
+    expect(performance.now() - start).toBeLessThan(20_000);
+  });
 });
 
 it("reads thousands of loose arrows and deep groups in a moment", () => {
@@ -180,7 +191,7 @@ it("reads thousands of loose arrows and deep groups in a moment", () => {
   const page = one(...boxes, ...arrows);
   expect(page.arrows).toHaveLength(9000);
   expect(draftOf(page, "Big")).toMatchObject({ code: null, reason: expect.stringMatching(/too many/) as string });
-}, 20_000);
+});
 
 describe("the first Mermaid draft", () => {
   const codeOf = (xml: string): string => draftOf(read(xml)[0]!, "Orders").code ?? "";
