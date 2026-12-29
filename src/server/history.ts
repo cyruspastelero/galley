@@ -3,7 +3,7 @@ import { lstat, lutimes } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { DocVersion, Fate, Writer } from "../core/types.js";
 import { DOC_FOLDER, isPrivate, isReallyIn, makeFolder, namesIn, readFrom, realFolder, remove, TEMPORARY_FILE, TEXT_FILE, VERSION_FILE, writeWhole } from "./history-files.js";
-import { isDocPath } from "./store.js";
+import { foldCase, isDocPath, isSameFile } from "./store.js";
 import { drop, type Entry, thin } from "./history-limits.js";
 
 const TIDY_EVERY_MS = 24 * 60 * 60_000;
@@ -30,7 +30,11 @@ const WORDS: Record<Writer | Fate, string> = {
 const FATES: ReadonlySet<string> = new Set<Fate>(["moved", "left", "trashed", "deleted"]);
 const isOver = ({ by }: Entry): boolean => by !== "moved" && FATES.has(by);
 
-interface Kept extends Entry {
+interface Stored extends Entry {
+  path: string;
+}
+
+interface Kept extends Stored {
   /** The folder whose history holds it. */
   home: string;
 }
@@ -38,7 +42,22 @@ interface Kept extends Entry {
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const slashed = (path: string): string => path.split(sep).join("/");
 /** Disks that ignore case know a doc by several names. */
-const folderFor = (path: string): string => sha(path.normalize("NFKC").toUpperCase().toLowerCase()).slice(0, 32);
+const folderFor = (path: string): string => sha(foldCase(path)).slice(0, 32);
+
+/** The folded folder is an index. Only the disk can tell if another spelling names the same file. */
+function belongsTo(home: string, file: string) {
+  const path = slashed(relative(home, file));
+  const aliases = new Map<string, boolean>();
+  return async (other: string): Promise<boolean> => {
+    if (path === other) return true;
+    const known = aliases.get(other);
+    if (known !== undefined) return known;
+    const candidate = join(home, ...other.split("/"));
+    const same = foldCase(path) === foldCase(other) && await isReallyIn(home, candidate) && await isSameFile(file, candidate);
+    aliases.set(other, same);
+    return same;
+  };
+}
 
 let last = 0;
 /** Sorts by time, also for two versions in the same instant. */
@@ -51,7 +70,7 @@ function newId(): string {
  * A version as it is in its file, or null. The docs folder can come from somebody else, so nothing in it is taken as it is:
  * the time comes from the name of the file, and every other field must be what Galley could have written.
  */
-function parseEntry(id: string, text: string | null): Entry | null {
+function parseEntry(id: string, text: string | null): Stored | null {
   let data: unknown = null;
   try {
     data = JSON.parse(text ?? "null");
@@ -60,12 +79,13 @@ function parseEntry(id: string, text: string | null): Entry | null {
   }
   if (typeof data !== "object" || data === null) return null;
   const time = parseInt(id.slice(0, TIME_LENGTH), 36);
-  const { by, hash, size, other, held } = data as Partial<Record<keyof Entry, unknown>>;
+  const { path, by, hash, size, other, held } = data as Partial<Record<keyof Stored, unknown>>;
+  if (typeof path !== "string" || !isDocPath(path) || path.includes("\0") || path.split("/").some((part) => !part || part.includes(sep))) return null;
   if (time > Date.now() + AHEAD_MS || typeof by !== "string" || !Object.hasOwn(WORDS, by)) return null;
   if (typeof hash !== "string" || !HASH.test(hash) || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) return null;
   // Only a doc path from this folder down. Whether it also leads there is looked at before it is followed.
   const isPath = typeof other === "string" && isDocPath(other) && !/[\p{Cc}\\]/u.test(other) && other.split("/").every((part) => part !== "");
-  return { id, time, by: by as Entry["by"], hash, size, ...(isPath ? { other } : {}), ...(held === true ? { held } : {}) };
+  return { id, time, path, by: by as Entry["by"], hash, size, ...(isPath ? { other } : {}), ...(held === true ? { held } : {}) };
 }
 
 const told = new Set<string>();
@@ -95,7 +115,7 @@ export class History {
   /** Told once why old versions cannot be kept. */
   onProblem: (message: string) => void = tellOnce;
   problem: string | null = null;
-  private readonly known = new Map<string, Map<string, Entry | null>>();
+  private readonly known = new Map<string, Map<string, Stored | null>>();
   /** The text that this process saw last, so a command that reads a doc three times looks here once. */
   private readonly lastSeen = new Map<string, string>();
   private readonly tidied = new Map<string, number>();
@@ -148,7 +168,7 @@ export class History {
       if (!(await this.homes(from)).includes(home)) home = this.base;
       const [source, target] = [from, to].map((file) => slashed(relative(home, file))) as [string, string];
       const id = await this.add(to, markdown, "moved", source, home);
-      if (folderFor(source) !== folderFor(target)) await this.add(from, markdown, "left", target, home);
+      if (!(await belongsTo(home, to)(source))) await this.add(from, markdown, "left", target, home);
       return id;
     });
   }
@@ -196,12 +216,19 @@ export class History {
 
   /** Drops what is over the limits, and texts that nothing needs any more. */
   async tidy(home: string): Promise<void> {
-    const all = new Map<string, Entry[]>();
+    const all = new Map<string, Stored[]>();
+    const documents = new Map<string, Stored[]>();
     for (const doc of await namesIn(DOC_FOLDER, home, "docs")) {
-      all.set(doc, await this.entriesIn(home, doc));
+      const entries = await this.entriesIn(home, doc);
+      all.set(doc, entries);
+      for (const entry of entries) {
+        const versions = documents.get(entry.path) ?? [];
+        versions.push(entry);
+        documents.set(entry.path, versions);
+      }
       for (const name of await namesIn(TEMPORARY_FILE, home, "docs", doc)) await remove(name, home, ["docs", doc], true);
     }
-    const over = new Set(drop([...all.values()], Date.now()));
+    const over = new Set(drop([...documents.values()], Date.now()));
     const used = new Set<string>();
     for (const [doc, entries] of all) {
       for (const entry of entries) {
@@ -241,7 +268,10 @@ export class History {
     const doc = folderFor(path);
     const folder = await makeFolder(home, "docs", doc);
     await writeWhole(join(folder, `${id}.json`), JSON.stringify({ path, ...entry }));
-    if (entry.by === "edited") for (const { id: old } of thin(await this.entriesIn(home, doc), Date.now())) await remove(`${old}.json`, home, ["docs", doc]);
+    if (entry.by === "edited") {
+      const versions = (await this.entriesIn(home, doc)).filter((one) => one.path === path);
+      for (const { id: old } of thin(versions, Date.now())) await remove(`${old}.json`, home, ["docs", doc]);
+    }
     await this.tidyDaily(home);
     return id;
   }
@@ -279,7 +309,14 @@ export class History {
 
   /** Under this path only, oldest first. */
   private async entries(file: string): Promise<Kept[]> {
-    const found = await Promise.all((await this.homes(file)).map(async (home) => (await this.entriesIn(home, folderFor(slashed(relative(home, file))))).map((entry) => ({ ...entry, home }))));
+    const found = await Promise.all((await this.homes(file)).map(async (home) => {
+      const matches = belongsTo(home, file);
+      const kept: Kept[] = [];
+      for (const entry of await this.entriesIn(home, folderFor(slashed(relative(home, file))))) {
+        if (await matches(entry.path)) kept.push({ ...entry, home });
+      }
+      return kept;
+    }));
     return found.flat().sort(byId);
   }
 
@@ -288,10 +325,11 @@ export class History {
     let last: Kept | null = null;
     for (const home of await this.homes(file)) {
       const doc = folderFor(slashed(relative(home, file)));
+      const matches = belongsTo(home, file);
       for (const id of (await idsIn(home, doc)).reverse()) {
         if (last && last.id > id) break;
         const entry = parseEntry(id, await readFrom(`${id}.json`, home, "docs", doc));
-        if (!entry) continue;
+        if (!entry || !(await matches(entry.path))) continue;
         last = { ...entry, home };
         break;
       }
@@ -299,10 +337,10 @@ export class History {
     return last;
   }
 
-  private async entriesIn(home: string, doc: string): Promise<Entry[]> {
+  private async entriesIn(home: string, doc: string): Promise<Stored[]> {
     const folder = join(home, doc);
-        const before = this.known.get(folder);
-    const now = new Map<string, Entry | null>();
+    const before = this.known.get(folder);
+    const now = new Map<string, Stored | null>();
     for (const id of await idsIn(home, doc)) now.set(id, before?.get(id) ?? parseEntry(id, await readFrom(`${id}.json`, home, "docs", doc)));
     this.known.set(folder, now);
     return [...now.values()].filter((entry) => entry !== null);

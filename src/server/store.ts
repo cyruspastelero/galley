@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type Dirent } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { buildDoc, summarize } from "../core/document.js";
@@ -8,6 +8,7 @@ import type { Doc, DocSummary, DocVersion, SearchResult, Writer } from "../core/
 import { History } from "./history.js";
 
 export type StoreErrorCode = "invalid" | "missing" | "exists" | "conflict" | "unreadable";
+type IncludeEntry = (path: string, entry: Dirent) => boolean;
 
 export class StoreError extends Error {
   constructor(
@@ -64,7 +65,7 @@ async function readStart(handle: FileHandle, limit: number): Promise<Buffer<Arra
   return buffer.subarray(0, length);
 }
 
-async function isSameFile(a: string, b: string): Promise<boolean> {
+export async function isSameFile(a: string, b: string): Promise<boolean> {
   const [first, second] = await Promise.all([a, b].map((file) => lstat(file).catch(() => null)));
   return !!first && !!second && first.ino === second.ino && first.dev === second.dev;
 }
@@ -97,13 +98,23 @@ export class DocStore {
     return new DocStore(root, this.history, this.notesReads, this.queue);
   }
 
+  /** Empty Confluence folders need a real path before a person can share it with an agent. */
+  ensureFolder(path: string): Promise<void> {
+    return this.exclusive(async () => {
+      const target = await this.locate(path);
+      if (target !== join(this.root, path)) throw new StoreError("invalid", `"${path}" leads through a folder link.`);
+      if (await this.isGone(path)) await mkdir(target, { recursive: true });
+      await this.within(path); // Refuse a file or link at the last component too.
+    });
+  }
+
   async list(): Promise<DocSummary[]> {
     return (await this.listHashed()).map(({ hash: _, ...summary }) => summary);
   }
 
-  /** With the hash of each text. Empty for one that cannot be read. */
-  async listHashed(): Promise<(DocSummary & { hash: string })[]> {
-    const paths = await this.walk("");
+  /** Empty hash for a doc that cannot be read. Excluded folders are skipped before reading their contents. */
+  async listHashed(include?: IncludeEntry): Promise<(DocSummary & { hash: string })[]> {
+    const paths = await this.walk("", include);
     const docs = await Promise.all(paths.map((path) => this.summary(path)));
     return docs.filter((doc) => doc !== null).sort((a, b) => a.path.localeCompare(b.path));
   }
@@ -143,7 +154,7 @@ export class DocStore {
   addFile(path: string, content: Uint8Array): Promise<void> {
     return this.exclusive(async () => {
       const file = await this.resolve(path);
-      await this.assertInside(file);
+      if (await this.locate(path) !== file) throw new StoreError("invalid", `"${path}" would save a picture through a folder link.`);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, content, { flag: "wx" }).catch((error: unknown) => {
         if (!hasCode(error, "EEXIST")) throw error;
@@ -158,7 +169,10 @@ export class DocStore {
       await this.history.seen(file, before);
       await this.swap(file, path, markdown, baseHash);
       if (markdown !== before) await this.history.note(file, markdown, by);
-      return this.read(path);
+      // A writer can replace the saved file before we read it back. Its hash must not become the base of more typing.
+      const saved = await this.read(path);
+      if (saved.markdown !== markdown) throw new StoreError("conflict", "The file changed on disk during the save.", saved);
+      return saved;
     });
   }
 
@@ -394,13 +408,14 @@ export class DocStore {
     return result;
   }
 
-  private async walk(folder: string): Promise<string[]> {
+  private async walk(folder: string, include?: IncludeEntry): Promise<string[]> {
     const entries = await readdir(join(this.root, folder), { withFileTypes: true });
     const found = await Promise.all(
       entries.map(async (entry) => {
         const path = folder ? `${folder}/${entry.name}` : entry.name;
         if (entry.name.startsWith(".") || entry.name === "node_modules") return [];
-        if (entry.isDirectory()) return this.walk(path);
+        if (include && !include(path, entry)) return [];
+        if (entry.isDirectory()) return this.walk(path, include);
         return (entry.isFile() || entry.isSymbolicLink()) && isDocPath(path) ? [path] : [];
       }),
     );

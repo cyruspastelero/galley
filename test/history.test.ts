@@ -38,6 +38,24 @@ describe("what is kept", () => {
     expect(await told("a.md")).toEqual(["found: one", "edited: two"]);
   });
 
+  it("reports a conflict when another writer changes the file while Galley records the save", async () => {
+    await put("a.md", "one");
+    const note = store.history.note.bind(store.history);
+    const change = vi.spyOn(store.history, "note").mockImplementationOnce(async (...args) => {
+      await put("a.md", "an agent wrote this");
+      return note(...args);
+    });
+    try {
+      await expect(store.save("a.md", "my typing", hashText("one"), "edited")).rejects.toMatchObject({
+        code: "conflict", current: { markdown: "an agent wrote this" },
+      });
+      expect(await readFile(join(root, "a.md"), "utf8")).toBe("an agent wrote this");
+      expect(await told("a.md")).toContain("edited: my typing");
+    } finally {
+      change.mockRestore();
+    }
+  });
+
   it("keeps what an agent wrote over another agent's text", async () => {
     for (const text of ["first agent", "second agent", "first agent again"]) {
       await put("a.md", text);
@@ -51,6 +69,40 @@ describe("what is kept", () => {
     for (const path of ["a.md", "b.md", "a.md"]) await store.noteDisk(path);
     expect(await texts()).toHaveLength(1);
     expect(await told("a.md")).toEqual(["found: same"]);
+  });
+
+  it("keeps versions and restores separate for different files with lookalike names", async () => {
+    const first = "plan.md";
+    const second = "ｐｌａｎ.md";
+    await put(first, "one");
+    await put(second, "two");
+    await store.noteDisk(first);
+    await store.noteDisk(second);
+    const [other] = await store.versions(second);
+    expect(await told(first)).toEqual(["found: one"]);
+    expect(await told(second)).toEqual(["found: two"]);
+    await expect(store.version(first, other!.id)).rejects.toMatchObject({ code: "missing" });
+    await expect(store.restore(first, other!.id, hashText("one"))).rejects.toMatchObject({ code: "missing" });
+    expect(await readFile(join(root, first), "utf8")).toBe("one");
+  });
+
+  it("shares history across letter case only on disks that share the file", async () => {
+    await put("Plan.md", "one");
+    await store.noteDisk("Plan.md");
+    const alias = await store.isSame("plan.md", "Plan.md");
+    await put("plan.md", "two");
+    await store.noteDisk("plan.md");
+    expect(await told("Plan.md")).toEqual(alias ? ["found: one", "disk: two"] : ["found: one"]);
+    expect(await told("plan.md")).toEqual(alias ? ["found: one", "disk: two"] : ["found: two"]);
+  });
+
+  it("follows a rename to a lookalike path without following the old name when reused", async () => {
+    await put("plan.md", "one");
+    await store.rename("plan.md", "ｐｌａｎ.md");
+    await put("plan.md", "two");
+    await store.noteDisk("plan.md");
+    expect(await told("ｐｌａｎ.md")).toEqual(["found: one", "moved: one"]);
+    expect(await told("plan.md")).toEqual(["found: one", "left: one", "disk: two"]);
   });
 
   it("says who wrote it when another process saw the change on disk first", async () => {
@@ -243,6 +295,19 @@ describe("limits", () => {
     expect(drop([old], now).map(({ time }) => time)).toEqual([0, 1, 2, 3, 4]);
     const large = Array.from({ length: LIMITS.newest + 5 }, (_, index) => entry(now - LIMITS.recent - 1000 + index, "disk", Math.floor(LIMITS.size / (LIMITS.newest + 2))));
     expect(drop([large], now)).toHaveLength(3);
+  });
+
+  it("keeps the newest versions of both lookalike files when tidying", async () => {
+    await put("plan.md", "first");
+    await store.noteDisk("plan.md");
+    for (let i = 0; i < LIMITS.newest; i++) {
+      await put("ｐｌａｎ.md", String(i));
+      await store.noteDisk("ｐｌａｎ.md");
+    }
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + LIMITS.age + MINUTE);
+    await store.history.tidy(root);
+    expect(await told("plan.md")).toEqual(["found: first"]);
   });
 
   it("deletes a text once no version needs it, but not one that was just written", async () => {
