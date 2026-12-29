@@ -69,6 +69,10 @@ export interface PageProperty {
   value: unknown;
   version: number;
 }
+export interface ClassificationLevel {
+  id: string;
+  name: string;
+}
 export interface Label {
   prefix: string;
   name: string;
@@ -499,10 +503,11 @@ export class ConfluenceClient {
     return (await this.list(path, true)).map((item) => ({ id: text(item, "id"), version: versionOf(item) }));
   }
 
-  /** Id of the data classification of a page. Null when it has none, or the site does not use them. */
-  async classification(pageId: string): Promise<string | null> {
+  /** The data classification of a page. Null when it has none, or the site does not use them. */
+  async classification(pageId: string): Promise<ClassificationLevel | null> {
     try {
-      return text(await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`), "id");
+      const level = await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`);
+      return { id: text(level, "id"), name: text(level, "name") };
     } catch (error: unknown) {
       if (error instanceof ConfluenceError && error.status === 404) return null;
       throw error;

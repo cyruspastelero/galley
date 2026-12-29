@@ -213,7 +213,7 @@ export async function startFakeConfluence() {
     if (path.endsWith("/classification-level")) {
       if (request.method === "PUT") levels.set(id, (JSON.parse(raw) as { id: string }).id);
       if (request.method === "PUT") return void response.writeHead(204).end();
-      return levels.has(id) ? send(200, { id: levels.get(id), name: "Restricted" }) : send(404, {});
+      return levels.has(id) ? send(200, { id: levels.get(id), name: `Level ${levels.get(id)}` }) : send(404, {});
     }
     if (path.endsWith("/versions")) {
       const editors = page.editors ?? [page.authorId ?? "me-1"];

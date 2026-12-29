@@ -23,11 +23,13 @@ export function sortChanged(copied: readonly Attachment[], now: readonly Attachm
   return { added: different.filter(isAdded), changed: different.filter((file) => !isAdded(file)) };
 }
 
-/** Sends the files to the new page, and checks that they arrived. */
-export async function copyFiles(client: ConfluenceClient, from: string, to: string, files: readonly Attachment[]): Promise<Pick<Move, "files" | "attachments" | "names">> {
+/** Sends the files to the new page, and checks that they arrived. `check` runs right before each one is sent. */
+export async function copyFiles(client: ConfluenceClient, from: string, to: string, files: readonly Attachment[], check: () => Promise<void>): Promise<Pick<Move, "files" | "attachments" | "names">> {
   for (const { id, name, note } of files) {
     // Also when an earlier try sent it: it may have changed since.
-    await client.upload(to, name, PICTURE_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream", await client.download(from, id), note);
+    const bytes = await client.download(from, id);
+    await check();
+    await client.upload(to, name, PICTURE_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream", bytes, note);
   }
   const there = new Map((await client.allAttachments(to)).map((file) => [file.name, file]));
   const pairs = files.map((file) => {

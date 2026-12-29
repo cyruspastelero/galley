@@ -69,7 +69,7 @@ function DocLinks({ paths, titleOf, close }: Docs & { paths: string[] }) {
 }
 
 function Consequences({ plan, titleOf, close }: Docs & { plan: ReplacePlan }) {
-  const { children, lost, linkedFrom, filesUsedBy, newFiles, keepsOld, isContinuing } = plan;
+  const { children, lost, linkedFrom, filesUsedBy, newFiles, classification, keepsOld, isContinuing } = plan;
   return (
     <div className="steps">
       <h3>What happens</h3>
@@ -87,6 +87,7 @@ function Consequences({ plan, titleOf, close }: Docs & { plan: ReplacePlan }) {
             <small>{listOf(newFiles)}</small>
           </li>
         )}
+        {classification && <li>{classification}</li>}
         <li>{keepsOld ? <Sentence text={keepsOld} /> : "After that, the old page goes to Confluence’s trash."}</li>
       </ul>
       {lost.length > 0 && (

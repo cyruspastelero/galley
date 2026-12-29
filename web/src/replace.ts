@@ -15,6 +15,7 @@ export interface ReplacePlan {
   linkedFrom: string[];
   filesUsedBy: string[];
   newFiles: string[];
+  classification: string;
   canCancel: boolean;
   keepsOld: string;
   blocked: string;
@@ -62,6 +63,7 @@ const plan = shape<ReplacePlan>({
   linkedFrom: strings,
   filesUsedBy: strings,
   newFiles: strings,
+  classification: string,
   canCancel: boolean,
   keepsOld: string,
   blocked: string,

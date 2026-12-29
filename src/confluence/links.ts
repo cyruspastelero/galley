@@ -22,6 +22,8 @@ export interface Replacement {
   title: string;
   /** Files of the old page that are on the new one, as they were when they were copied. */
   copied?: Attachment[];
+  /** Id of the classification that the new page has from its space or from Galley. Any other was chosen by somebody. */
+  level?: string;
   /** What Confluence did not take for the new page. */
   refused?: string[];
 }

@@ -197,11 +197,15 @@ clean. Open the doc's menu and choose **Replace with a fresh page**, or run:
 ```sh
 galley replace plan.md                      # shows who is listed, what happens and what is lost
 galley replace plan.md --apply <approval>   # does it
+galley replace plan.md --cancel             # drops a new page that was left half made
 ```
 
 Galley makes the new page, copies the text, pictures and files, compares the two, moves the child pages over, and only then
 puts the old page in Confluence's trash. The page gets a new address, and its comments, likes and history don't come along.
 This works only for pages you created in your personal space.
+
+If it stops halfway, the old page is still there. Run it again to finish the same new page, or drop that page: `--cancel` shows
+what goes, and `--cancel --apply <approval>` does it. Once the doc has the new page, you can only finish.
 
 ## Clean up an old space
 

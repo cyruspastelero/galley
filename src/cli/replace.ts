@@ -75,7 +75,7 @@ function printCancelPlan({ approval, copyTitle, copyUrl, url, blocked }: CancelP
 }
 
 function printPlan(plan: ReplacePlan, file: string, isAnyway: boolean): void {
-  const { approval, title, url, names, isNeeded, isContinuing, children, lost, linkedFrom, filesUsedBy, newFiles, canCancel, keepsOld, blocked } = plan;
+  const { approval, title, url, names, isNeeded, isContinuing, children, lost, linkedFrom, filesUsedBy, newFiles, classification, canCancel, keepsOld, blocked } = plan;
   const command = `galley replace ${JSON.stringify(file)}`;
   print(`${title}  (${url})`);
   if (isContinuing) print("An earlier try stopped halfway. This finishes the same new page.");
@@ -86,6 +86,7 @@ function printPlan(plan: ReplacePlan, file: string, isAnyway: boolean): void {
   for (const line of lost) print(`- ${line}`);
   if (children.length) print(`- These pages move under the new one: ${children.join(", ")}.`);
   if (newFiles.length) print(`- These files came later, and are copied too: ${newFiles.join(", ")}.`);
+  if (classification) print(`- ${classification}`);
   if (linkedFrom.length) print(`- These docs link to the old address until you publish them again: ${linkedFrom.join(", ")}.`);
   if (filesUsedBy.length) print(`- The pages of these docs use files of the old page, and lose them: ${filesUsedBy.join(", ")}.`);
   print(keepsOld ? `- ${keepsOld}` : "- The old page goes to Confluence's trash, after everything is on the new one.");

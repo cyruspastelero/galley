@@ -1,4 +1,4 @@
-import { type Attachment, type ConfluenceClient, ConfluenceError, type Label, MAX_FILE_BYTES, type Page, type PageProperty } from "./client.js";
+import { type Attachment, type ClassificationLevel, type ConfluenceClient, ConfluenceError, type Label, MAX_FILE_BYTES, type Page, type PageProperty } from "./client.js";
 import type { Move } from "./fresh-links.js";
 import { inChunks } from "./push.js";
 
@@ -9,8 +9,8 @@ export interface Belongings {
   comments: string[];
   properties: PageProperty[];
   labels: Label[];
-  /** Id of its data classification. Null for none. */
-  level: string | null;
+  /** Its data classification. Null for none. */
+  level: ClassificationLevel | null;
 }
 
 /** How a page looks. Confluence keeps these as properties. "draft" is what its editor shows. */

@@ -47,6 +47,7 @@ function planFor(path: string, title: string, url: string): ReplacePlan {
     linkedFrom: ["README.md", "Runbooks/on-call.md"],
     filesUsedBy: isHalfway ? ["Runbooks/on-call.md"] : [],
     newFiles: isHalfway ? ["rates.xlsx"] : [],
+    classification: "",
     canCancel: isHalfway,
     keepsOld: scene === "replace-keeps-old" ? keepsOld : "",
     blocked: scene === "replace-blocked" ? "Someone edited this page in Confluence. Bring that version here first, or the new page would miss it." : "",

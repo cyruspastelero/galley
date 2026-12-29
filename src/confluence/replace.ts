@@ -13,6 +13,7 @@ import { losesMoreThanComments, type Originals, summarizeLosses } from "./origin
 import type { Draft } from "./page-body.js";
 import { changedSince, copyFiles, sortChanged } from "./page-files.js";
 import { PICTURE_TYPES, PublishError, type Publisher, type PublishRequest } from "./publish.js";
+import { Access, closedText, levelChange, levelConflict } from "./replace-access.js";
 
 export interface ReplacePlan {
   /** Send it back to do exactly this. */
@@ -37,6 +38,8 @@ export interface ReplacePlan {
   filesUsedBy: string[];
   /** Files that came to the old page after the copy was made. They are copied too. */
   newFiles: string[];
+  /** What happens to the data classification, in words. Empty when nothing does. */
+  classification: string;
   /** True while the half-made new page can still be dropped. See replace-cancel.ts. */
   canCancel: boolean;
   /** Why the old page will not go to the trash. Empty when it will. */
@@ -88,6 +91,7 @@ interface Filling {
   draft: Draft;
   page: Page;
   belongings: Belongings;
+  access: Access;
   pictures: PublishRequest["pictures"];
 }
 
@@ -159,14 +163,22 @@ export class Replacer {
     const everything = old ? await this.client.children("pages", old.id) : [];
     const children = everything.filter(({ type }) => type === "page");
     const belongings = old ? await readBelongings(this.client, old.id) : null;
-    const isGone = hasMoved && old !== null && (await this.client.page(link.pageId)) === null;
+    const fresh = old && link.replacement?.to ? await this.client.page(link.replacement.to) : null;
+    const isGone = hasMoved && old !== null && fresh === null;
+    const state = old ? await this.client.restrictionState(old.id) : "";
+    const level = fresh ? await this.client.classification(fresh.id) : null;
     const since = hasMoved && belongings && !isGone ? sortChanged(link.replacement?.copied ?? [], belongings.files, await this.client.allAttachments(link.pageId)) : { added: [], changed: [] };
     const keepsOld = old ? await this.whyKept(old, link.replacement, hasMoved, since) : "";
     const names = old ? await this.names(old.id) : [];
     const draft = hasMoved || !old ? null : await this.publisher.draft(doc, link, old);
+    // Once the doc has moved and the old page stays anyway, there may be nothing left that could leak.
+    const isAtRisk = old !== null && (!hasMoved || !keepsOld || children.length > 0 || since.added.length > 0);
     const other = everything.find(({ type }) => type !== "page");
     const blocked =
       (isGone ? `The new page is not in Confluence any more, and the old one still is: ${old.url}. Restore the new page from the trash of the space, then run this again.` : "") ||
+      (isAtRisk && state !== "OPEN" ? closedText(fresh && fresh.version > 1 ? fresh.url : null) : "") ||
+      levelConflict(belongings?.level ?? null, level, link.replacement?.level) ||
+      (since.added.length && fresh?.parentId !== old?.parentId ? `The old page and the new one are in different places, which other people may see. Bring these files over yourself: ${namesOf(since.added)}` : "") ||
       (link.isGuess ? "Galley only guesses which page this doc is. Review the changes and push them first." : "") ||
       (mirror && old && old.spaceId !== mirror.spaceId ? `Its page is not in "${mirror.spaceName}", the space this folder copies.` : "") ||
       (other ? `"${other.title}" is under it, and only Confluence can move that. Move it there first.` : "") ||
@@ -179,11 +191,12 @@ export class Replacer {
       lost: old && belongings ? await this.lost(old, belongings, link.replacement, draft, keepsOld !== "") : [],
       ...(await this.mentions(path, old && !keepsOld ? old.id : null)),
       newFiles: since.added.map(({ name }) => name),
+      classification: levelChange(belongings?.level ?? null, level),
       canCancel: base.isContinuing && !hasMoved,
       keepsOld,
       blocked,
     };
-    const facts = [plan, doc.hash, old?.id, old?.version, link.version, children.map(({ id }) => id), belongings];
+    const facts = [plan, doc.hash, old?.id, old?.version, link.version, children.map(({ id }) => id), belongings, state, level, old?.parentId, fresh?.version];
     return { plan: { approval: hashText(JSON.stringify(facts)), ...plan }, doc, link, old, children, belongings, added: since.added, draft };
   }
 
@@ -212,7 +225,6 @@ export class Replacer {
   private async whyNot(doc: Doc, link: PageLink, old: Page, draft: Draft, files: Attachment[], canDraw: boolean): Promise<string> {
     if (old.version !== link.version) return "Someone edited this page in Confluence. Bring that version here first, or the new page would miss it.";
     if ((await this.client.space(old.spaceId)).homePageId === old.id) return "This is the home page of the space, and only Confluence can replace that.";
-    if ((await this.client.restrictionState(old.id)) !== "OPEN") return "Only some people may see or edit this page. A new page would be open to everyone in the space. Lift that limit in Confluence first, or keep the page.";
     if (!draft.isFormatted) return "Galley could not format this doc. Split it into smaller docs.";
     const losses = draft.losses.filter(losesMoreThanComments);
     if (losses.length) return `${summarizeLosses(losses).join(" ")} Publish the doc first to decide about that.`;
@@ -266,27 +278,34 @@ export class Replacer {
     const done: string[] = [];
     const result = (values: Partial<ReplaceResult> = {}): ReplaceResult => ({ path: doc.path, title: plan.title, url: link.url, oldUrl: old?.url ?? "", done, isFinished: false, failed: null, names: [], ...values });
     let fresh: Page | null = null;
+    const access = old && belongings ? new Access(this.client, old, belongings.level) : null;
     try {
       let current = link;
-      if (draft && old && belongings) {
+      if (draft && old && belongings && access) {
         const made = await this.make(doc, link, old, draft);
         fresh = made.page;
         done.push(`Made the new page: ${fresh.url}`);
-        current = await this.fill({ doc, link: made.link, old, draft, page: fresh, belongings, pictures });
+        current = await this.fill({ doc, link: made.link, old, draft, page: fresh, belongings, access, pictures });
         fresh = await this.client.page(fresh.id);
         done.push("Copied the text, pictures and files, and compared them.");
       } else {
         fresh = await this.client.page(link.pageId);
-        if (fresh && old && added.length) {
-          current = await this.bringAdded(doc.path, link, old, fresh, added.filter((file) => !tooLarge([file]).length));
+        if (fresh && access) current = await this.giveLevel(doc.path, link, fresh.id, access, belongings);
+        if (fresh && old && access && added.length) {
+          current = await this.bringAdded(doc.path, current, old, fresh, access, added.filter((file) => !tooLarge([file]).length));
           done.push(`Copied the files that came later: ${namesOf(added)}.`);
         }
       }
       if (!fresh) throw new PublishError("cannot-replace", "The new page is not in Confluence any more.");
-      for (const child of children) await this.moveChild(child, fresh.id);
+      for (const child of children) {
+        // Pages under a closed page are closed too, until they move.
+        await access?.assertSame(fresh.url);
+        await this.moveChild(child, fresh.id);
+      }
       if (children.length) done.push(`Moved ${children.length} ${children.length === 1 ? "page" : "pages"} under it.`);
-      if (old && belongings && !plan.keepsOld) {
+      if (old && belongings && access && !plan.keepsOld) {
         await this.assertNothingNew(old.id, current.replacement?.copied ?? [], belongings.comments);
+        await access.assertSame(fresh.url);
         await this.client.trashPage({ id: old.id, version: current.replacement?.version ?? old.version }, new Set(children.map(({ id }) => id)));
         done.push("Put the old page in Confluence's trash.");
       }
@@ -310,12 +329,12 @@ export class Replacer {
     // Noted before the page exists, so a sync never takes it for one that somebody made.
     const noted = await this.swap(doc.path, link, { ...link, replacement });
     const known = replacement.to ? await this.client.page(replacement.to) : null;
-    const page =
-      known ??
-      (await this.client.pageByTitle(old.spaceId, replacement.temporary)) ??
-      (await this.client.createPage(old.spaceId, old.parentId, { title: replacement.temporary, body: PLACEHOLDER }));
+    const found = known ?? (await this.client.pageByTitle(old.spaceId, replacement.temporary));
+    const page = found ?? (await this.client.createPage(old.spaceId, old.parentId, { title: replacement.temporary, body: PLACEHOLDER }));
     if (page.id === old.id || page.authorId !== this.person.accountId) throw new PublishError("cannot-replace", `"${page.title}" is not a page Galley can use for this.`, page.url);
-    return { page, link: await this.swap(doc.path, noted, { ...noted, replacement: { ...replacement, to: page.id } }) };
+    // A page that was just made only has the classification of its space.
+    const level = found ? known && before?.level : (await this.client.classification(page.id))?.id;
+    return { page, link: await this.swap(doc.path, noted, { ...noted, replacement: { ...replacement, to: page.id, ...(level ? { level } : {}) } }) };
   }
 
   /** Never writes over what another Galley, or the reader, changed about this doc in between. */
@@ -325,8 +344,15 @@ export class Replacer {
     return link;
   }
 
-  private async bringAdded(path: string, link: PageLink, old: Page, fresh: Page, added: Attachment[]): Promise<PageLink> {
-    await copyFiles(this.client, old.id, fresh.id, added);
+  /** Before anything else goes to the new page. */
+  private async giveLevel(path: string, link: PageLink, newId: string, access: Access, belongings: Belongings | null): Promise<PageLink> {
+    await access.classify(newId, link.replacement?.level);
+    if (!link.replacement || !belongings?.level || link.replacement.level === belongings.level.id) return link;
+    return this.swap(path, link, { ...link, replacement: { ...link.replacement, level: belongings.level.id } });
+  }
+
+  private async bringAdded(path: string, link: PageLink, old: Page, fresh: Page, access: Access, added: Attachment[]): Promise<PageLink> {
+    await copyFiles(this.client, old.id, fresh.id, added, () => access.assertSame(fresh.url));
     if (!link.replacement) return link;
     const others = (link.replacement.copied ?? []).filter(({ id }) => !added.some((file) => file.id === id));
     return this.swap(path, link, { ...link, replacement: { ...link.replacement, copied: [...others, ...added] } });
@@ -341,10 +367,15 @@ export class Replacer {
   }
 
   /** Puts everything on the new page, checks that it arrived, and only then makes it the page of the doc. */
-  private async fill({ doc, link, old, draft, page, belongings, pictures }: Filling): Promise<PageLink> {
-    // Before any text is on the page.
-    if (belongings.level) await this.client.classify(page.id, belongings.level);
-    const copied = await copyFiles(this.client, old.id, page.id, belongings.files);
+  private async fill({ doc, link: before, old, draft, page, belongings, access, pictures }: Filling): Promise<PageLink> {
+    // An earlier try may have sent the text.
+    const check = (): Promise<void> => access.assertSame(page.version > 1 ? page.url : null);
+    await check();
+    const link = await this.giveLevel(doc.path, before, page.id, access, belongings);
+    // First, because the pages above decide who can open it.
+    if (old.parentId) await this.client.movePage(page.id, old.id, "after");
+    const copied = await copyFiles(this.client, old.id, page.id, belongings.files, check);
+    await check();
     const move: Move = { from: old, to: page, ...copied };
     const notes: Note[] = [];
     const finished = await this.publisher.finish(draft, page.id, pictures, notes, `new-${old.version}-`);
@@ -355,15 +386,17 @@ export class Replacer {
     const own = new Set((await this.client.allAttachments(page.id)).map(({ fileId }) => fileId));
     if (filesIn(content).some((file) => !own.has(file))) throw new PublishError("cannot-replace", "A picture did not arrive on the new page.", page.url);
 
-    const written = await this.client.updatePage((await this.client.page(page.id)) ?? page, { title: page.title, body: JSON.stringify({ type: "doc", version: 1, content }) });
+    const current = (await this.client.page(page.id)) ?? page;
+    await check();
+    const written = await this.client.updatePage(current, { title: page.title, body: JSON.stringify({ type: "doc", version: 1, content }) });
     const { page: read, body } = await this.client.body(page.id);
     const arrived = (body as AdfNode | null)?.content ?? [];
     const isSame = saysTheSame(content, arrived, (href) => href) && JSON.stringify(filesIn(content)) === JSON.stringify(filesIn(arrived));
     if (!isSame) throw new PublishError("cannot-replace", "What Confluence shows on the new page is not the same as what was sent.", page.url);
+    await access.assertSame(page.url);
     await this.copyRest(doc.path, link, belongings, move);
-    if (old.parentId) await this.client.movePage(page.id, old.id, "after");
     await this.assertNothingNew(old.id, belongings.files, belongings.comments);
-    if ((await this.client.page(old.id))?.version !== old.version) throw new PublishError("edited-in-confluence", "Someone edited the old page while it was copied.", old.url);
+    await access.assertSame(page.url);
 
     const { lost: _lost, isImported: _isImported, unlinked: _unlinked, ...rest } = link;
     const lost = finished.lost.filter((name) => name !== "inline comments");
@@ -378,7 +411,7 @@ export class Replacer {
       ...(finished.isWhole ? { isImported: true } : {}),
       ...(draft.unlinked ? { unlinked: draft.unlinked } : {}),
       former: formerPages(link.former ?? [], move),
-      replacement: { from: old.id, fromUrl: old.url, version: old.version, to: page.id, temporary: page.title, title: draft.title, copied: belongings.files },
+      replacement: { from: old.id, fromUrl: old.url, version: old.version, to: page.id, temporary: page.title, title: draft.title, copied: belongings.files, ...(link.replacement?.level ? { level: link.replacement.level } : {}) },
     };
     return this.swap(doc.path, link, next, originals);
   }
