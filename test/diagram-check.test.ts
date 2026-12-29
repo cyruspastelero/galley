@@ -116,3 +116,10 @@ it.each(examples)("the $kind example draws without a single remark", async ({ co
   expect(findings).toEqual([]);
   expect(drawing!.isSketch).toBe(true);
 });
+
+it("knows the sticky note, and draws it as one", async () => {
+  const code = "flowchart LR\naccTitle: How a refund is paid\nA[Pay] --- B[Takes 3 days]:::note";
+  const { drawing, findings } = await checkDiagram(code);
+  expect(findings).toEqual([]);
+  expect(drawing!.svg).toMatch(/data-id="B".*#ffd/);
+});
