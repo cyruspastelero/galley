@@ -1,8 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { compiled } from "./build-once.js";
 import { type Entry, thin } from "../src/server/history-limits.js";
 import { DocStore } from "../src/server/store.js";
 
@@ -16,7 +17,7 @@ function node(...args: string[]): Promise<{ code: number; out: string; problem: 
     execFile("node", args, { cwd: root, env: { ...env, HOME: root, XDG_CONFIG_HOME: join(root, ".config") } }, (error, out, problem) => done({ code: error ? 1 : 0, out, problem }));
   });
 }
-const galley = (...args: string[]) => node(resolve("dist/cli/main.js"), ...args);
+const galley = (...args: string[]) => node(compiled("cli/main.js"), ...args);
 const put = (path: string, text: string): Promise<void> => writeFile(join(root, path), text);
 const read = (path: string): Promise<string> => readFile(join(root, path), "utf8");
 interface Listed {
@@ -128,7 +129,7 @@ async function follow(change: (text: string) => string): Promise<{ before: strin
 for (const isOpen of [false, true]) {
   it(`two agents who follow the guide see each other's edits and can get every part back, app ${isOpen ? "open" : "closed"}`, async () => {
     await put("a.md", "# Plan\n\nShared start.\n");
-    const app = isOpen ? spawn("node", [resolve("dist/cli/main.js"), ".", "--no-open", "--port", "0"], { cwd: root, env: { ...env, HOME: root, XDG_CONFIG_HOME: join(root, ".config") } }) : null;
+    const app = isOpen ? spawn("node", [compiled("cli/main.js"), ".", "--no-open", "--port", "0"], { cwd: root, env: { ...env, HOME: root, XDG_CONFIG_HOME: join(root, ".config") } }) : null;
     if (app) await new Promise<void>((done) => app.stdout.on("data", (text) => String(text).includes("Ctrl+C") && done()));
     try {
       const anna = await follow((text) => `${text}\nAnna's part.\n`);
@@ -156,7 +157,7 @@ for (const isOpen of [false, true]) {
 
   it(`nothing that was checked is ever lost when two agents write at once, app ${isOpen ? "open" : "closed"}`, async () => {
     await put("a.md", "# Plan\n");
-    const app = isOpen ? spawn("node", [resolve("dist/cli/main.js"), ".", "--no-open", "--port", "0"], { cwd: root, env: { ...env, HOME: root, XDG_CONFIG_HOME: join(root, ".config") } }) : null;
+    const app = isOpen ? spawn("node", [compiled("cli/main.js"), ".", "--no-open", "--port", "0"], { cwd: root, env: { ...env, HOME: root, XDG_CONFIG_HOME: join(root, ".config") } }) : null;
     if (app) await new Promise<void>((done) => app.stdout.on("data", (text) => String(text).includes("Ctrl+C") && done()));
     const survived: string[] = [];
     try {
@@ -238,7 +239,7 @@ it("still moves a doc when the history cannot be written, and says so once", asy
 
 it("loses nothing when many processes write at once", async () => {
   const script = `
-    import { DocStore } from ${JSON.stringify(resolve("dist/server/store.js"))};
+    import { DocStore } from ${JSON.stringify(compiled("server/store.js"))};
     const [root, agent] = process.argv.slice(1);
     const { history } = await DocStore.open(root);
     for (let turn = 0; turn < 15; turn += 1) await history.seen(root + "/a.md", "agent " + agent + " turn " + turn);

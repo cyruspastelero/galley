@@ -27,7 +27,7 @@ export function htmlToAdf(html: string): AdfDoc {
 export function blocksToAdf(blocks: string[]): AdfNode[][] {
   const { JSDOM } = require("jsdom") as typeof import("jsdom");
   const { DOMParser } = require("prosemirror-model") as typeof import("prosemirror-model");
-  const { defaultSchema } = require("@atlaskit/adf-schema/schema-default") as typeof import("@atlaskit/adf-schema/schema-default");
+  const { defaultSchema } = require("../schema/index.cjs") as typeof import("@atlaskit/adf-schema/schema-default");
   const { document } = new JSDOM("").window;
   const parser = DOMParser.fromSchema(defaultSchema);
   return blocks.map((html) => {

@@ -1,12 +1,13 @@
 import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { compiled } from "./build-once.js";
 import { diagramsIn } from "../src/core/diagrams.js";
 import { examples } from "../src/sketch/examples.js";
 
-const COMMAND = resolve("dist/cli/main.js");
+const COMMAND = compiled("cli/main.js");
 let root: string;
 beforeEach(async () => void (root = await mkdtemp(join(tmpdir(), "galley-draw-"))));
 afterEach(() => rm(root, { recursive: true }));

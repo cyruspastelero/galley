@@ -16,3 +16,11 @@ Licensed under the MIT License: see licenses/mermaid-MIT.txt
 The writing checks in skills/galley-write are adapted from humanizer.
 Copyright (c) 2025 Siqi Chen (https://github.com/blader/humanizer)
 Licensed under the MIT License: see licenses/humanizer-MIT.txt
+
+The bundled document schema uses Atlassian's ADF schema and support libraries.
+Copyright Atlassian Pty Ltd, licensed under the Apache License 2.0.
+For the bundled packages and their license terms, see dist/schema/licenses.md.
+The Statsig ISC notice also covers @statsig/client-core.
+
+The schema uses css-color-names by Dave Eddy.
+Licensed under the MIT License: see licenses/css-color-names-MIT.txt

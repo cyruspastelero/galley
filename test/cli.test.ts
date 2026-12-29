@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { compiled } from "./build-once.js";
 import { describeError, printable } from "../src/cli/output.js";
 import { PublishError } from "../src/confluence/publish.js";
 
-const COMMAND = resolve("dist/cli/main.js");
+const COMMAND = compiled("cli/main.js");
 let root: string;
 beforeEach(async () => void (root = await mkdtemp(join(tmpdir(), "galley-cli-"))));
 afterEach(() => rm(root, { recursive: true }));

@@ -27,3 +27,16 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm vitest run --shard=${{ matrix.part }}/3
       - run: pnpm build
+      - name: Check the package outside the workspace
+        if: matrix.os == 'ubuntu-latest' && matrix.part == 1
+        run: |
+          consumer=$(mktemp -d)
+          npm pack --ignore-scripts --pack-destination "$consumer"
+          cd "$consumer"
+          printf '{"name":"galley-consumer","private":true}\n' > package.json
+          npm install --ignore-scripts --no-audit --no-fund ./galley-docs-*.tgz
+          npm audit --omit=dev
+          node_modules/.bin/galley draw --example flow > flow.mmd
+          node_modules/.bin/galley draw flow.mmd
+          test -s flow.svg
+          node --input-type=module -e 'import { htmlToAdf } from "./node_modules/galley-docs/dist/confluence/adf.js"; if (htmlToAdf("<p>Test</p>").content[0]?.type !== "paragraph") process.exit(1)'

@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.galley-test-dist/
 coverage/
 .galley/
 .playwright-mcp/

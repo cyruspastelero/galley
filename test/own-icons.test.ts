@@ -1,8 +1,9 @@
 import { execFile, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { compiled } from "./build-once.js";
 import { startServer } from "../src/server/server.js";
 import { DocStore } from "../src/server/store.js";
 import { drawDiagram } from "../src/sketch/engine.js";
@@ -77,7 +78,7 @@ describe("checking an icon", () => {
 });
 
 describe("in a docs folder", () => {
-  const COMMAND = resolve("dist/cli/main.js");
+  const COMMAND = compiled("cli/main.js");
   let base: string;
   let root: string;
   beforeEach(async () => {
