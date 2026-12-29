@@ -422,7 +422,11 @@ export class Pusher {
   private async planDoc(tracked: Tracked, context: Context): Promise<Work[]> {
     const { doc, link } = tracked;
     const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, assets: doc.assets, run: null };
-    if (link?.source?.reviewOnly) return [await this.forReview(work, REVIEW_ONLY, context)];
+    if (link?.source?.reviewOnly) {
+      if (link.source.folder && !tracked.from && !link.replacement && doc.hash === link.hash &&
+          (link.hasPictures === false || !await changedPictures(this.store, await this.links.originals(link)))) return [];
+      return [await this.forReview(work, REVIEW_ONLY, context)];
+    }
     if (context.ambiguous.has(doc.path)) return [blocked(work, AMBIGUOUS)];
     if (context.scope && await this.store.isLink(doc.path)) return [blocked(work, "This file is a link to another doc. Use the original doc instead.")];
     const problem = link && context.scope?.problem(link, tracked.from);

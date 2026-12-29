@@ -172,7 +172,7 @@ test("empty My docs explains how to make a linked copy of the open Confluence pa
     tab("My docs").click();
     await waitFor(() => expect(text(".library nav")).toContain("Copy to My docs"));
     expect(text(".library nav")).toContain("Update original");
-    (await waitFor(() => button("Import a page"))).click();
+    (await waitFor(() => button("Import a page or folder"))).click();
     await waitFor(() => button("Import"));
     button("Cancel").click();
   } finally {

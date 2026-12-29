@@ -20,7 +20,7 @@ export function ParentField({ mirror, docs, path }: { mirror: Mirror; docs: DocS
   );
 }
 
-function AddDialog({ views, doc, close }: { views: Views; doc: DocSummary; close: () => void }) {
+function AddDialog({ views, doc, hasSource, close }: { views: Views; doc: DocSummary; hasSource: boolean; close: () => void }) {
   const mirror = views.mirror!;
   const options = useMemo(() => parents(mirror, views.docs), [mirror, views.docs]);
   const [choice, choose] = useState<typeof options[number]>();
@@ -53,6 +53,7 @@ function AddDialog({ views, doc, close }: { views: Views; doc: DocSummary; close
             Move <strong>{doc.title}</strong> from My docs to <strong>{mirror.spaceName}</strong>
             {under > 0 && `, including ${under === 1 ? "the doc" : under + " docs"} under it`}.
           </p>
+          {hasSource && <p>Moving this copy removes its link to the original. To keep the same page, cancel and choose <strong>Update original</strong>.</p>}
           <ChooseParent options={options} selected={parent} select={choose} busy={busy} />
           <output>
             {parent ? (
@@ -155,12 +156,13 @@ interface Props {
   modal: string | undefined;
   views: Views;
   path: string;
+  hasSource?: boolean;
   close: () => void;
 }
-export function MirrorModals({ modal, views, path, close }: Props) {
+export function MirrorModals({ modal, views, path, hasSource = false, close }: Props) {
   const doc = views.docs.find((item) => item.path === path);
   if (modal === "connect") return <ConnectDialog views={views} close={close} />;
   if (modal === "resolve" && views.target) return <ResolveDialog views={views} close={close} />;
-  if (modal === "add" && views.mirror && doc) return <AddDialog views={views} doc={doc} close={close} />;
+  if (modal === "add" && views.mirror && doc) return <AddDialog views={views} doc={doc} hasSource={hasSource} close={close} />;
   return null;
 }

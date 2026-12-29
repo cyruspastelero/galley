@@ -67,7 +67,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley disconnect <site>    Disconnect one site and delete its token
   galley publish <file.md>    Create or update the Confluence page, as you
                               --space KEY  --parent <page id>  --page <page link>  --overwrite <approval>
-  galley import <link>        Copy a Confluence page and the pages under it, or a whole space, as docs
+  galley import <link>        Copy a Confluence page, folder or space as docs
                               --mine (your personal space)  --into <folder>  --no-children
   galley sync [folder]        Copy your personal space into the folder "confluence", and later bring what changed there
                               Never sends anything. Docs outside that folder then stay on this computer
@@ -239,7 +239,7 @@ async function main(): Promise<void> {
     case "survey":
       return surveyCommand(rest[0] ?? ".", values.json, values.authors);
     case "import":
-      if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
+      if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page, folder or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], site: values.site, isJson: values.json });
     case "replace":
       return replace(needFile(), { apply: values.apply, anyway: values.anyway, changeAuthor: values["change-author"], cancel: values.cancel, site: values.site, isJson: values.json });

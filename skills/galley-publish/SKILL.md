@@ -59,8 +59,9 @@ answer, because the reader didn't know about the page yet.
 
 ## Import
 
-`galley import <page address> --into <folder> --json` saves the page and everything under it. Add `--no-children` for one
-page. `galley import --mine --into <folder>` copies the reader's whole personal space, and the address of a space copies that
+`galley import <page or folder address> --into <folder> --json` copies the pages under that address. Add `--no-children` for one
+page. Repeat a folder import in the same workspace to refresh it. Leave local edits for the reader to approve individually
+in **My docs → Sync folder → Review changes**. `galley import --mine --into <folder>` copies the reader's whole personal space, and the address of a space copies that
 space. Run it again to refresh. It never replaces a doc that was edited here. What a page lists
 under `lost` can't be written in Markdown, but it stays on the page as long as nobody edits the block it is in. A line such as
 `{kept:jira macro}` stands for one of those parts: leave it, move it or delete it, but don't reword it or write one yourself.

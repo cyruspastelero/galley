@@ -130,10 +130,10 @@ This is the sample plan after one paste into Atlassian's editor:
 ## Get started
 
 Use [Node](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install Galley 0.6.2 from the GitHub release.
+Install Galley 0.7.0 from the GitHub release.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.6.2/galley-docs-0.6.2.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.7.0/galley-docs-0.7.0.tgz
 galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```
@@ -215,22 +215,35 @@ To publish: `read:confluence-user`, `read:space:confluence`, `read:page:confluen
 
 To import or push as well: `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
 
+For [folder imports](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-folder/#api-folders-id-get), include `read:folder:confluence`.
+
 To let a push delete pages: `delete:page:confluence`.
 
 </details>
 
 ## Bring in pages you already have
 
+In **My docs**, choose **Import from Confluence**. Paste the full address of a page, folder or space from your browser.
+If you see **Import from**, select **Page, folder or space URL** first.
+
 ```sh
 galley import https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Payments --into ~/docs
+galley import https://acme.atlassian.net/wiki/spaces/ENG/folder/456 --into ~/docs
 ```
 
-This saves the page, its pictures and every page under it as Markdown, in matching folders. A space address brings in the
-space's home page and everything under that. `galley import --mine --into ~/docs` copies your personal space. In the app,
-use **Import from Confluence** above the list of docs.
+Galley saves the pages you can read as Markdown, with pictures and matching subfolders. Each import can include up to
+500 pages. A space address starts at the space's home page. `galley import --mine --into ~/docs` copies your personal space.
 
 Run it again to refresh. Docs you haven't edited are updated. Docs you have edited are left alone, and so are docs written
 here that hold more than their page can, such as diagram source.
+
+### Sync an imported folder
+
+1. After importing a folder, choose **Open folder**. You can also open any of its linked pages in **My docs**.
+2. Choose **Sync folder** → **Check for changes**. Galley brings in new and changed pages under that folder.
+   It keeps your edits and any local copies of pages that left the folder.
+3. Under **Local edits**, choose **Review changes** to compare one copy with its original. Nothing goes to Confluence
+   until you approve an update. **Bulk sync** stays in your personal space.
 
 ### Send a local edit back to its source
 
@@ -476,7 +489,7 @@ template doesn't get published by accident.
 | `galley list` | List docs, and which are Confluence pages |
 | `galley history plan.md` | List the versions of a doc. `--since` says what changed after one, `--restore` puts one back |
 | `galley move old.md new.md` | Move or rename a doc and the docs under it. Links and pages follow |
-| `galley import <page link>` | Save a page and the pages under it as docs. `--mine` copies your personal space |
+| `galley import <link>` | Copy a page, folder or space. Repeat to refresh. `--mine` copies your personal space |
 | `galley sync [folder]` | Copy your personal space, and later bring what changed there. Sends nothing |
 | `galley bulk-sync [folder]` | Refresh and review changes in a personal space or folder. Use `--apply` after review |
 | `galley survey [folder]` | List what needs work before a cleanup |

@@ -11,7 +11,10 @@ export function sendFor({ views, page, publish, push, show, original }: Desk): S
   const update = { label: "Update page", run: publish };
   if (original && (!mirror || original.source.isReplacing)) return;
   if (!mirror) return page.info?.page ? update : { label: "Publish", run: publish };
-  if (place === "mine") return { label: "Add to Confluence", short: "Add", run: () => show("add"), isQuiet: true };
+  if (place === "mine") {
+    const label = original?.folder ? "Add as new page" : "Add to Confluence";
+    return { label, short: "Add", run: () => show("add"), isQuiet: true };
+  }
   if (!mirror.isSynced) return { label: "Not synced" };
   // A page that isn't in Confluence yet goes up with the plan, which knows its place in the tree.
   if (page.info?.page) return update;

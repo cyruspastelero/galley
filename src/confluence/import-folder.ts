@@ -135,6 +135,7 @@ export async function planFolder(client: ConfluenceClient, site: string, store: 
   const branches: { parent: Branch; pages: string[] }[] = [];
 
   const visit = async (parent: Branch): Promise<void> => {
+    options.onProgress?.({ phase: "listing", completed: pages.length, total: 0, path: parent.path });
     const children = await client.children(parent.type, parent.id, true);
     if (children.length || parent.id === root.id) branches.push({ parent, pages: children.filter((child) => child.type === "page").map(({ id }) => id) });
     for (const child of children) {
@@ -160,7 +161,8 @@ export async function planFolder(client: ConfluenceClient, site: string, store: 
   }
   const verify = async (readable: ReadonlySet<string>) => {
     // A moved ancestor can take an entire subtree out of scope without changing any page versions.
-    for (const { parent: branch, pages } of branches) {
+    for (const [completed, { parent: branch, pages }] of branches.entries()) {
+      options.onProgress?.({ phase: "checking", completed, total: branches.length, path: branch.path });
       const current = branch.type === "folders" ? await client.container("folder", branch.id, space.id) : await client.page(branch.id);
       if (!current || current.id !== branch.id || ("spaceId" in current && current.spaceId !== space.id)) throw changed();
       if (branch.id === root.id ? current.title !== root.title : current.parentId !== parents.get(branch.id)) throw changed();

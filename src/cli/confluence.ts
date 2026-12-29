@@ -114,7 +114,7 @@ export async function publish(file: string, flags: PublishFlags): Promise<void> 
 function pageIdOf(link: string, site: string): string {
   const target = parsePageLink(link, site);
   if ("pageId" in target) return target.pageId;
-  throw new ImportError("--page needs the address of a page, not of a space.");
+  throw new ImportError("--page needs the address of an individual page.");
 }
 
 interface ImportFlags {

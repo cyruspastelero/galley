@@ -80,6 +80,16 @@ describe("importing a Confluence folder", () => {
     expect(fake.requests.some(({ method, path }) => method !== "GET" || path.endsWith("/pages/306"))).toBe(false);
   });
 
+  it("shows the pages found and the branches being verified during a nested import", async () => {
+    page("301", "Story");
+    page("302", "Details", "301");
+    const progress: unknown[] = [];
+    await importFolder({ onProgress: (value) => progress.push(value) });
+    expect(progress).toContainEqual({ phase: "listing", completed: 2, total: 0, path: "design/story/details" });
+    expect(progress).toContainEqual({ phase: "checking", completed: 1, total: 2, path: "design/story" });
+    expect(progress.at(-1)).toMatchObject({ phase: "saving", completed: 2, total: 2 });
+  });
+
   it("reuses the verified local root after a rename and adds new descendants without duplicate files", async () => {
     page("301", "Story");
     await importFolder();

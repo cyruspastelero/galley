@@ -106,6 +106,10 @@ test("sync is reachable from a page in the imported folder and a different folde
   location.hash = link(path);
   await waitFor(() => button("Update original"));
   button("Replace original…");
+  button("Add as new page").click();
+  await waitFor(() => expect(text()).toContain("removes its link to the original"));
+  button("Cancel").click();
+  await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
   mismatch = true;
   button("Sync folder").click();
   (await waitFor(() => button("Check for changes"))).click();

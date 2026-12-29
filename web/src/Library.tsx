@@ -175,7 +175,7 @@ function OwnView({ props, reference }: TreeView) {
           <div className="empty-library">
             <strong>No documents here yet</strong>
             <p>Open a Confluence page and choose <b>Copy to My docs</b>. Edit the copy here, then choose <b>Update original</b> to review your changes.</p>
-            <button className="secondary" onClick={props.bring}><CloudDownload />Import a page</button>
+            <button className="secondary" onClick={props.bring}><CloudDownload />Import a page or folder</button>
           </div>
         )}
         <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} visit={views.destination}

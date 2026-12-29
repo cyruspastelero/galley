@@ -48,6 +48,14 @@ async function bring() {
   return result.body;
 }
 
+it("a general push leaves unchanged folder copies out and offers an edited page for review only", async () => {
+  await bring();
+  expect((await kit.plan()).steps).toEqual([]);
+  await kit.put(story, "# Story\n\nUpdated the draft.\n");
+  expect((await kit.plan()).steps).toMatchObject([{ action: "blocked", path: story, reviewPageId: "301" }]);
+  expect((await kit.push()).done).toEqual([]);
+});
+
 it("lists a single verified local folder after restart without contacting Confluence or disclosing the account", async () => {
   kit.addPage("302", "Notes", "Nested", "301");
   const first = await bring();

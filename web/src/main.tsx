@@ -432,7 +432,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
   return (
     <>
       {" "}
-      <MirrorModals modal={modal} views={desk.views} path={path} close={close} />
+      <MirrorModals modal={modal} views={desk.views} path={path} hasSource={!!desk.original} close={close} />
       {modal === "drawer" && (
         <Dialog title="Library" kind="drawer" close={close}>
           {library}
