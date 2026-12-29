@@ -60,13 +60,18 @@ function Status({ mirror, running }: { mirror: Mirror; running: boolean }) {
 
 function Failure({ views, mirror }: { views: Views; mirror?: Mirror }) {
   const { failure, running } = views;
-  const text = failure?.text ?? (mirror?.isSynced ? mirror.error : null);
+  // While syncing is off there is no error to show, unless the copy itself is not in order.
+  const isBroken = mirror?.errorCode === "damaged" || mirror?.errorCode === "missing";
+  const text = failure?.text ?? (mirror?.isSynced || isBroken ? mirror?.error : null);
+  const code = failure?.code ?? mirror?.errorCode;
   if (!text || running) return null;
   return (
     <div role="alert">
       {text}
-      {failure?.needsConnection ? (
+      {code === "not-connected" ? (
         <button onClick={() => views.connectThen(views.sync)}>Connect</button>
+      ) : code === "missing" ? (
+        mirror?.isSynced && <button onClick={views.start}>Copy it again</button>
       ) : (
         mirror?.isSynced && <button onClick={views.sync}>Try again</button>
       )}
@@ -74,12 +79,12 @@ function Failure({ views, mirror }: { views: Views; mirror?: Mirror }) {
   );
 }
 
-function Conflicts({ views, mirror }: { views: Views; mirror: Mirror }) {
+function Conflicts({ views, mirror, review }: { views: Views; mirror: Mirror; review: () => void }) {
   if (!mirror.conflicts.length) return null;
   return (
     <section className="conflicts" aria-label="Conflicts">
       <h3>{mirror.conflicts.length === 1 ? "1 conflict" : mirror.conflicts.length + " conflicts"}</h3>
-      {mirror.isSynced && <small>To keep yours, open the doc and choose Update page.</small>}
+      {mirror.isSynced && mirror.conflicts.some(({ isMoved }) => !isMoved) && <small>To keep yours, open the doc and choose Update page.</small>}
       <ul>
         {mirror.conflicts.map((conflict) => (
           <li key={conflict.path}>
@@ -96,6 +101,15 @@ function Conflicts({ views, mirror }: { views: Views; mirror: Mirror }) {
                 Use Confluence’s version
               </button>
             )}
+            {mirror.isSynced && conflict.isMoved && (
+              <button
+                className="secondary"
+                aria-label={"Keep " + conflict.title + " where it is here"}
+                onClick={review}
+              >
+                Keep my place for it
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -109,10 +123,14 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
   return (
     <div className="space" data-off={!mirror.isSynced || undefined}>
       <div className="row folder-title">
-        <a href={mirror.spaceUrl} target="_blank" rel="noreferrer" title={"Open the space on " + mirror.site}>
-          <strong translate="no">{mirror.spaceName}</strong>
-          <ExternalLink />
-        </a>
+        {mirror.spaceUrl ? (
+          <a href={mirror.spaceUrl} target="_blank" rel="noreferrer" title={"Open the space on " + mirror.site}>
+            <strong translate="no">{mirror.spaceName}</strong>
+            <ExternalLink />
+          </a>
+        ) : (
+          <strong>{mirror.spaceName}</strong>
+        )}
         <button aria-label="New document" title="New document" onClick={create}>
           <Plus />
         </button>
@@ -145,7 +163,7 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
           )}
         </div>
       )}
-      <Conflicts views={views} mirror={mirror} />
+      <Conflicts views={views} mirror={mirror} review={review} />
     </div>
   );
 }

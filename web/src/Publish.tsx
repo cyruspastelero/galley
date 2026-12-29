@@ -139,6 +139,8 @@ export function useAccount() {
     try {
       setAccount(await request);
     } catch (reason) {
+      // A token that is refused needs the form, just like no token at all.
+      if (reason instanceof RequestError && reason.code === "not-connected") setAccount({ connected: false });
       setError(message(reason));
     } finally {
       setProgress("");

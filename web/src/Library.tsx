@@ -14,6 +14,7 @@ import { api, type State } from "./api";
 import { DocTree, type Mark } from "./DocTree";
 import { docsIn, placeOf } from "./mirror";
 import { link, message } from "./model";
+import { isCopyNoted } from "./proof";
 import { SpaceHeader, SpaceSetup, ViewTabs } from "./Space";
 import { tree } from "./tree";
 import type { Views } from "./useViews";
@@ -82,7 +83,7 @@ function SpaceView({ props }: { props: Props }) {
     <>
       <SpaceHeader views={views} review={props.push} create={props.create} />
       <nav aria-label="Documents">
-        <DocTree items={items} root={state?.root ?? ""} path={path} select={select} marks={marks} />
+        <DocTree items={items} root={state?.root ?? ""} path={path} select={select} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
       </nav>
     </>
   );

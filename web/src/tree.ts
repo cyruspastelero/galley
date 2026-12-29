@@ -17,7 +17,7 @@ export interface TreeItem {
 interface Options {
   /** The folder to show, ending in a slash. Empty for the whole library. */
   prefix: string;
-  /** Confluence's order, as doc paths. Without it folders come first. */
+  /** Confluence's order: doc paths, and folders without docs ending in a slash. Without it folders come first. */
   order?: string[];
   /** Folder path to the title to show. */
   folders?: Record<string, string>;
@@ -57,7 +57,7 @@ export function tree(docs: DocSummary[], { prefix, order, folders = {} }: Option
   const ranks = new Map(order?.map((path, index) => [path, index]));
   const rank = (item: TreeItem): number =>
     item.page || !item.children.length
-      ? (ranks.get(item.path) ?? Number.MAX_SAFE_INTEGER)
+      ? (ranks.get(item.page ? item.path : item.folder) ?? Number.MAX_SAFE_INTEGER)
       : Math.min(...item.children.map(rank));
 
   function items(node: FolderNode, at: string): TreeItem[] {

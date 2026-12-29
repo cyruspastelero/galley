@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { Doc } from "../../src/core/types";
+import type { Doc, DocSummary } from "../../src/core/types";
 import { api, Conflict } from "./api";
 import { changes, message, reconcile, type Draft } from "./model";
 
@@ -180,6 +180,15 @@ export class Proof {
       }
     }
   }
+  /** Takes over text that was typed in a doc before it moved here. */
+  adopt(draft: Draft) {
+    this.persist(draft);
+  }
+  /** The doc is somewhere else now, and so is what was typed. */
+  retire() {
+    clearTimeout(this.timer);
+    this.persist();
+  }
   resolve = (mine: boolean) => {
     const { conflict, draft } = this.state;
     if (!conflict || !draft) return;
@@ -205,6 +214,54 @@ export async function saveEverything() {
 function keyFor(root: string, path: string) {
   return JSON.stringify(["galley", root, path]);
 }
+/** What is remembered about a doc, and text not saved yet, goes along when it moves. */
+export function carry(root: string, moves: [from: string, to: string][]) {
+  const leaving = new Set(moves.map(([from]) => keyFor(root, from)));
+  // All of it is read before anything is written, because two docs can swap places.
+  const items = moves.map(([from, to]) => {
+    const key = keyFor(root, from);
+    const session = sessions.get(key);
+    const draft = session?.snapshot().draft;
+    session?.retire();
+    sessions.delete(key);
+    return { key, target: keyFor(root, to), to, draft, memory: ["", ":seen"].map((part) => [part, recall(key + part)] as const) };
+  });
+  for (const { key } of items) for (const part of ["", ":seen"]) store(key + part, null);
+  for (const { target, to, draft, memory } of items) {
+    const isOpen = sessions.has(target) && !leaving.has(target);
+    if (!isOpen) for (const [part, value] of memory) if (value !== null) store(target + part, value);
+    if (!draft) continue;
+    const session = sessions.get(target) ?? new Proof(to, target);
+    sessions.set(target, session);
+    if (!session.snapshot().draft) session.adopt(draft);
+  }
+}
+function recall(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function store(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* Then nothing is marked as read either. */
+  }
+}
+
+const copyKey = (root: string) => JSON.stringify(["galley-copied", root]);
+/** A space that was just copied is not news, so none of it is unread. What comes in after that is. */
+export function noteCopy(root: string, docs: DocSummary[], isComplete: boolean) {
+  if (!docs.length) return store(copyKey(root), null);
+  if (!isComplete || recall(copyKey(root))) return;
+  for (const { path, modifiedAt } of docs) store(keyFor(root, path) + ":seen", modifiedAt);
+  store(copyKey(root), "yes");
+}
+export const isCopyNoted = (root: string) => recall(copyKey(root)) !== null;
+
 export function unread(root: string, path: string, modified: string) {
   try {
     return localStorage.getItem(keyFor(root, path) + ":seen") !== modified;

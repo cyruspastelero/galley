@@ -22,7 +22,7 @@ export interface State {
 
 export type Check<T> = (value: unknown) => value is T;
 export const string = (v: unknown): v is string => typeof v === "string";
-const number = (v: unknown): v is number => Number.isFinite(v);
+export const number = (v: unknown): v is number => Number.isFinite(v);
 const boolean = (v: unknown): v is boolean => typeof v === "boolean";
 export function array<T>(check: Check<T>) {
   return (v: unknown): v is T[] => Array.isArray(v) && v.every(check);
