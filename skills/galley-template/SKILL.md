@@ -39,17 +39,18 @@ A set makes `payments.md` and the pages in `payments/`, and lists those under `u
 ## 3. Fill it in
 
 - Replace every `_Write: …_` with what it asks for. It is an instruction to you, and it must not stay on the page.
-- Keep the headings, their order and the table columns as they are. That is what makes pages alike. Only a heading that is
-  itself an instruction gets your words.
+- Keep the headings, their order and the table columns as they are. That is what makes pages alike. Two things may change:
+  you delete what stays empty, as below, and a heading that is itself an instruction gets your words, once for each group.
 - Nothing to say in a section? Delete the section with its heading. Nothing for any row of a column? Delete the column. Never
   write "N/A", "TBD" or filler.
-- A fact you weren't given goes under "Open questions" at the end, with who can answer it, and nowhere else. A cell that needs
-  it says "Open". Don't make up owners, numbers or dates.
+- A fact you weren't given goes under "Open questions" at the end of the page that needs it, with who can answer it. One about
+  the whole set goes on the overview. A cell that needs it only says "Open". Don't make up owners, numbers or dates.
 - `overview` always keeps the table with who to ask. `technical` always has its diagram.
 - Add rows and steps as you need them. Delete the empty ones.
 - In a set, delete a page that would stay empty or only repeat another one, and tell the reader.
 - In a set, each fact has one home, and the other pages link to it: a setting and its value in the reference, what to do when
-  something breaks in the runbook, a planned task in the guide, and how the parts behave in how it works.
+  something breaks in the runbook, a planned task in the guide, and how the parts behave in how it works. Where a sentence elsewhere needs a setting's value, name the setting
+  and link to the reference.
 - Keep the title. In a set it starts with the set's name, because two pages in a space can't have the same title.
 
 Write the sentences with the galley-write skill, and draw with the galley-diagram skill.
