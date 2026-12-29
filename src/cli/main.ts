@@ -11,6 +11,7 @@ import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, importPages, list, move, publish, push } from "./confluence.js";
+import { replace } from "./replace.js";
 import { sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
@@ -44,11 +45,13 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley push [folder]        Show what would change in Confluence: new, moved, edited and deleted docs
                               --apply <approval> makes exactly those changes  --space KEY for new docs
                               Deletes only pages you created in your personal space
+  galley replace <file.md>    Put a new page in place of the doc's page, because Confluence never takes a name off its list
+                              Shows the plan  --yes does it  --anyway even when only you are listed
   galley guide                Print the writing guide for an agent
 
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, list, move, publish, import, sync and push
+  --json            Print one JSON object. Works with new, check, list, move, publish, replace, import, sync and push
   --version, --help
 `;
 
@@ -141,6 +144,8 @@ async function main(): Promise<void> {
       apply: { type: "string" },
       on: { type: "boolean", default: false },
       off: { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+      anyway: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -173,6 +178,8 @@ async function main(): Promise<void> {
     case "import":
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], isJson: values.json });
+    case "replace":
+      return replace(needFile(), { yes: values.yes, anyway: values.anyway, isJson: values.json });
     case "sync":
       return sync(rest[0] ?? ".", { on: values.on, off: values.off, isJson: values.json });
     case "push":

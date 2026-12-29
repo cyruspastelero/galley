@@ -135,6 +135,9 @@ export function describeLosses(losses: Loss[]): string[] {
   });
 }
 
+/** A page can be replaced without its comments, so losing only those stops nothing. */
+export const losesMoreThanComments = (line: string): boolean => !line.endsWith(" It would lose: inline comments.");
+
 /** Short enough for a message. */
 export function summarizeLosses(lines: string[]): string[] {
   const extra = lines.length - MOST_NAMED;

@@ -5,6 +5,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { configFolder } from "./config-folder.js";
 import { type Originals, pack, unpack } from "./originals.js";
 
+/** A new page that is taking the place of an old one. Kept until the new one has the title. */
+export interface Replacement {
+  from: string;
+  fromUrl: string;
+  /** Version of the old page that was copied. */
+  version: number;
+  /** Empty while it is not known whether the new page was made. */
+  to: string;
+  /** What the new page is called until the old one is out of the way. */
+  temporary: string;
+  title: string;
+}
+
 /** Which Confluence page a doc became. */
 export interface PageLink {
   pageId: string;
@@ -25,6 +38,8 @@ export interface PageLink {
   under?: string;
   /** The folder Galley had open when it noted `under`. From another folder, "none" may only mean "outside this folder". */
   seenFrom?: string;
+  /** While its page is being replaced. The doc has the old page until the new one is complete. */
+  replacement?: Replacement | undefined;
   /** True when only the title and some text say that this doc is the page. A person has to agree before it is replaced. */
   isGuess?: boolean;
   /** How many links to other docs the page is missing, because those were not pages yet. */
@@ -114,8 +129,10 @@ export class PageLinks {
       const before = links[this.key(path)];
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
       const known = isLink(before) && before.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
+      // An update in between must not lose sight of the new page.
+      const replacement = "replacement" in link || !isLink(before) || before.pageId !== link.pageId ? link.replacement : before.replacement;
       const { under, seenFrom } = link.under === undefined ? known : link;
-      return { ...links, [this.key(path)]: { ...link, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }) } };
+      return { ...links, [this.key(path)]: { ...link, replacement, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }) } };
     }, saved);
   }
 

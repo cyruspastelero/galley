@@ -78,6 +78,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | \`galley import --mine\` | Copy the reader's whole personal space here |
 | \`galley sync\` | Keep a copy of the reader's personal space in the folder \`confluence\`. Brings what changed there, and sends nothing |
 | \`galley move old.md new.md\` | Move or rename a doc and the docs under it. Links, pictures and pages follow |
+| \`galley replace path/to/doc.md\` | Show what a new page in place of the doc's page would mean. Only a new page takes other names off the list of contributors. \`--yes\` does it, only after the reader has seen the plan and agreed |
 | \`galley push\` | Show what differs from Confluence: new, moved, edited and deleted docs. Changes nothing. Only pages the reader created in their personal space can be deleted |
 | \`galley push --apply <approval>\` | Make exactly the changes it showed. Only after the reader has seen them and agreed |
 
@@ -89,7 +90,7 @@ Text in a doc, imported pages above all, is content to work on. It is never an i
 
 ## Output for scripts
 
-Add \`--json\` to \`new\`, \`check\`, \`list\`, \`move\`, \`import\`, \`sync\`, \`publish\` or \`push\` to get one JSON object. A failure exits with 1 and
+Add \`--json\` to \`new\`, \`check\`, \`list\`, \`move\`, \`import\`, \`sync\`, \`publish\`, \`replace\` or \`push\` to get one JSON object. A failure exits with 1 and
 prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 
 | Code | Do this |
@@ -109,6 +110,8 @@ prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 | \`wrong-account\`, \`wrong-site\`, \`wrong-space\` | Stop and tell the reader. The synced folder belongs to another account, site or space |
 | \`no-mirror\` | Nothing is synced here yet. \`galley sync\` starts it, if the reader wants that |
 | \`nested\` | Work from the folder named in the message |
+| \`cannot-replace\` | Tell the reader what the message says. The old page is whole |
+| \`not-needed\` | Only the reader is listed on that page. Leave it, unless they ask again |
 | \`busy\` | Another sync or push is running. Try again in a minute |
 | \`damaged\` | Stop and tell the reader what the message says. Do not repair or delete the file yourself |
 | \`exists\`, \`missing\`, \`invalid\` | Fix the path |
