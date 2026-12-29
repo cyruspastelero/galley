@@ -23,6 +23,8 @@ export interface CheckedDiagram {
 export const KINDS = ["flowchart", "swimlane", "sequenceDiagram", "stateDiagram-v2", "erDiagram", "classDiagram", "mindmap"];
 const MOST_BOXES = 12;
 const MOST_WORDS = 5;
+/** A longer label on the way out of a decision runs into the lines beside it. */
+const MOST_EXIT_WORDS = 3;
 const MOST_ARROWS = 15;
 /** More advice than this at once is not read. */
 const MOST_FINDINGS = 8;
@@ -146,10 +148,11 @@ function advice(code: string, lines: string[], drawing: Drawing, own: OwnIcons):
     ...unknownIcons(lines, own),
     ...tooMuch(nodes, first),
     ...unlabelledExits(nodes, lineOf),
+    ...longAnswers(nodes, lineOf),
     ...answers(code, nodes, lineOf),
     ...tooManyMarks(lines),
     ...tooWide(nodes, drawing, lines, first),
-    ...(DESCRIBED.test(code) && !/^\s*accTitle\s*:\s*\S/m.test(code) ? [warn(first, "It has no accTitle, so a screen reader cannot say what it shows.", "Add a line under this one: accTitle: How a refund is paid")] : []),
+    ...(DESCRIBED.test(code) && !/^\s*accTitle\s*:\s*(?!<what this)\S/m.test(code) ? [warn(first, "It has no accTitle, so a screen reader cannot say what it shows.", "Add a line under this one: accTitle: <what this diagram shows>")] : []),
     ...longLabels(nodes, lineOf),
     ...unknownClasses(lines),
   ].slice(0, MOST_FINDINGS);
@@ -208,8 +211,19 @@ function splitNames(lines: string[], kind: string): Advice[] {
   });
 }
 
+const decisionsIn = (nodes: SyntaxNode[]): Set<unknown> => new Set(nodes.filter(({ type, shape }) => type === "Node" && shape === "diamond").map(({ name }) => name));
+
+function longAnswers(nodes: SyntaxNode[], lineOf: (node: SyntaxNode) => number): Advice[] {
+  const decisions = decisionsIn(nodes);
+  return nodes.flatMap((node): Advice[] => {
+    const label = node.type === "Edge" && decisions.has(node["from"]) ? labelOf(node).trim() : "";
+    const words = label.split(/\s+/).length;
+    return words > MOST_EXIT_WORDS ? [warn(lineOf(node), `The answer "${label}" has ${words} words.`, "Keep an answer to three words, such as Yes or No.")] : [];
+  });
+}
+
 function unlabelledExits(nodes: SyntaxNode[], lineOf: (node: SyntaxNode) => number): Advice[] {
-  const decisions = new Set(nodes.filter(({ type, shape }) => type === "Node" && shape === "diamond").map(({ name }) => name));
+  const decisions = decisionsIn(nodes);
   const exits = nodes.filter(({ type, from }) => type === "Edge" && decisions.has(from));
   return [...decisions].flatMap((name): Advice[] => {
     const own = exits.filter(({ from }) => from === name);

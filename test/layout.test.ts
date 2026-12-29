@@ -39,6 +39,14 @@ describe("the ways out of a decision", () => {
     tidy(flow, false);
     expect(starts(flow)).toEqual([{ x: 200, y: 105 }, { x: 200, y: 105 }]);
   });
+
+  it("do not run through the words on another arrow", () => {
+    const flow = decision({ start: place(60, -100), end: place(60, 200) });
+    flow.layout.edges.set("long", { points: [{ x: 20, y: -80 }, { x: 20, y: 180 }], label: { x: 20, y: 60 } });
+    flow.flow.edges.push({ id: "long", source: "start", target: "end", label: { width: 140, height: 16 } });
+    tidy(flow, false);
+    expect(flow.layout.edges.get("y")!.points[0]).toEqual({ x: 200, y: 105 });
+  });
 });
 
 describe("lanes", () => {

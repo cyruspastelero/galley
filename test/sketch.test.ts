@@ -24,6 +24,24 @@ describe("the drawing", () => {
     expect(svg.replaceAll("http://www.w3.org/2000/svg", "")).not.toMatch(/https?:/);
   });
 
+  it("keeps a group's title readable when an arrow runs through it", async () => {
+    const page = open(await draw("flowchart TD\nX --> A\nsubgraph G [Refund service]\nA --> B\nend"));
+    const title = [...page.querySelectorAll("text")].find((text) => text.textContent === "Refund service")!;
+    const arrows = page.querySelector(".edge")!;
+    expect(arrows.compareDocumentPosition(title) & 4).toBe(4);
+    expect(title.previousElementSibling!.getAttribute("fill")).toBe("#ffffff");
+  });
+
+  it("wraps a label beside an icon no sooner than without one", async () => {
+    const lines = async (label: string) => [...open(await draw(`flowchart LR\nA[${label}]`)).querySelectorAll('[data-id="A"] text, [data-id="A"] tspan[y]')].map((line) => line.textContent).filter(Boolean);
+    expect(await lines("sketch:package Shop packs order")).toEqual(["Shop packs", "order"]);
+  });
+
+  it("draws an arrow that starts at a group", async () => {
+    const page = open(await draw("flowchart LR\nsubgraph clients [Clients]\nA\nB\nend\nclients -->|Asks| C"));
+    expect(page.querySelectorAll('.edge[data-ast="e:clients>C"] path').length).toBeGreaterThan(1);
+  });
+
   it("highlights only what asks for it", async () => {
     expect(await draw("flowchart LR\nA --> B")).not.toContain(MARKER);
     const marked = open(await draw("flowchart LR\nA:::key --> B"));
@@ -70,7 +88,7 @@ describe("the app can tell what a reader clicks", () => {
     expect(page.querySelector('.node[data-id="A"]')!.textContent).toContain("Start");
     expect([...page.querySelectorAll(".edge")].map((edge) => edge.getAttribute("data-ast"))).toEqual(["e:A>B", "e:A>B#2", "e:B>C"]);
     for (const edge of page.querySelectorAll(".edge")) expect(edge.querySelectorAll("path").length).toBeGreaterThan(1);
-    expect(page.querySelector('.cluster[data-id="G"]')!.textContent).toContain("Group");
+    expect([...page.querySelectorAll('[data-id="G"]')].map((part) => part.textContent).join("")).toBe("Group");
   });
 
   it("lanes keep their names too", async () => {

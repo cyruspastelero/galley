@@ -107,8 +107,7 @@ flowchart LR
     api[sketch:server API] --> database[(Database)]
     api -.->|Jobs| worker[Worker]:::key
   end
-  browser --> api
-  phone --> api
+  clients -->|Asks| api
   worker --> payments@{ shape: cloud, label: "Payment service" }
 ```
 

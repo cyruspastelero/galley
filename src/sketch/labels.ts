@@ -63,7 +63,7 @@ function textBlock(lines: string[], centre: number, top: number, { metrics }: Re
 
 function iconBeside(name: string, text: string, request: Request): LabelBox {
   if (!text.trim()) return { width: ICON_ALONE, height: ICON_ALONE, baseline: ICON_ALONE * 0.75, node: marker(ICON_MARK, name, ICON_ALONE) };
-  const lines = wrap(text, Math.max(60, (request.maxWidth ?? 120) - ICON - GAP), request);
+  const lines = wrap(text, request.maxWidth ?? 120, request);
   const width = Math.max(...lines.map((line) => request.measurer.width(line, request.font, 0)));
   const height = Math.max(ICON, lines.length * request.metrics.lineHeight);
   const icon: Fragment = { tag: "g", attrs: { transform: `translate(0,${((height - ICON) / 2).toFixed(2)})` }, children: [marker(ICON_MARK, name, ICON)] };
