@@ -18,9 +18,9 @@ function hasCode(error: unknown, code: string): boolean {
 }
 
 /** False when the file is already there. */
-async function createFile(file: string, text: string): Promise<boolean> {
+async function createFile(file: string, content: string | Uint8Array): Promise<boolean> {
   try {
-    await writeFile(file, text, { flag: "wx" });
+    await writeFile(file, content, { flag: "wx" });
     return true;
   } catch (error: unknown) {
     if (hasCode(error, "EEXIST")) return false;
@@ -56,22 +56,36 @@ async function staysInside(folder: string, target: string): Promise<boolean> {
   return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }
 
-/** Copies the skills into the folder. A skill that differs was changed by the reader or is older, so it stays. */
-export async function installSkills(folder: string, { followLinks }: { followLinks: boolean }): Promise<string[]> {
-  const names = (await readdir(SKILLS)).filter((name) => name.startsWith("galley-")).sort();
+/** The files of a skill, as paths inside its folder. */
+async function filesOf(skill: string, inside = ""): Promise<string[]> {
+  const entries = await readdir(join(skill, inside), { withFileTypes: true });
+  const found = await Promise.all(
+    entries.map((entry) => {
+      const path = join(inside, entry.name);
+      if (entry.name.startsWith(".")) return [];
+      return entry.isDirectory() ? filesOf(skill, path) : entry.isFile() ? [path] : [];
+    }),
+  );
+  return found.flat().sort();
+}
+
+/** Copies the skills into the folder. A file that differs was changed by the reader or is older, so it stays. */
+export async function installSkills(folder: string, { followLinks, from = SKILLS }: { followLinks: boolean; from?: string }): Promise<string[]> {
+  const names = (await readdir(from)).filter((name) => name.startsWith("galley-")).sort();
+  const files = (await Promise.all(names.map(async (name) => (await filesOf(join(from, name))).map((path) => join(name, path))))).flat();
   const lines: string[] = [];
   for (const target of SKILL_FOLDERS) {
-    const isSafe = followLinks || (await Promise.all(names.map((name) => staysInside(folder, join(folder, target, name))))).every(Boolean);
+    const isSafe = followLinks || (await Promise.all(files.map((file) => staysInside(folder, join(folder, target, file))))).every(Boolean);
     if (!isSafe) {
       lines.push(`${resolve(folder, target)} leads outside this folder, so no skills were added there.`);
       continue;
     }
-    for (const name of names) {
-      const text = await readFile(join(SKILLS, name, "SKILL.md"), "utf8");
-      const file = join(folder, target, name, "SKILL.md");
-      await mkdir(join(folder, target, name), { recursive: true });
-      if (await createFile(file, text)) continue;
-      if ((await readFile(file, "utf8")) !== text) lines.push(`${resolve(file)} is different, so it was left alone. Delete it to get the current ${name}.`);
+    for (const path of files) {
+      const content = await readFile(join(from, path));
+      const file = join(folder, target, path);
+      await mkdir(dirname(file), { recursive: true });
+      if (await createFile(file, content)) continue;
+      if (!(await readFile(file)).equals(content)) lines.push(`${resolve(file)} is different, so it was left alone. Delete it to get the current one.`);
     }
     lines.push(`Skills are in ${resolve(folder, target)}: ${names.join(", ")}`);
   }

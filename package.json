@@ -19,7 +19,7 @@
   },
   "scripts": {
     "dev:web": "vite web",
-    "build": "tsc -p tsconfig.build.json && vite build web",
+    "build": "tsc -p tsconfig.build.json && vite build -c vite.sketch.config.ts && vite build web",
     "assets": "node scripts/build-diagram-assets.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
