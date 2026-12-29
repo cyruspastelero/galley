@@ -53,12 +53,20 @@ export function useWorkspace() {
   const [gone, setGone] = useState("");
   /** Where the open doc is now, while the reader is held at its old place. */
   const [movedTo, setMovedTo] = useState("");
+  /** Why old versions cannot be kept. Told once, though the server says it to every new connection. */
+  const [problem, setProblem] = useState("");
+  const isTold = useRef(false);
   /** The request that runs, and the one that waits for it. */
   const running = useRef<Promise<void>>(undefined);
   const queued = useRef<{ isFull: boolean; done: Promise<void> }>(undefined);
   const looksAgain = useRef(false);
   const last = useRef<Known>({ pageIds: {}, isCopied: true, waiting: "" });
   const sync = useCallback((event?: DocEvent): Promise<void> => {
+    if (event?.type === "history") {
+      if (!isTold.current) setProblem(event.message ?? "");
+      isTold.current = true;
+      return Promise.resolve();
+    }
     // File changes must survive a newer, unrelated tree refresh. A file that is gone may only have moved: see below.
     if (event && event.path === route(location.hash)) {
       if (event.type === "removed") last.current = { ...last.current, waiting: event.path };
@@ -153,5 +161,5 @@ export function useWorkspace() {
     });
   }
   const refresh = () => sync().catch(() => setOffline(true));
-  return { state, docs, mirror, path, revision, offline, gone, movedTo, complete, refresh };
+  return { state, docs, mirror, path, revision, offline, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
 }

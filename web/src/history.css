@@ -1,0 +1,114 @@
+dialog.history {
+  width: min(1120px, 94vw);
+  height: 88dvh;
+}
+.history > div {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.history .row {
+  margin-bottom: 0;
+}
+.history .about {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.history .panes {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+.versions {
+  overflow: auto;
+  padding: 4px;
+}
+.versions button {
+  display: grid;
+  justify-content: stretch;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+}
+.versions button[aria-selected="true"] {
+  background: var(--selected);
+}
+.versions button:focus-visible {
+  box-shadow: var(--focus-inset);
+}
+.versions small {
+  font-weight: 400;
+}
+.versions em {
+  margin-left: 8px;
+  color: var(--muted);
+  font: 400 12px/16px var(--sans);
+}
+.history .version {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.history .summary {
+  min-height: 44px;
+  padding: 4px 8px 4px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.history .page {
+  flex: 1;
+  overflow: auto;
+  padding: 24px 24px 48px 64px;
+  font-size: 16px;
+  line-height: 26px;
+}
+.history .page:focus-visible {
+  box-shadow: var(--focus-inset);
+}
+.history article {
+  max-width: 69ch;
+}
+.history .gutter {
+  display: flex;
+  left: -60px;
+  width: 60px;
+}
+.removed .gutter::after {
+  border-left-style: dashed;
+  border-bottom: 0;
+  opacity: 1;
+}
+.history .removed .gutter span {
+  opacity: 1;
+}
+.removed > :not(.gutter) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.history .actions small {
+  flex: 1;
+  align-self: center;
+}
+@media (max-width: 640px) {
+  .history .panes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(96px, 28%) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .history > div {
+    padding: 16px;
+  }
+  .history .page {
+    padding: 16px 12px 32px 60px;
+  }
+  .history .actions small {
+    flex-basis: 100%;
+  }
+  .history .actions {
+    flex-wrap: wrap;
+  }
+}

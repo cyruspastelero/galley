@@ -13,6 +13,7 @@ import { openBrowser } from "./browser.js";
 import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
 import { diagrams } from "./diagrams.js";
 import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
+import { history } from "./history.js";
 import { replace } from "./replace.js";
 import { surveyCommand } from "./survey.js";
 import { sync } from "./sync.js";
@@ -48,6 +49,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --authors also asks Confluence who else is listed on each page. "galley replace" takes
                               such a name off
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
+  galley history <file.md>    List the versions of a doc that Galley saw, newest first. Also for a doc that is gone
+                              --show <version> prints one  --restore <version> puts it back, and keeps the text it replaces
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Show the connected sites, and connect one more (the token goes in the macOS Keychain)
                               Each site keeps its own account, and Galley uses the one the docs or the address belong to
@@ -69,7 +72,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, draw, diagrams, list, survey, move, publish, replace, import, sync and push
+  --json            Print one JSON object. Works with new, check, draw, diagrams, list, survey, move, history, publish, replace, import, sync and push
   --version, --help
 `;
 
@@ -177,6 +180,8 @@ async function main(): Promise<void> {
       icons: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       authors: { type: "boolean", default: false },
+      show: { type: "string" },
+      restore: { type: "string" },
       anyway: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
@@ -224,6 +229,8 @@ async function main(): Promise<void> {
       return sync(rest[0] ?? ".", { on: values.on, off: values.off, site: values.site, isJson: values.json });
     case "push":
       return push(rest[0] ?? ".", { space: values.space, apply: values.apply, site: values.site, isJson: values.json });
+    case "history":
+      return history(needFile(), { show: values.show, restore: values.restore, isJson: values.json });
     case "copy":
       return copy(needFile(), values.to);
     case "connect":

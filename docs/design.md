@@ -66,9 +66,12 @@ Every call under `/api` must send the key from the link in the header `x-galley`
 | `POST /api/trash` `{ path }` | `{ trashedTo }`; moved to `.galley/trash`, never deleted |
 | `GET /api/search?q=` | `{ results: [{ path, title, matches: [{ line, text }] }] }` |
 | `GET /api/copy?path=&target=` | `CopyResult`; target is `confluence`, `google` or `markdown` |
+| `GET /api/history?path=` | `{ versions: [{ id, time, by, what, size }] }`, newest first. Also for a doc that is gone |
+| `GET /api/history/version?path=&id=` | `{ version, doc: Doc, before: Block[] \| null }`. `before` is the version before it, to show what changed |
+| `POST /api/history/restore` `{ path, id, baseHash }` | `Doc`; 409 `{ error, current: Doc }` if the file changed since `baseHash` |
 | `GET /api/icons?doc=` | `{ icons: [{ name, source }] }`: the SVG files in `assets/icons` beside the doc and in each folder above it, as they are. The nearest one wins. The app reads them as hostile |
 | `GET /files/<path>` | A picture from the docs folder |
-| `GET /api/events` | Server-sent events, each `data: { type: "added" \| "changed" \| "removed", path }` |
+| `GET /api/events` | Server-sent events, each `data: { type: "added" \| "changed" \| "removed", path }`. `{ type: "history", message }` says once that old versions cannot be kept |
 
 Types are in `src/core/types.ts`.
 
@@ -158,6 +161,30 @@ up under the same lock as the links. They stay out of the docs folder, because w
 changed file counts as nothing remembered. Then `lost` on the page link still makes Galley ask.
 
 Pictures come from the address Confluence redirects to. It must be an Atlassian host, and the token isn't sent there.
+
+## History of a doc
+
+Several agents can write to one doc, so Galley keeps every version it sees in `.galley/history` (`src/server/history.ts`).
+`texts/<sha-256>.md` holds each text once. `docs/<hash of the path>/<version>.json` says when it was there and how it came:
+first seen, changed on disk, edited in Galley, changed by Galley (links after a move), synced, restored, moved, trashed or
+deleted. Which agent wrote to the disk is not known, and never guessed.
+
+- **What it sees.** Every write goes through `DocStore`, which notes the text before and after. The app also notes every doc
+  when it opens, and each change the watcher reports. Two changes while no Galley runs, or within the 80 ms the watcher waits
+  for a file to settle, leave only the last one. A doc that was moved without Galley starts a new history at its new path.
+- **Many writers.** Every file is written once under a new name and never changed, so there is no lock and nobody waits. A text
+  is written before the version that names it. One that nothing names is only deleted after an hour.
+- **A save never depends on it.** When it can't be written, the save goes on and the reader is told once. Only a restore needs
+  it: if the text it replaces can't be kept there, that text goes to `.galley/trash`, and if that fails too, nothing is restored.
+- **Where.** The nearest `.galley/history` at or above the doc, so a command run in a folder inside finds the same one. It has a
+  `.gitignore` of `*`, and only the owner can read it. A link in its place is refused.
+
+What is dropped (`src/server/history-limits.ts`):
+
+- While the reader types, the app saves all the time. One version a minute stays, plus the longest text before a deletion of
+  more than half. Only text typed over the reader's own text is thinned, never what somebody else replaced or what changed on disk.
+- Once a day, versions older than 90 days go, and then the oldest ones until all texts together are under 200 million
+  characters. The newest 20 of each doc always stay, whatever their age and size.
 
 ## Safety
 

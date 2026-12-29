@@ -209,7 +209,7 @@ export class Importer {
       }
       const { markdown, lost, originals } = await this.convert(page, body, path, paths);
       const diagrams = await saveSources();
-      const doc = current ? await this.store.save(path, markdown, current.hash) : await this.store.create(path, markdown);
+      const doc = current ? await this.store.save(path, markdown, current.hash, "synced") : await this.store.create(path, markdown, "synced");
       await this.remember(doc, page, lost, originals, diagrams);
       return { ...item, result: current ? "updated" : "created", lost, ...(diagrams.length ? { diagrams } : {}) };
     } catch (error: unknown) {

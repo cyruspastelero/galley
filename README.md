@@ -67,6 +67,15 @@ Agents write plain Mermaid and pick from [the shapes and icons](docs/diagrams.md
 Point at a diagram and choose **Edit diagram** to change it by clicking: words, shapes, icons, arrows and highlights.
 Galley writes the Mermaid text for you, and leaves the rest of it as it was.
 
+### Get a text back
+
+Several agents can work side by side, and one may write over another. Galley keeps the versions it sees on your computer.
+Choose **History** in a doc's menu to see when it changed and what, and **Restore this version** to put one back. The text it
+replaces is kept too. For agents there is `galley history <file.md>`.
+
+Galley sees what changes while the app is open, and what its own commands change. It keeps 90 days, and always the newest 20
+versions of each doc.
+
 ### Publish as yourself
 
 Pick a space and a parent page once. Galley uploads the diagrams and pictures, and remembers which page belongs to which
@@ -306,6 +315,8 @@ Confluence blocks. Table columns get widths that follow their text:
   asks again. On the command line an agent could give that yes itself, so its instructions tell it to ask you first.
 - Deleting a doc moves it to `.galley/trash` in the same folder. In Confluence, Galley only deletes pages you created in your
   personal space.
+- Old versions are in `.galley/history` in your docs folder, also of docs you deleted. They are never synced, published or
+  added to git. Delete that folder to forget them.
 
 Programs that run under your own account, agents included, can already read your files and may be able to use the saved
 token. Galley doesn't try to stop them.

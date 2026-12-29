@@ -58,7 +58,7 @@ export const extras = {
     }),
   ),
 };
-const documentCheck = shape<Doc>({
+export const documentCheck = shape<Doc>({
   ...summary,
   ...extras,
   markdown: string,
@@ -68,8 +68,9 @@ const documentCheck = shape<Doc>({
   headings: array(shape<Heading>({ level: number, text: string, slug: string })),
 });
 const eventCheck = shape<DocEvent>({
-  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" || v === "mirror",
+  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" || v === "mirror" || v === "history",
   path: string,
+  message: (v): v is string | undefined => v === undefined || string(v),
 });
 
 export class Conflict extends Error {
@@ -114,7 +115,7 @@ export async function request<T>(url: string, check: Check<T>, body?: object, me
   return data;
 }
 
-async function requestDoc(url: string, body?: object, method?: string) {
+export async function requestDoc(url: string, body?: object, method?: string) {
   return unlockFiles(await request(url, documentCheck, body, method));
 }
 

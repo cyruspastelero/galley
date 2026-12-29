@@ -4,11 +4,12 @@ import { addEditButtons, useDiagramEditor } from "./EditDiagram";
 import { diagram } from "./images";
 import type { Proof } from "./proof";
 
-const Content = memo(function Content({ html, doc }: { html: string; doc: string }) {
+/** `isFixed` is for a text that cannot be edited where it is shown. */
+export const Content = memo(function Content({ html, doc, isFixed }: { html: string; doc: string; isFixed?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelectorAll("pre, code, kbd").forEach((node) => node.setAttribute("translate", "no"));
-    if (ref.current) addEditButtons(ref.current);
+    if (ref.current && !isFixed) addEditButtons(ref.current);
     let active = true;
     ref.current?.querySelectorAll<HTMLElement>(".diagram pre").forEach(async (source) => {
       try {

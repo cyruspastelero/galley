@@ -77,7 +77,25 @@ export interface SearchResult {
 }
 
 export interface DocEvent {
-  type: "added" | "changed" | "removed" | "mirror";
-  /** Empty for "mirror", which says that the copy of the space has a new state. */
+  /** "history" says that old versions cannot be kept, with the reason in `message`. */
+  type: "added" | "changed" | "removed" | "mirror" | "history";
+  /** Empty for "mirror", which says that the copy of the space has a new state, and for "history". */
   path: string;
+  message?: string;
+}
+
+/** Who changed a doc, only as far as Galley can know. Which agent wrote to the disk is never known. */
+export type Writer = "found" | "disk" | "edited" | "galley" | "synced" | "restored";
+/** What else happened to it. The text is the one it had then. */
+export type Fate = "moved" | "left" | "trashed" | "deleted";
+
+export interface DocVersion {
+  id: string;
+  /** ISO timestamp. */
+  time: string;
+  by: Writer | Fate;
+  /** The same in words. */
+  what: string;
+  /** Length of the text. */
+  size: number;
 }

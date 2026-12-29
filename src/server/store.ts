@@ -4,7 +4,8 @@ import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { buildDoc, summarize } from "../core/document.js";
 import { hashText } from "../core/parse.js";
-import type { Doc, DocSummary, SearchResult } from "../core/types.js";
+import type { Doc, DocSummary, DocVersion, SearchResult, Writer } from "../core/types.js";
+import { History } from "./history.js";
 
 export type StoreErrorCode = "invalid" | "missing" | "exists" | "conflict" | "unreadable";
 
@@ -72,11 +73,13 @@ export class DocStore {
   /** Writes run one at a time, so a save cannot slip between another save's check and its write. */
   private constructor(
     readonly root: string,
+    readonly history: History,
     private readonly queue: { last: Promise<unknown> } = { last: Promise.resolve() },
   ) {}
 
   static async open(folder: string): Promise<DocStore> {
-    return new DocStore(await realpath(folder));
+    const root = await realpath(folder);
+    return new DocStore(root, new History(root));
   }
 
   /** A store for one folder in this one. Both take turns writing. The folder must be a real one, not a link to another place. */
@@ -87,7 +90,7 @@ export class DocStore {
       throw error;
     });
     if (real !== root || !(await stat(real)).isDirectory()) throw new StoreError("invalid", `"${folder}" is not a folder in ${this.root}.`);
-    return new DocStore(root, this.queue);
+    return new DocStore(root, this.history, this.queue);
   }
 
   async list(): Promise<DocSummary[]> {
@@ -115,7 +118,8 @@ export class DocStore {
     return { ...doc, notes: [...doc.notes, ...missing.filter((note) => note !== null)] };
   }
 
-  create(path: string, markdown: string): Promise<Doc> {
+  /** `by` is only for the history of the doc. */
+  create(path: string, markdown: string, by: Writer = "galley"): Promise<Doc> {
     return this.exclusive(async () => {
       const file = await this.resolveDoc(path);
       await mkdir(dirname(file), { recursive: true });
@@ -125,6 +129,7 @@ export class DocStore {
         if (hasCode(error, "EEXIST")) throw new StoreError("exists", `"${path}" already exists. Choose another name.`);
         throw error;
       }
+      await this.history.note(file, markdown, by);
       return this.read(path);
     });
   }
@@ -141,33 +146,90 @@ export class DocStore {
     });
   }
 
-  save(path: string, markdown: string, baseHash: string): Promise<Doc> {
+  save(path: string, markdown: string, baseHash: string, by: Writer = "galley"): Promise<Doc> {
     return this.exclusive(async () => {
       const file = await this.resolveDoc(path);
-      await this.assertUnchanged(file, path, baseHash);
-      // Write beside the file, then swap, so a crash cannot leave half a document.
-      const target = await this.realInside(file, path);
-      const temporary = join(dirname(target), `.galley-${randomUUID()}.tmp`);
-      try {
-        await writeFile(temporary, markdown, { mode: (await stat(target)).mode });
-        // Agents do not wait for Galley. Checking again right before the swap leaves only an instant to collide in.
-        await this.assertUnchanged(file, path, baseHash);
-        await rename(temporary, target);
-      } catch (error: unknown) {
-        await rm(temporary, { force: true });
-        throw error;
-      }
+      const before = await this.assertUnchanged(file, path, baseHash);
+      await this.history.seen(file, before);
+      await this.swap(file, path, markdown, baseHash);
+      if (markdown !== before) await this.history.note(file, markdown, by);
       return this.read(path);
     });
+  }
+
+  /** Notes the text of a doc as it is on the disk now, or that it is gone. */
+  noteDisk(path: string): Promise<void> {
+    return this.exclusive(async () => {
+      const file = await this.resolveDoc(path);
+      const markdown = await this.textOf(file, path);
+      if (markdown !== null) await this.history.seen(file, markdown);
+      else if (await this.isGone(path)) await this.history.ended(file, "deleted");
+    });
+  }
+
+  /** What is here now, so the first change after this has something before it. */
+  async noteAll(isStopped: () => boolean = () => false): Promise<void> {
+    for (const path of await this.walk("")) {
+      if (isStopped()) return;
+      await this.noteDisk(path).catch((error: unknown) => {
+        if (!(error instanceof StoreError)) throw error; // It leads outside, or went away meanwhile.
+      });
+    }
+  }
+
+  /** Newest first. The doc does not have to be there any more. */
+  async versions(path: string): Promise<DocVersion[]> {
+    return this.history.versions(await this.resolveDoc(path));
+  }
+
+  async version(path: string, id: string): Promise<{ version: DocVersion; markdown: string; before: string | null }> {
+    const file = await this.resolveDoc(path);
+    const versions = await this.history.versions(file);
+    const index = versions.findIndex((version) => version.id === id);
+    const [version, previous] = index < 0 ? [] : versions.slice(index, index + 2);
+    if (!version) throw new StoreError("missing", `"${path}" has no version "${id}".`);
+    return { version, markdown: await this.versionText(file, id), before: previous ? await this.history.text(file, previous.id) : null };
+  }
+
+  /** `baseHash` is the text the reader saw, or null when there was no doc. The text that is replaced is always kept. */
+  restore(path: string, id: string, baseHash: string | null): Promise<{ doc: Doc; replaced: string | null }> {
+    return this.exclusive(async () => {
+      const file = await this.resolveDoc(path);
+      const markdown = await this.versionText(file, id);
+      if (await this.isGone(path)) {
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, markdown, { flag: "wx" }).catch((error: unknown) => {
+          if (hasCode(error, "EEXIST")) throw new StoreError("exists", `"${path}" was made again at this moment. Look at it, then try again.`);
+          throw error;
+        });
+        await this.history.note(file, markdown, "restored");
+        return { doc: await this.read(path), replaced: null };
+      }
+      const current = await this.assertUnchanged(file, path, baseHash);
+      if (current === markdown) return { doc: await this.read(path), replaced: null };
+      const replaced = await this.history.seen(file, current);
+      if (replaced === null) await writeFile((await this.placeInTrash(path)).target, current, { flag: "wx" });
+      await this.swap(file, path, markdown, hashText(current));
+      await this.history.note(file, markdown, "restored");
+      return { doc: await this.read(path), replaced };
+    });
+  }
+
+  /** Waits for every write, and for the history. */
+  async settled(): Promise<void> {
+    await this.queue.last;
+    await this.history.settled();
   }
 
   rename(from: string, to: string): Promise<Doc> {
     return this.exclusive(async () => {
       const source = await this.resolveDoc(from);
       const target = await this.resolveDoc(to);
-      await this.load(source, from);
+      const { markdown } = await this.load(source, from);
+      await this.history.seen(source, markdown);
       await mkdir(dirname(target), { recursive: true });
       await this.moveFile(source, target, to);
+      await this.history.moved(source, target, markdown);
       return this.read(to);
     });
   }
@@ -178,8 +240,11 @@ export class DocStore {
       const source = await this.resolveDoc(path);
       await this.realInside(source, path);
       if (baseHash !== undefined) await this.assertUnchanged(source, path, baseHash);
+      const markdown = await this.textOf(source, path);
+      if (markdown !== null) await this.history.seen(source, markdown);
       const { target, trashedTo } = await this.placeInTrash(path);
       await this.moveFile(source, target, path);
+      if (markdown !== null) await this.history.ended(source, "trashed");
       return trashedTo;
     });
   }
@@ -365,10 +430,40 @@ export class DocStore {
     }
   }
 
-  private async assertUnchanged(file: string, path: string, baseHash: string): Promise<void> {
-    if (hashText((await this.load(file, path)).markdown) !== baseHash) {
-      throw new StoreError("conflict", "This file changed on disk after you opened it.", await this.read(path));
+  /** The text, which is still the one with this hash. */
+  private async assertUnchanged(file: string, path: string, baseHash: string | null): Promise<string> {
+    const { markdown } = await this.load(file, path);
+    if (hashText(markdown) !== baseHash) throw new StoreError("conflict", "This file changed on disk after you opened it.", await this.read(path));
+    return markdown;
+  }
+
+  /** Writes beside the file, then swaps, so a crash cannot leave half a document. */
+  private async swap(file: string, path: string, markdown: string, baseHash: string): Promise<void> {
+    const target = await this.realInside(file, path);
+    const temporary = join(dirname(target), `.galley-${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, markdown, { mode: (await stat(target)).mode });
+      // Agents do not wait for Galley. Checking again right before the swap leaves only an instant to collide in.
+      await this.assertUnchanged(file, path, baseHash);
+      await rename(temporary, target);
+    } catch (error: unknown) {
+      await rm(temporary, { force: true });
+      throw error;
     }
+  }
+
+  /** Null when it is gone or is not text. */
+  private textOf(file: string, path: string): Promise<string | null> {
+    return this.load(file, path).then(({ markdown }) => markdown, (error: unknown) => {
+      if (error instanceof StoreError) return null;
+      throw error;
+    });
+  }
+
+  private async versionText(file: string, id: string): Promise<string> {
+    const text = await this.history.text(file, id);
+    if (text === null) throw new StoreError("missing", `The text of version "${id}" is not kept any more.`);
+    return text;
   }
 
   /** Never replaces an existing file, and an agent still writing to the old name loses nothing. */

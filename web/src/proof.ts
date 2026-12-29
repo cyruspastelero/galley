@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { Doc, DocSummary } from "../../src/core/types";
 import { api, Conflict } from "./api";
+import { historyApi } from "./versions";
 import { changes, message, reconcile, type Draft } from "./model";
 
 interface Snapshot {
@@ -163,6 +164,31 @@ export class Proof {
     return this.state.doc;
   }
 
+  /** Puts an old version back. What was typed is saved first, so that it is kept as well. */
+  restore = async (id: string) => {
+    const doc = await this.savedDocument().catch(() => {
+      throw new Error(this.state.conflict ? "Decide about the file conflict first. Then restore." : "Your last edits could not be saved, so nothing was restored.");
+    });
+    ++this.revision;
+    this.patch({ saving: true });
+    try {
+      this.show(await historyApi.restore(this.path, id, doc.hash), true);
+    } catch (error) {
+      if (!(error instanceof Conflict)) throw error;
+      this.show(error.current);
+      throw new Error("The doc changed just now, so nothing was restored. Look at it first, then try again.");
+    } finally {
+      this.settle();
+    }
+  };
+
+  private settle() {
+    this.patch({ saving: false });
+    if (!this.refreshPending) return;
+    this.refreshPending = false;
+    void this.refresh();
+  }
+
   private async writeDraft() {
     const { draft, conflict, saving } = this.state;
     if (!draft || conflict || saving) return;
@@ -180,11 +206,7 @@ export class Proof {
         this.patch({ conflict: error.current });
       } else this.patch({ failure: message(error) });
     } finally {
-      this.patch({ saving: false });
-      if (this.refreshPending) {
-        this.refreshPending = false;
-        void this.refresh();
-      }
+      this.settle();
     }
   }
   /** Takes over text that was typed in a doc before it moved here. */

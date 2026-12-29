@@ -14,6 +14,7 @@ import { ImportDialog, PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
 import { folderOf, link } from "./model";
 import { carry, sessionFor, useProof } from "./proof";
+import { HistoryDialog } from "./HistoryDialog";
 import { ReplaceDialog, ReplaceNotices } from "./ReplaceDialog";
 import { useReplace } from "./useReplace";
 import { useViews, type MirrorModal } from "./useViews";
@@ -26,13 +27,14 @@ import "./library.css";
 import "./mirror.css";
 import "./overlays.css";
 import "./replace.css";
+import "./history.css";
 import "./workspace.css";
 import "./document.css";
 import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type Modal = Operation | MirrorModal | "import" | "push" | "replace" | "commands" | "help" | "drawer";
+type Modal = Operation | MirrorModal | "import" | "push" | "replace" | "history" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
 
@@ -150,6 +152,7 @@ function paletteActions(desk: Desk) {
       { label: cursor ? "Read" : "Edit", run: toggleEdit },
       { label: "Copy for Confluence", run: copyPrimary },
       { label: "Copy file path", run: file },
+      { label: "History", run: () => show("history") },
     );
   if (doc && !dirty)
     actions.push(
@@ -252,7 +255,7 @@ function Surface({ desk }: { desk: Desk }) {
 
 function SaveAlerts({ desk }: { desk: Desk }) {
   const {
-    workspace: { offline, gone, path, mirror },
+    workspace: { offline, gone, path, mirror, problem, dismiss },
     toggleLibrary,
     session,
   } = desk;
@@ -262,6 +265,11 @@ function SaveAlerts({ desk }: { desk: Desk }) {
     <>
       {" "}
       {offline && <div role="alert">Can’t reach your docs. Start Galley if it stopped, or open the link it shows in the terminal. Reconnecting…</div>}
+      {problem && (
+        <div role="alert">
+          {problem} <button onClick={dismiss}>Dismiss</button>
+        </div>
+      )}
       {storageError && <div role="alert">{storageError}</div>}
       {isGone && (
         <div role="alert">
@@ -320,6 +328,7 @@ function Header({ desk }: { desk: Desk }) {
       edit={toggleEdit}
       editing={!!cursor}
       status={status}
+      history={() => show("history")}
       copy={copy}
       busy={busy}
       dirty={dirty}
@@ -363,6 +372,7 @@ function NewDialog({ desk, state, complete }: { desk: Desk; state: State; comple
 
 function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
   const { workspace, modal, close } = desk;
+  const { doc, proof } = desk.session;
   const { docs, path, state, mirror } = workspace;
   const complete = (target: string) => {
     close();
@@ -394,6 +404,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
       {modal === "replace" && desk.replacing.job && (
         <ReplaceDialog job={desk.replacing.job} connect={desk.replacing.connect} titleOf={desk.replacing.titleOf} close={close} />
       )}
+      {modal === "history" && doc && <HistoryDialog path={path} title={doc.title} proof={proof} hash={doc.hash} notify={desk.notify} close={close} />}
       {state && modal === "new" && <NewDialog desk={desk} state={state} complete={complete} />}
       {state && (modal === "rename" || modal === "trash") && (
         <FileDialog mode={modal} state={state} path={path} trash={trashFor(path, mirror)} close={close} complete={complete} />

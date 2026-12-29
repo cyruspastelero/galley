@@ -459,7 +459,7 @@ export async function importInto(store: DocStore, { client, site }: Session, pag
 
 async function detach(store: DocStore, doc: Doc): Promise<void> {
   const { markdown, count } = withoutKept(doc.markdown);
-  if (count) await store.save(doc.path, markdown, doc.hash);
+  if (count) await store.save(doc.path, markdown, doc.hash, "synced");
 }
 
 /** The mirror a file is in, with its path from the docs root. Null for a file that is in none. */

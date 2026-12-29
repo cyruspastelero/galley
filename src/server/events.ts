@@ -9,12 +9,15 @@ import { isDocPath } from "./store.js";
 const HEARTBEAT_MS = 25_000;
 const LOOK_EVERY_MS = 1_000;
 
+const lineOf = (event: DocEvent): string => `data: ${JSON.stringify(event)}\n\n`;
+
 /** Watches the folder and tells every open page what changed. */
 export class DocEvents {
   private readonly clients = new Set<ServerResponse>();
   private readonly heartbeat = setInterval(() => this.broadcast(": keep-alive\n\n"), HEARTBEAT_MS);
 
   private readonly onSettings = (): void => this.mirrorChanged();
+  private problem: DocEvent | null = null;
 
   private constructor(
     private readonly watcher: FSWatcher,
@@ -25,8 +28,11 @@ export class DocEvents {
     for (const file of settings) watchFile(file, { interval: LOOK_EVERY_MS, persistent: false }, this.onSettings);
   }
 
-  /** `settings` are the files that say how the copy of a space is doing. The command line writes them too. */
-  static async start(root: string, settings: readonly string[] = []): Promise<DocEvents> {
+  /**
+   * `settings` are the files that say how the copy of a space is doing. The command line writes them too. `onChange` gets
+   * every doc that changed, for its history.
+   */
+  static async start(root: string, settings: readonly string[] = [], onChange: (path: string) => void = () => undefined): Promise<DocEvents> {
     const toPath = (file: string): string => relative(root, file).split(sep).join("/");
     const watcher = watch(root, {
       ignoreInitial: true,
@@ -37,7 +43,9 @@ export class DocEvents {
     const events = new DocEvents(watcher, settings);
     const forward = (type: DocEvent["type"]) => (file: string) => {
       const path = toPath(file);
-      if (isDocPath(path)) events.send({ type, path });
+      if (!isDocPath(path)) return;
+      onChange(path);
+      events.send({ type, path });
     };
     watcher.on("add", forward("added")).on("change", forward("changed")).on("unlink", forward("removed"));
     watcher.on("error", (error) => process.stderr.write(`galley: watching the folder failed: ${String(error)}\n`));
@@ -49,6 +57,7 @@ export class DocEvents {
     response.writeHead(200, { ...SECURITY_HEADERS, "content-type": "text/event-stream", "cache-control": "no-store" });
     response.write("retry: 1000\n\n");
     this.clients.add(response);
+    if (this.problem) response.write(lineOf(this.problem));
     response.on("close", () => this.clients.delete(response));
   }
 
@@ -63,8 +72,14 @@ export class DocEvents {
     this.send({ type: "mirror", path: "" });
   }
 
+  /** Old versions cannot be kept. A page that opens later hears it too. */
+  historyFailed(message: string): void {
+    this.problem = { type: "history", path: "", message };
+    this.send(this.problem);
+  }
+
   private send(event: DocEvent): void {
-    this.broadcast(`data: ${JSON.stringify(event)}\n\n`);
+    this.broadcast(lineOf(event));
   }
 
   private broadcast(message: string): void {

@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCopy } from "../core/document.js";
+import { buildCopy, buildDoc } from "../core/document.js";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { Access } from "./access.js";
@@ -12,7 +12,7 @@ import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
 import { MirrorRoutes } from "./mirror-routes.js";
-import { DocStore } from "./store.js";
+import { DocStore, StoreError } from "./store.js";
 
 export const VERSION = "0.3.0";
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));
@@ -55,11 +55,11 @@ const routes: Record<string, Handler> = {
     const title = typeof body["title"] === "string" && body["title"].trim() ? body["title"] : titleFromPath(path);
     const markdown = fillTemplate(body["template"] === undefined ? "blank" : requireString(body, "template"), title, todayIso());
     if (markdown === null) throw new HttpError(400, "There is no template with that name.");
-    sendJson(response, 201, await store.create(path, markdown));
+    sendJson(response, 201, await store.create(path, markdown, "edited"));
   },
   "PUT /api/doc": async ({ store, request, response }) => {
     const body = await readJson(request);
-    sendJson(response, 200, await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash")));
+    sendJson(response, 200, await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash"), "edited"));
   },
   "POST /api/rename": async ({ confluence, request, response }) => {
     const body = await readJson(request);
@@ -68,6 +68,22 @@ const routes: Record<string, Handler> = {
   },
   "POST /api/trash": async ({ confluence, request, response }) =>
     sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
+  "GET /api/history": async ({ store, response, url }) => {
+    const path = requireQuery(url, "path");
+    await store.noteDisk(path);
+    sendJson(response, 200, { versions: await store.versions(path) });
+  },
+  "GET /api/history/version": async ({ store, response, url }) => {
+    const path = requireQuery(url, "path");
+    const { version, markdown, before } = await store.version(path, requireQuery(url, "id"));
+    const blocks = before === null ? null : buildDoc(path, before, version.time).blocks;
+    sendJson(response, 200, { version, doc: buildDoc(path, markdown, version.time), before: blocks });
+  },
+  "POST /api/history/restore": async ({ store, request, response }) => {
+    const body = await readJson(request);
+    const { doc } = await store.restore(requireString(body, "path"), requireString(body, "id"), requireString(body, "baseHash"));
+    sendJson(response, 200, doc);
+  },
   "GET /api/mirror": ({ mirror, response }) => mirror.read(response),
   "POST /api/mirror/start": async ({ mirror, request, response }) => mirror.start(await readJson(request), response),
   "POST /api/mirror/sync": ({ mirror, response }) => mirror.sync(response),
@@ -146,7 +162,18 @@ export interface ServerOptions {
 
 export async function startServer(folder: string, port: number, { syncEveryMs }: ServerOptions = {}): Promise<RunningServer> {
   const store = await DocStore.open(folder);
-  const events = await DocEvents.start(store.root, ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name)));
+  const noted = (work: Promise<void>): void => {
+    work.catch((error: unknown) => {
+      if (!(error instanceof StoreError)) process.stderr.write(`galley: a change was not noted in the history: ${String(error)}\n`);
+    });
+  };
+  const settings = ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name));
+  const events = await DocEvents.start(store.root, settings, (path) => noted(store.noteDisk(path)));
+  const { onProblem } = store.history;
+  store.history.onProblem = (message) => {
+    onProblem(message);
+    events.historyFailed(message);
+  };
   const copy = new Mirror(store, () => events.mirrorChanged());
   const confluence = new ConfluenceRoutes(store, copy);
   const mirror = new MirrorRoutes(copy, (site) => confluence.require(site), (error) => confluence.forgetRefused(error));
@@ -157,8 +184,10 @@ export async function startServer(folder: string, port: number, { syncEveryMs }:
       sendError(response, error);
     });
   });
+  let isClosing = false;
   try {
     const actualPort = await listen(server, port);
+    const looking = store.noteAll(() => isClosing).catch((error: unknown) => void process.stderr.write(`galley: the docs were not all noted in the history: ${String(error)}\n`));
     if (syncEveryMs) mirror.schedule(syncEveryMs);
     // Not "localhost": that can also mean ::1, where another account's program may be listening for the key.
     const url = `http://127.0.0.1:${actualPort}`;
@@ -167,10 +196,13 @@ export async function startServer(folder: string, port: number, { syncEveryMs }:
       // "?open" makes a tab that already shows Galley load again instead of only changing its hash.
       link: `${url}/?open#key=${access.key}`,
       close: async () => {
+        isClosing = true;
         await mirror.close();
         await events.close();
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        await looking;
+        await store.settled();
       },
     };
   } catch (error: unknown) {

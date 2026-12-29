@@ -11,6 +11,7 @@ import {
   FilePenLine,
   FilePlus2,
   Files,
+  History,
   FileText,
   Link2,
   PanelLeft,
@@ -109,6 +110,7 @@ interface Props {
   edit: () => void;
   editing: boolean;
   status: string;
+  history: () => void;
   copy: (target: CopyTarget) => void;
   busy: boolean;
   dirty: boolean;
@@ -195,6 +197,10 @@ export function Toolbar(p: Props) {
             <button onClick={p.file}>
               <Link2 />
               Copy file path
+            </button>
+            <button onClick={p.history}>
+              <History />
+              History
             </button>
             {p.replace && (
               <button disabled={p.dirty} onClick={p.replace}>

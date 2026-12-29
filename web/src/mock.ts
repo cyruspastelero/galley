@@ -5,15 +5,20 @@ import { isReplaceScene, setReplaceScene } from "./mockReplace";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core/templates";
-import type { Doc, DocEvent } from "../../src/core/types";
+import type { Doc, DocEvent, DocVersion, Writer } from "../../src/core/types";
 
 const files = new Map<string, Doc>();
 const listeners = new Set<ServerResponse>();
 function notify(type: DocEvent["type"], path: string) {
   for (const response of listeners) response.write("data: " + JSON.stringify({ type, path }) + "\n\n");
 }
-function write(path: string, markdown: string) {
+const versions = new Map<string, { version: DocVersion; markdown: string }[]>();
+const WORDS: Record<Writer, string> = { found: "First seen by Galley", disk: "Changed on disk", edited: "Edited in Galley", galley: "Changed by Galley", synced: "Synced from Confluence", restored: "Restored" };
+function write(path: string, markdown: string, by: Writer = "disk") {
   const doc = buildDoc(path, markdown, new Date().toISOString());
+  const kept = versions.get(path) ?? [];
+  const writer = kept.length ? by : "found";
+  versions.set(path, [{ version: { id: `v${kept.length}`, time: doc.modifiedAt, by: writer, what: WORDS[writer], size: markdown.length }, markdown }, ...kept]);
   const type = files.has(path) ? "changed" : "added";
   files.set(path, doc);
   notify(type, path);
@@ -112,7 +117,7 @@ async function mutation(request: IncomingMessage, response: ServerResponse, acti
     return { trashedTo: ".galley/trash/" + file.path };
   }
   if (request.method === "PUT" && file && typeof markdown === "string") {
-    if (file.hash === baseHash) return write(file.path, markdown);
+    if (file.hash === baseHash) return write(file.path, markdown, "edited");
     response.statusCode = 409;
     return { error: "File changed.", current: file };
   }
@@ -159,6 +164,21 @@ function read(action: string, params: URLSearchParams) {
   return doc;
 }
 
+async function mockHistory(request: IncomingMessage, response: ServerResponse, action: string, params: URLSearchParams) {
+  const data = await payload(request);
+  const path = String(data["path"] ?? params.get("path"));
+  const kept = versions.get(path) ?? [];
+  if (action === "history") return { versions: kept.map(({ version }) => version) };
+  const index = kept.findIndex(({ version }) => version.id === (data["id"] ?? params.get("id")));
+  const [found, before] = [kept[index], kept[index + 1]];
+  if (!found) return;
+  if (action === "history/version") return { version: found.version, doc: buildDoc(path, found.markdown, found.version.time), before: before ? buildDoc(path, before.markdown, "").blocks : null };
+  const current = files.get(path);
+  if (current?.hash === data["baseHash"]) return write(path, found.markdown, "restored");
+  response.statusCode = 409;
+  return { error: "File changed.", current };
+}
+
 async function answer(request: IncomingMessage, response: ServerResponse, url: URL, action: string) {
   if (action === "scene") {
     const name = url.searchParams.get("name");
@@ -167,6 +187,7 @@ async function answer(request: IncomingMessage, response: ServerResponse, url: U
     else scene(name as Scene);
     return {};
   }
+  if (action.startsWith("history")) return mockHistory(request, response, action, url.searchParams);
   if (action.startsWith("mirror")) return mockMirror(action, await payload(request), isConnected(), desk, response);
   if (action.startsWith("confluence")) return mockConfluence(url, action, await payload(request), desk, response);
   return request.method === "GET" ? read(action, url.searchParams) : mutation(request, response, action);
