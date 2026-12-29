@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { guide } from "../core/guide.js";
+import { guide, pageTitles } from "../core/guide.js";
 
 const SKILLS = fileURLToPath(new URL("../../skills", import.meta.url));
 /** Claude Code reads the first, Codex and other agents the second. */
@@ -14,6 +14,10 @@ This folder is open in Galley. Run \`galley guide\` before you write, move or pu
 Use \`galley where "Title" --json\` to find the doc or choose where to write it.
 Follow **Live edits** in \`galley guide\` to report your name, document and current line while editing.
 When the reader asks for a local link, run \`galley link <file-or-folder> --json\` and give them its \`url\`.
+
+### Page titles
+
+${pageTitles}
 `;
 
 function hasCode(error: unknown, code: string): boolean {

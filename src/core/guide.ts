@@ -1,8 +1,21 @@
+/** Also included in the short instructions appended to existing AGENTS.md files. */
+export const pageTitles = `Keep the reader's exact title. Leave existing titles and paths alone unless the reader asks you to change them.
+
+- Name a new parent for its topic, like \`# Payments\`. Use sentence case and preserve proper names and acronyms.
+- For a subpage, use \`Parent: Child\`. Copy the full parent title, add a colon and one space, then name the child in sentence case.
+  Under \`payments.md\`, put \`# Payments: Refund policy\` in \`payments/refund-policy.md\`.
+- Distinguish siblings by subject, like \`Payments: Refund policy\` and \`Payments: Refund API\`. Avoid generic titles like
+  \`Overview\` and suffixes like \`Draft\` or \`v2\`. Pass the same title without the heading mark to \`galley where\` and \`galley new --title\`.`;
+
 /** What an agent needs to know. Written by `galley init`, printed by `galley guide`. */
 export const guide = `# Writing docs in this folder
 
 This folder is open in Galley. Write a Markdown file here and it appears in the app at once. The reader checks it,
 then pastes it into Confluence, where the blocks below become native Confluence blocks.
+
+## Page titles
+
+${pageTitles}
 
 ## Where to write
 
@@ -10,11 +23,11 @@ then pastes it into Confluence, where the blocks below become native Confluence 
    With \`kind: "folder"\`, stay inside it. A \`localId\` is a file URI. Pass it to \`galley link\` to get the Galley URL.
    For a folder ID, \`galley list "<localId>" --json\` and \`galley where "Title" --in "<localId>" --json\` work even offline.
    Otherwise start in the docs folder that contains these instructions.
-2. To find a place, run \`galley where "Payments: Refund plan" --in <folder> --json\` with the proposed title.
+2. To find a place, run \`galley where "Payments: Refund policy" --in <folder> --json\` with the proposed title.
    Omit \`--in\` in this folder. Add \`--mine\` only for a requested personal Confluence copy. Leave sync settings alone.
 3. Use \`path\` relative to \`root\`. For \`edit\`, read that doc first. For \`choose\`, inspect \`choices\` and ask if the topic is
    still unclear. For \`create\`, check \`galley list <folder> --json\` for the same topic under another title, then use
-   \`galley new <file.md> --title "Payments: Refund plan"\`. Stop if the path conflicts with the reader's request.
+   \`galley new <file.md> --title "Payments: Refund policy"\`. Stop if the path conflicts with the reader's request.
 4. Put children of \`payments.md\` in \`payments/\`. Children of \`payments/index.md\` go beside it. Use \`linkToParent\` and
    \`linkFromParent\` as relative Markdown destinations. Only change the parent, move docs or publish if asked.
    In an existing Confluence folder, put the new docs directly inside it. A plain directory alone creates no page.
@@ -36,7 +49,7 @@ Keep checking history when others may be writing. Don't start a server for repor
 
 ## Rules
 
-- One topic per file, in kebab-case, ending in \`.md\`. Group related files in folders: \`payments/refund-plan.md\`.
+- One topic per file, in kebab-case, ending in \`.md\`. Group related files in folders like \`payments/refund-policy.md\`.
 - Start with one \`# Title\`. Confluence takes it as the page title, so don't repeat it below.
 - Edit the existing file when a doc changes. The reader sees which blocks are new.
 - Keep pictures next to the doc and link them with a relative path.

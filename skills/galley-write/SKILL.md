@@ -11,7 +11,7 @@ reads it there and decides when it is published.
 1. **Find the folder.** Honor the reader's path. A copied Galley reference gives an absolute `path`. For `kind: "document"`,
    edit that file. For `kind: "folder"`, work inside it. Otherwise find the docs folder whose `AGENTS.md` mentions Galley.
    If there are several, use the one named for the project or ask which one.
-2. **Find the doc.** Run `galley where "Payments: Refund plan" --in <folder> --json` with the actual title. Add `--mine`
+2. **Find the doc.** Run `galley where "Payments: Refund policy" --in <folder> --json` with the actual title. Add `--mine`
    only when the reader requested their synced personal space. Never enable sync for this. Resolve `path` under `root`.
    For `edit`, read that file. For `choose`, inspect `choices` and ask if several still fit. For `create`, check
    `galley list <folder> --json` for the topic under another title. Stop if the result conflicts with the reader's path.
@@ -31,6 +31,16 @@ reads it there and decides when it is published.
    the older app. Otherwise open the docs root once with `galley <docs-root>` if allowed, then retry.
    If you cannot open the app, give the reader the command.
    Never paste the private launcher or browser key into a reply.
+
+## Page titles
+
+Keep the reader's exact title. Leave existing titles and paths alone unless the reader asks you to change them.
+
+- Name a new parent for its topic, like `# Payments`. Use sentence case and preserve proper names and acronyms.
+- For a subpage, use `Parent: Child`. Copy the full parent title, add a colon and one space, then name the child in sentence case.
+  Under `payments.md`, put `# Payments: Refund policy` in `payments/refund-policy.md`.
+- Distinguish siblings by subject, like `Payments: Refund policy` and `Payments: Refund API`. Avoid generic titles like
+  `Overview` and suffixes like `Draft` or `v2`. Pass the same title without the heading mark to `galley where` and `galley new --title`.
 
 ## Make it read like a person wrote it
 
