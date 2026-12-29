@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { htmlToAdf } from "../src/confluence/adf.js";
 import type { CancelPlan } from "../src/confluence/replace-cancel.js";
@@ -131,9 +133,37 @@ describe("an old page that becomes closed to some people", () => {
     expect((await run()).failed).toMatch(/has the text.*everyone/);
   });
 
+  it("before the new page is made: none is made", async () => {
+    const { approval } = await planOf();
+    during("GET", /spaces\/7\/pages$/, () => during("GET", /spaces\/7\/pages$/, limit));
+    const start = kit.fake.requests.length;
+    expect((await apply(approval)).body.failed).toMatch(/only some people/i);
+    expect(writesSince(start)).toEqual([]);
+  });
+
+  it("right after the new page is made: not even its classification is sent", async () => {
+    kit.fake.levels.set("201", "3");
+    const { approval } = await planOf();
+    during("POST", /v2\/pages$/, limit);
+    const start = kit.fake.requests.length;
+    expect((await apply(approval)).body.failed).toMatch(/only some people/i);
+    expect(writesSince(start)).toEqual(["POST /wiki/api/v2/pages"]);
+  });
+
+  it("before a picture of the doc itself is sent", async () => {
+    const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    await mkdir(join(kit.root, "confluence/overview/assets"), { recursive: true });
+    await writeFile(join(kit.root, "confluence/overview/assets/own.png"), Buffer.from(pixel, "base64"));
+    await kit.put(PLANS, `${await kit.read(PLANS)}\n![Own](assets/own.png)\n`);
+    const { approval } = await planOf();
+    during("PUT", /child\/attachment$/, () => during("PUT", /child\/attachment$/, () => during("GET", /\/attachments$/, limit)));
+    expect((await apply(approval)).body.failed).toMatch(/only some people/i);
+    expect(kit.fake.attachments.get(fresh().id)).toEqual(["chart.png", "notes.pdf"]);
+  });
+
   it("because it moved under another page: it stops there", async () => {
     const { approval } = await planOf();
-    during("GET", /att-201-notes\.pdf\/download$/, () => (kit.fake.pages.get("201")!.parentId = "202"));
+    during("GET", /att-201-notes\.pdf\/download$/, () => (kit.fake.pages.get("201")!.parentId = "204"));
     expect((await apply(approval)).body.failed).toMatch(/moved the old page/);
     expect(JSON.stringify(fresh().body)).toContain("being made");
   });
@@ -141,8 +171,8 @@ describe("an old page that becomes closed to some people", () => {
   it("because it moved after the first try: later files are left to the reader", async () => {
     await stopBeforeTrash();
     kit.fake.attachments.get("201")!.push("salaries.xlsx");
-    kit.fake.pages.get("201")!.parentId = "202";
-    expect((await planOf()).blocked).toMatch(/different places.*salaries\.xlsx/);
+    kit.fake.pages.get("201")!.parentId = "204";
+    expect((await planOf()).blocked).toMatch(/not in the same place/);
   });
 
   it("can still be finished when the old page stays anyway and nothing is left to copy", async () => {
@@ -151,6 +181,71 @@ describe("an old page that becomes closed to some people", () => {
     limit();
     expect((await planOf()).blocked).toBe("");
   });
+});
+
+describe("what is above the old page", () => {
+  const under = (type: string, isHidden = false): void => {
+    kit.fake.folders.set("300", { title: "Around", parentId: "200", type, isHidden });
+    kit.fake.pages.get("201")!.parentId = "300";
+  };
+
+  it.each(["folder", "whiteboard", "database"])("counts when only some people may see a %s there", async (type) => {
+    under(type, true);
+    expect((await planOf()).blocked).toMatch(/only some people may see a page above/i);
+    under(type);
+    expect((await planOf()).blocked).toBe("");
+  });
+
+  it("counts however far up it is", async () => {
+    for (let id = 1000; id < 1260; id += 1) kit.addPage(String(id), `Level ${id}`, "", id === 1000 ? "200" : String(id - 1));
+    kit.fake.pages.get("201")!.parentId = "1259";
+    expect((await planOf()).blocked).toBe("");
+    kit.fake.pages.get("200")!.isHidden = true;
+    expect((await planOf()).blocked).toMatch(/only some people may see a page above/i);
+  });
+
+  it("does not count when only editing it is limited, because that does not go for the pages under it", async () => {
+    kit.fake.pages.get("200")!.isRestricted = true;
+    expect((await run()).isFinished).toBe(true);
+  });
+
+  it("stops it when nobody can say who may see it", async () => {
+    under("embed");
+    expect((await planOf()).blocked).toMatch(/does not say who may see/);
+    under("folder");
+    kit.fake.failures.set("/wiki/api/v2/folders/300/restriction-state", 403);
+    expect((await planOf()).blocked).toMatch(/you may not see/);
+  });
+
+  it("can be nothing at all: the new page is made at the top of the space too", async () => {
+    delete kit.fake.pages.get("201")!.parentId;
+    expect((await run()).isFinished).toBe(true);
+    expect(fresh().parentId ?? null).toBeNull();
+  });
+});
+
+it("a page that somebody moves away from the old one meanwhile stays where they put it", async () => {
+  const { approval } = await planOf();
+  during("POST", /\/label$/, () => (kit.fake.pages.get("202")!.parentId = "204"));
+  expect((await apply(approval)).body.failed).toMatch(/moved "Refunds" away/);
+  expect(kit.fake.pages.get("202")!.parentId).toBe("204");
+});
+
+it("a page under the old one that only some people may see stays that way", async () => {
+  Object.assign(kit.fake.pages.get("202")!, { isHidden: true });
+  expect((await run()).isFinished).toBe(true);
+  expect(kit.fake.pages.get("202")).toMatchObject({ parentId: fresh().id, isHidden: true });
+});
+
+it("words that somebody wrote on the unfinished page are never written over", async () => {
+  await halfMade();
+  kit.editPage(fresh().id, "my own words");
+  const plan = await planOf();
+  expect(plan.blocked).toMatch(/edited the new page/);
+  expect((await apply(plan.approval)).status).toBe(409);
+  const { body: cancel } = await kit.ask<CancelPlan>("GET", `/api/confluence/replace/cancel?path=${PLANS}`);
+  expect(cancel.blocked).toMatch(/edited the new page/);
+  expect(kit.bodyOf(fresh().id)).toContain("my own words");
 });
 
 describe("the classification", () => {
@@ -211,6 +306,14 @@ describe("the classification", () => {
     const { approval } = await planOf();
     during("GET", /\/201\/footer-comments$/, () => during("GET", new RegExp(`/${fresh().id}/classification-level$`), () => during("GET", new RegExp(`/${fresh().id}/classification-level$`), () => kit.fake.levels.set(fresh().id, "5"))));
     expect((await apply(approval)).body.failed).toMatch(/stricter/);
+    expect(kit.fake.levels.get(fresh().id)).toBe("5");
+  });
+
+  it("that somebody gives the new page as soon as it is there is not changed", async () => {
+    kit.fake.levels.set("space-7", "1");
+    kit.fake.levels.set("201", "3");
+    during("GET", /classification-level\/default$/, () => kit.fake.levels.set(fresh().id, "5"));
+    expect((await run()).failed).toMatch(/stricter/);
     expect(kit.fake.levels.get(fresh().id)).toBe("5");
   });
 

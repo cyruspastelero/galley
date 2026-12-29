@@ -2,7 +2,7 @@ import { hashText } from "../core/parse.js";
 import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "./client.js";
 import type { PageLink, PageLinks, Replacement } from "./links.js";
 import { PublishError, type Publisher } from "./publish.js";
-import { PLACEHOLDER } from "./replace.js";
+import { isOurs, PLACEHOLDER } from "./replace.js";
 
 export interface CancelPlan {
   /** Send it back to do exactly this. */
@@ -86,6 +86,7 @@ export class ReplaceCanceller {
     const reason = await this.client.whyNotDelete(copy);
     if (reason) return `${reason} ${byHand} Then cancel again.`;
     if ((await this.client.contributors(copy.id)).some((id) => id !== this.person.accountId)) return `Somebody else worked on the new page. ${byHand}`;
+    if (replacement.to && !isOurs(copy, replacement)) return `Somebody edited the new page. ${byHand}`;
     const under = await this.client.children("pages", copy.id);
     return under.length ? `These are under the new page now: ${under.map(({ title }) => title).join(", ")}. Move them away first.` : "";
   }

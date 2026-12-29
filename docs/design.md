@@ -173,4 +173,14 @@ Pictures come from the address Confluence redirects to. It must be an Atlassian 
 - The API token is kept in the macOS Keychain or read from the environment. It is sent only to `*.atlassian.net` and
   Atlassian's API gateway, never follows a redirect, and is never sent to the page in the browser.
 - Publishing stops if the page was edited in Confluence since the last time, until the reader says to replace it.
+- A replaced page never ends up more open than it was. Before each request that sends something to the new page, moves a page
+  under it or deletes the old page, Galley reads again that both pages have the same space and parent, that nobody is kept out
+  of the old page or of anything above it, and that the classification is the same (`src/confluence/replace-access.ts`).
+  Confluence only tells the limits of one item at a time, so everything above the page is asked for as well.
+- There is a window that this cannot close. Confluence has no way to say "only if nothing changed", and these things don't
+  change the version of a page. So a limit, a move or a classification that comes between that check and the request right
+  after it is noticed one request late: one file, one property, the text or one child page may already be on the new page, or
+  the old page in the trash. A file, comment or edit from that same moment goes to the trash with the old page, where it can be
+  restored. Two things that somebody does to the new page while it is still empty can be taken back: a move, because Galley
+  then puts it beside the old page, and a classification that comes together with the one Galley sends. `test/replace-changes.test.ts` tries a change at every request and allows no more than this.
 - Saves carry the hash they were based on, so your edit and an agent's edit never silently overwrite each other.

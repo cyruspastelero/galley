@@ -388,8 +388,18 @@ export class ConfluenceClient {
   }
 
   /** "OPEN" when everybody who can see the space can see and edit the page. */
-  async restrictionState(id: string): Promise<string> {
-    return text(await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}/restriction-state`), "state");
+  async restrictionState(id: string, type = "page"): Promise<string> {
+    if (!/^[a-z]+$/.test(type)) throw new ConfluenceError(502, "Confluence sent a kind of content Galley does not know.");
+    return text(await this.call("GET", `/wiki/api/v2/${type}s/${encodeURIComponent(id)}/restriction-state`), "state");
+  }
+
+  /** Everything above a page, from the top of the space down. */
+  async ancestors(type: string, id: string): Promise<{ id: string; type: string }[]> {
+    if (!/^[a-z]+$/.test(type)) throw new ConfluenceError(502, "Confluence sent a kind of content Galley does not know.");
+    const items = await this.list(`/wiki/api/v2/${type}s/${encodeURIComponent(id)}/ancestors?limit=${PAGE_SIZE}`);
+    const found = items.map((item) => ({ id: text(item, "id"), type: text(item, "type") }));
+    // This list has no next page. The rest is above the highest one.
+    return found.length < PAGE_SIZE ? found : [...(await this.ancestors(found[0]!.type, found[0]!.id)), ...found];
   }
 
   /** Galley deletes only pages the connected person created, in their own personal space. Empty when it may delete this one. */
@@ -423,8 +433,9 @@ export class ConfluenceClient {
     if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
   }
 
-  async createPage(spaceId: string, parentId: string | null, { title, body }: PageInput): Promise<Page> {
-    const data = await this.call("POST", "/wiki/api/v2/pages", {
+  /** Without a parent, Confluence puts the page under the home page of the space, unless it `isTopLevel`. */
+  async createPage(spaceId: string, parentId: string | null, { title, body }: PageInput, isTopLevel = false): Promise<Page> {
+    const data = await this.call("POST", `/wiki/api/v2/pages${isTopLevel ? "?root-level=true" : ""}`, {
       spaceId,
       status: "current",
       title,
@@ -505,8 +516,17 @@ export class ConfluenceClient {
 
   /** The data classification of a page. Null when it has none, or the site does not use them. */
   async classification(pageId: string): Promise<ClassificationLevel | null> {
+    return this.levelAt(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`);
+  }
+
+  /** What a new page in a space gets. */
+  async defaultClassification(spaceId: string): Promise<ClassificationLevel | null> {
+    return this.levelAt(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/classification-level/default`);
+  }
+
+  private async levelAt(path: string): Promise<ClassificationLevel | null> {
     try {
-      const level = await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`);
+      const level = await this.call("GET", path);
       return { id: text(level, "id"), name: text(level, "name") };
     } catch (error: unknown) {
       if (error instanceof ConfluenceError && error.status === 404) return null;

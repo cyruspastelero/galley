@@ -305,10 +305,10 @@ export class Publisher {
   }
 
   /** Sends the pictures of a draft to a page that exists, and builds the body with them. `prefix` keeps them apart from files that are there. */
-  async finish(draft: Draft, pageId: string, pictures: PublishRequest["pictures"], notes: Note[], prefix: string): Promise<Finished> {
+  async finish(draft: Draft, pageId: string, pictures: PublishRequest["pictures"], notes: Note[], prefix: string, check: () => Promise<void>): Promise<Finished> {
     const uploads = await this.collect(draft.assets, pictures, notes);
     const named = new Map([...uploads].map(([index, upload]) => [index, { ...upload, name: prefix + upload.name }]));
-    return draft.finish(await this.upload(pageId, named, notes));
+    return draft.finish(await this.upload(pageId, named, notes, check));
   }
 
   private create(request: PublishRequest, title: string, finished: Finished, all: Record<string, PageLink>): Promise<Page> {
@@ -349,9 +349,12 @@ export class Publisher {
     }
   }
 
-  private async upload(pageId: string, uploads: Map<number, Picture>, notes: Note[]): Promise<Map<number, PlacedFile>> {
+  private async upload(pageId: string, uploads: Map<number, Picture>, notes: Note[], check?: () => Promise<void>): Promise<Map<number, PlacedFile>> {
     if (uploads.size === 0) return new Map();
-    for (const { name, type, content } of uploads.values()) await this.client.upload(pageId, name, type, content);
+    for (const { name, type, content } of uploads.values()) {
+      await check?.();
+      await this.client.upload(pageId, name, type, content);
+    }
     const ids = await this.client.fileIds(pageId);
     const placed = new Map<number, PlacedFile>();
     for (const [index, { name, alt, size, isDiagram }] of uploads) {

@@ -23,8 +23,10 @@ export interface FakePage {
   editors?: string[];
   /** Others that Confluence lists as contributors. */
   collaborators?: string[];
-  /** True when only some people may see or edit it. */
+  /** True when only some people may edit it. */
   isRestricted?: boolean;
+  /** True when only some people may see it, and everything under it. */
+  isHidden?: boolean;
 }
 export interface FakeFolder {
   title: string;
@@ -32,6 +34,7 @@ export interface FakeFolder {
   /** "folder" when left out. */
   type?: string;
   position?: number;
+  isHidden?: boolean;
 }
 
 export interface FakeComment {
@@ -77,7 +80,7 @@ export async function startFakeConfluence() {
   const properties = new Map<string, { id: string; key: string; value: unknown; version: { number: number } }[]>();
   const labels = new Map<string, { prefix: string; name: string }[]>();
   const comments: FakeComment[] = [];
-  /** Data classification levels, by page id. */
+  /** Data classification levels, by page id, or by "space-" and the id of a space for its default. */
   const levels = new Map<string, string>();
   /** What is in an attachment, by its name or by page id and name. "picture bytes" when left out. */
   const contents = new Map<string, string>();
@@ -104,6 +107,11 @@ export async function startFakeConfluence() {
     ...[...pages.values()].filter((page) => page.parentId === id).map((page) => ({ id: page.id, title: page.title, type: "page", status: page.status ?? "current", childPosition: page.position ?? null })),
     ...[...folders].filter(([, folder]) => folder.parentId === id).map(([key, folder]) => ({ id: key, title: folder.title, type: folder.type ?? "folder", status: "current", childPosition: folder.position ?? null })),
   ];
+  /** From the top down. */
+  const ancestorsOf = (id: string): { id: string; type: string | null }[] => {
+    const parentId = (pages.get(id) ?? folders.get(id))?.parentId;
+    return parentId ? [...ancestorsOf(parentId), { id: parentId, type: typeOf(parentId) }] : [];
+  };
   const descendantsOf = (id: string, depth: number): object[] =>
     depth === 0 ? [] : childrenOf(id).flatMap((child) => [{ ...child, parentId: id }, ...descendantsOf(child.id, depth - 1)]);
   const server = createServer(async (request, response) => {
@@ -143,12 +151,19 @@ export async function startFakeConfluence() {
       while (pages.has(String(number)) || trash.has(String(number))) number += 1;
       const problem = refusal(String(number), input, input.spaceId);
       if (problem) return send(400, { errors: [{ title: problem }] });
-      const created = { ...input, id: String(number), authorId: settings.accountId, version: 1, body: JSON.parse(input.body.value) as AdfDoc };
+      // Without a parent, a page goes under the home page, unless it is asked for at the top.
+      const home = query.get("root-level") === "true" ? undefined : homes.get(input.spaceId);
+      const created = { ...input, ...(input.parentId || !home ? {} : { parentId: home }), id: String(number), authorId: settings.accountId, version: 1, body: JSON.parse(input.body.value) as AdfDoc };
       pages.set(created.id, created);
       return send(200, reply(created));
     }
     const space = (key: string) => ({ id: key, key, name: key, homepageId: homes.get(key) ?? null });
     if (path === "/wiki/api/v2/spaces") return send(200, { results: [space(query.get("keys") ?? "7")], _links: {} });
+    const withDefault = /^\/wiki\/api\/v2\/spaces\/([^/]+)\/classification-level\/default$/.exec(path)?.[1];
+    if (withDefault) {
+      const level = levels.get(`space-${withDefault}`);
+      return level ? send(200, { id: level, name: `Level ${level}` }) : send(404, {});
+    }
     const spaceOnly = /^\/wiki\/api\/v2\/spaces\/([^/]+)$/.exec(path)?.[1];
     if (spaceOnly) return send(200, space(spaceOnly));
     const spaceId = /^\/wiki\/api\/v2\/spaces\/([^/]+)\/pages$/.exec(path)?.[1];
@@ -158,6 +173,11 @@ export async function startFakeConfluence() {
       const matches = [...pages.values()].filter((item) => (!wanted.length || wanted.includes(item.status ?? "current")) && item.spaceId === spaceId && (title === null || item.title === title) && (query.get("depth") !== "root" || !item.parentId));
       return sendList(matches.map(reply));
     }
+    const [, under] = /^\/wiki\/api\/v2\/[a-z]+s\/(\d+)\/ancestors$/.exec(path) ?? [];
+    // Confluence has no next page here: the rest is asked for with the highest one.
+    if (under) return send(200, { results: ancestorsOf(under).slice(-Number(query.get("limit") ?? 25)) });
+    const [, limitedKind = "", limitedId = ""] = /^\/wiki\/api\/v2\/(folder|whiteboard|database)s\/(\d+)\/restriction-state$/.exec(path) ?? [];
+    if (limitedKind) return typeOf(limitedId) === limitedKind ? send(200, { state: folders.get(limitedId)?.isHidden ? "VIEW_RESTRICTED" : "OPEN" }) : send(404, {});
     const above = /^\/wiki\/api\/v2\/pages\/(\d+)\/descendants$/.exec(path)?.[1];
     if (above) return pages.has(above) ? sendList(descendantsOf(above, Number(query.get("depth") ?? 2))) : send(404, {});
     const [, kind = "", containerId = ""] = /^\/wiki\/api\/v2\/(folder|whiteboard|database|embed)s\/(\d+)$/.exec(path) ?? [];
@@ -219,7 +239,7 @@ export async function startFakeConfluence() {
       const editors = page.editors ?? [page.authorId ?? "me-1"];
       return sendList(editors.map((authorId, index) => ({ number: editors.length - index, authorId })));
     }
-    if (path.endsWith("/restriction-state")) return send(200, { state: page.isRestricted ? "EDIT_RESTRICTED" : "OPEN" });
+    if (path.endsWith("/restriction-state")) return send(200, { state: page.isHidden ? "VIEW_RESTRICTED" : page.isRestricted ? "EDIT_RESTRICTED" : "OPEN" });
     const beside = /\/move\/after\/(\d+)$/.exec(path)?.[1];
     if (request.method === "PUT" && beside) {
       const { parentId, position } = pages.get(beside)!;

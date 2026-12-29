@@ -91,8 +91,8 @@ async function trying(what: string, work: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Gives the new page the look and the labels of the old one, and reads them back. */
-export async function copyBelongings(client: ConfluenceClient, { properties, labels }: Belongings, move: Move, refused: readonly string[]): Promise<void> {
+/** Gives the new page the look and the labels of the old one, and reads them back. `check` runs right before each is sent. */
+export async function copyBelongings(client: ConfluenceClient, { properties, labels }: Belongings, move: Move, refused: readonly string[], check: () => Promise<void>): Promise<void> {
   const wanted = properties.flatMap(({ key, value }) => {
     const [name, moved] = [LOOKS.get(key), movedValue(value, move)];
     return name && moved !== undefined && !refused.includes(name) ? [{ key, name, value: moved }] : [];
@@ -100,12 +100,16 @@ export async function copyBelongings(client: ConfluenceClient, { properties, lab
   const isThere = (list: readonly PageProperty[], { key, value }: { key: string; value: unknown }): boolean => list.some((item) => item.key === key && JSON.stringify(item.value) === JSON.stringify(value));
   if (wanted.length) {
     const before = await client.properties(move.to.id);
-    for (const item of wanted) if (!isThere(before, item)) await trying(item.name, () => client.setProperty(move.to.id, item.key, item.value, before.find(({ key }) => key === item.key)));
+    for (const item of wanted.filter((item) => !isThere(before, item))) {
+      await check();
+      await trying(item.name, () => client.setProperty(move.to.id, item.key, item.value, before.find(({ key }) => key === item.key)));
+    }
     const after = await client.properties(move.to.id);
     const missing = wanted.find((item) => !isThere(after, item));
     if (missing) throw new RefusedError(missing.name, "It was sent, but is not there.");
   }
   if (!labels.length || refused.includes(LABELS)) return;
+  await check();
   await trying(LABELS, () => client.addLabels(move.to.id, labels));
   const there = new Set((await client.labels(move.to.id)).map(({ prefix, name }) => `${prefix}:${name}`));
   if (labels.some(({ prefix, name }) => !there.has(`${prefix}:${name}`))) throw new RefusedError(LABELS, "They were sent, but are not all there.");

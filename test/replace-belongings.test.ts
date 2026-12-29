@@ -86,7 +86,8 @@ describe("files that somebody adds to the old page after the copy", () => {
   it("stop it when one does not arrive whole", async () => {
     const { approval } = await planOf();
     kit.fake.hooks.push({ method: "PUT", path: /v2\/pages\/\d+$/, change: () => expect.unreachable("sent the text") });
-    kit.fake.hooks.push({ method: "GET", path: new RegExp("/pages/(?!201)\\d+/attachments$"), change: () => kit.fake.uploads.set(`${fresh().id}/notes.pdf`, { version: 1, size: 3 }) });
+    const shorten = () => kit.fake.uploads.set(`${fresh().id}/notes.pdf`, { version: 1, size: 3 });
+    kit.fake.hooks.push({ method: "PUT", path: /child\/attachment$/, change: () => kit.fake.hooks.push({ method: "GET", path: new RegExp("/pages/(?!201)\\d+/attachments$"), change: shorten }) });
     expect((await apply(approval)).body.failed).toMatch(/notes\.pdf.*whole/);
     expect((await linkOf()).pageId).toBe("201");
   });

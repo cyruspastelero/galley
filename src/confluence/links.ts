@@ -24,6 +24,8 @@ export interface Replacement {
   copied?: Attachment[];
   /** Id of the classification that the new page has from its space or from Galley. Any other was chosen by somebody. */
   level?: string;
+  /** Version of the new page that Galley was about to write, or wrote. Any other after the first is somebody's edit. */
+  wrote?: number;
   /** What Confluence did not take for the new page. */
   refused?: string[];
 }

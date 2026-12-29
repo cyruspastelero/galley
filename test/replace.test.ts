@@ -224,7 +224,8 @@ describe("making a fresh page", () => {
   it("keeps the old page when a page under it did not move", async () => {
     const { approval } = await planOf();
     kit.fake.hooks.push({ method: "DELETE", path: /201$/, change: () => expect.unreachable("deleted") });
-    kit.fake.hooks.push({ method: "GET", path: /v2\/pages\/203$/, change: () => (kit.fake.pages.get("203")!.parentId = "201") });
+    const back = () => kit.fake.hooks.push({ method: "GET", path: /v2\/pages\/203$/, change: () => (kit.fake.pages.get("203")!.parentId = "201") });
+    kit.fake.hooks.push({ method: "PUT", path: /\/203\/move\/append/, change: back });
     expect((await apply(approval)).body).toMatchObject({ isFinished: false, failed: expect.stringMatching(/"(Payouts|Refunds)"/) });
     expect(kit.fake.pages.has("201")).toBe(true);
   });
