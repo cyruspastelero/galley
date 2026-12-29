@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
+import { StoreError } from "../server/store.js";
 import { type Claim, endClaim, isAlive, newClaim } from "./claims.js";
 import type { Attachment } from "./client.js";
 import { configFolder } from "./config-folder.js";
@@ -47,6 +48,8 @@ export interface PageLink {
   version: number;
   /** Hash of the Markdown that was fully published. Empty while a publish is unfinished. */
   hash: string;
+  /** Only explicit imports and local copies remember an original. Detached copies are never published by a push. */
+  source?: { accountId: string; title: string; trail: string[]; detached: boolean };
   /** What the page has that this doc could not hold when it was imported. Publishing would delete it. */
   lost?: string[];
   /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
@@ -109,7 +112,12 @@ export class PageLinks {
   private readonly busyFile = join(this.folder, "busy.json");
 
   /** `root` is the real path of the docs folder. */
-  constructor(private readonly root: string) {}
+  constructor(private readonly root: string, private readonly view: "ordinary" | "sources" | "inclusive" = "ordinary") {}
+
+  private visible(link: PageLink): boolean {
+    if (this.view === "inclusive") return true;
+    return this.view === "sources" ? !!link.source : !link.source?.detached;
+  }
 
   /** The links of docs in this folder, by path relative to it. */
   async all(): Promise<Links> {
@@ -128,7 +136,7 @@ export class PageLinks {
   }
 
   private inside(links: Entries): Links {
-    const inside = Object.entries(links).flatMap(([file, link]) => (isLink(link) ? [[file, link] as const] : [])).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
+    const inside = Object.entries(links).flatMap(([file, link]) => (isLink(link) && this.visible(link) ? [[file, link] as const] : [])).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
     return Object.fromEntries(inside.filter(([path]) => !path.startsWith("../")));
   }
 
@@ -136,7 +144,7 @@ export class PageLinks {
   async ownerOf(site: string, pageId: string, except: string): Promise<string | null> {
     const own = this.key(except);
     for (const [file, link] of Object.entries(await this.read())) {
-      if (!isLink(link) || file === own || link.site !== site || link.pageId !== pageId) continue;
+      if (!isLink(link) || !this.visible(link) || file === own || link.site !== site || link.pageId !== pageId) continue;
       if (file.split(sep).includes(".galley")) continue; // In the trash.
       if (!(await stat(file).then(() => true, () => false))) continue;
       const path = relative(this.root, file).split(sep).join("/");
@@ -157,8 +165,27 @@ export class PageLinks {
   }
 
   /** Only one Galley at a time works on the page of a doc. Null when another one does. */
-  async claim(path: string): Promise<(() => Promise<void>) | null> {
-    const [key, claim] = [this.key(path), newClaim()];
+  claim(path: string): Promise<(() => Promise<void>) | null> {
+    return this.claimKey(this.key(path));
+  }
+
+  /** Copies in different folders share a remote target. Document claims always use absolute paths. */
+  claimPage(site: string, pageId: string): Promise<(() => Promise<void>) | null> {
+    return this.claimKey(`@page/${encodeURIComponent(site)}/${encodeURIComponent(pageId)}`);
+  }
+
+  /** A replacement can stop and resume in another workspace, on either side of the handoff. */
+  async hasOtherReplacement(path: string, source: PageLink): Promise<boolean> {
+    const own = this.key(path);
+    const ids = new Set([source.pageId, source.replacement?.from, source.replacement?.to].filter(Boolean));
+    return Object.entries(await this.read()).some(([file, link]) => {
+      if (file === own || !isLink(link) || link.site !== source.site || !link.replacement) return false;
+      return ids.has(link.pageId) || ids.has(link.replacement.from) || ids.has(link.replacement.to);
+    });
+  }
+
+  private async claimKey(key: string): Promise<(() => Promise<void>) | null> {
+    const claim = newClaim();
     const isMine = await this.changeBusy((claims) => (claims[key] && isAlive(claims[key]) ? claims : { ...claims, [key]: claim }), claim);
     if (!isMine) return null;
     return async () => {
@@ -200,19 +227,49 @@ export class PageLinks {
     let written: PageLink | null = null;
     await this.change((links) => {
       if (seen && JSON.stringify(links[this.key(path)]) !== JSON.stringify(seen)) return links;
-      const before = links[this.key(path)];
+      const existing = links[this.key(path)];
+      const before = isLink(existing) ? existing : undefined;
+      const sameSpace = before?.site === link.site && before.spaceId === link.spaceId;
+      const samePage = sameSpace && before.pageId === link.pageId;
+      const handoff = sameSpace && seen && before.replacement?.from === before.pageId && before.replacement.to === link.pageId;
+      if (before?.replacement && !samePage && !handoff) throw new StoreError("conflict", "Finish or cancel the replacement before changing its page.");
+      if (before?.source && link.source && ((!samePage && !handoff) || before.source.accountId !== link.source.accountId)) {
+        throw new StoreError("conflict", "This document already has a different original. Check its source before continuing.");
+      }
+      const source = link.source ?? (samePage || handoff ? before?.source : undefined);
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
-      const known = isLink(before) && before.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
+      const known = samePage ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
       // An update in between must not lose sight of the new page.
-      const replacement = "replacement" in link || !isLink(before) || before.pageId !== link.pageId ? link.replacement : before.replacement;
+      const replacement = samePage && before.replacement && (!seen || !("replacement" in link)) ? before.replacement : link.replacement;
       const { under, seenFrom } = link.under === undefined ? known : link;
-      const diagrams = link.diagrams ?? (isLink(before) && before.pageId === link.pageId ? before.diagrams : undefined);
-      const former = link.former ?? (isLink(before) && before.pageId === link.pageId ? before.former : undefined);
-      const next: PageLink = { ...link, replacement, ...(former ? { former } : {}), ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) };
+      const diagrams = link.diagrams ?? (samePage ? before.diagrams : undefined);
+      const former = link.former ?? (samePage ? before.former : undefined);
+      const next: PageLink = { ...link, replacement, ...(source ? { source } : {}), ...(former ? { former } : {}), ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) };
       written = JSON.parse(JSON.stringify(next)) as PageLink;
       return { ...links, [this.key(path)]: next };
     }, saved);
     return written;
+  }
+
+  /** The mirror keeps its old document hash and pictures until it has read the new page. Its children
+   * remember the same place, now under the new id. Change them together, including across a restart. */
+  async handoffMirror(path: string, seen: PageLink, target: PageLink): Promise<boolean> {
+    if (seen.source || seen.isGuess || seen.replacement || target.isGuess || !target.pageId || target.pageId === seen.pageId) return false;
+    if (target.site !== seen.site || target.spaceId !== seen.spaceId || target.former?.at(-1)?.id !== seen.pageId) return false;
+    let done = false;
+    await this.change((links) => {
+      const key = this.key(path);
+      if (JSON.stringify(links[key]) !== JSON.stringify(seen)) return links;
+      const next: Entries = { ...links, [key]: { ...seen, pageId: target.pageId, url: target.url, version: 0, former: target.former } };
+      for (const [other, link] of Object.entries(this.inside(links))) {
+        if (other === path || link.site !== seen.site || link.spaceId !== seen.spaceId) continue;
+        if (link.pageId === seen.pageId || link.pageId === target.pageId) return links;
+        if (link.under === seen.pageId && !link.source && !link.replacement) next[this.key(other)] = { ...link, under: target.pageId };
+      }
+      done = true;
+      return next;
+    });
+    return done;
   }
 
   /** Notes that the page is now below this one. Empty for the top of its space. */
@@ -228,7 +285,17 @@ export class PageLinks {
     const links = await this.read();
     const candidates = [`${this.root}.md`];
     for (let folder = dirname(this.root); folder !== dirname(folder); folder = dirname(folder)) candidates.push(`${folder}.md`, join(folder, "index.md"));
-    return candidates.map((file) => links[file]).filter(isLink).filter((link) => link.site === site);
+    return candidates.map((file) => links[file]).filter(isLink).filter((link) => this.visible(link) && link.site === site);
+  }
+
+  /** After first sync a page has one owner in the mirror. It is no longer a My docs import. */
+  async adopt(path: string, seen: PageLink): Promise<void> {
+    await this.change((links) => {
+      const key = this.key(path);
+      if (JSON.stringify(links[key]) !== JSON.stringify(seen)) throw new StoreError("conflict", "An imported page changed. Try syncing again.");
+      const { source: _, ...page } = seen;
+      return { ...links, [key]: page };
+    });
   }
 
   /** `isGuess` marks the link until the doc is published. */

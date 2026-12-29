@@ -6,22 +6,12 @@ import { relink } from "../core/relink.js";
 import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, StoreError } from "../server/store.js";
 import { fileName } from "./file-name.js";
-import { type Links, type PageLink, PageLinks } from "./links.js";
+import { type PageLink, PageLinks } from "./links.js";
 import { folderOf } from "./mirror-docs.js";
 import { DEFAULT_FOLDER, isWithin, type MirrorRecord, Mirrors } from "./mirrors.js";
 import { findStrays, keepStrays } from "./strays.js";
 import { moveDoc, moveDocs, plannedMoves } from "./move-doc.js";
 import { oneMoveAtATime } from "./moves-lock.js";
-
-/** For copies that must not become a page, or replace one. They are never tied to the page they came from. */
-export class NoLinks extends PageLinks {
-  override all(): Promise<Links> {
-    return Promise.resolve({});
-  }
-  override set(path: string, _link: PageLink): Promise<void> {
-    return this.remove(path); // An earlier file with this name may have left a link behind.
-  }
-}
 
 /** Find a free document name and a free subtree for its children. */
 async function freePath(store: DocStore, folder: string, name: string, reserved: readonly string[] = []): Promise<string> {
@@ -46,19 +36,24 @@ async function moveChecked(store: DocStore, links: PageLinks, from: string, to: 
   for (const path of [from, to]) await store.locate(path);
   const moves = await plannedMoves(store, from, to);
   const folders = await mirrorFolders();
+  const inclusive = new PageLinks(store.root, "inclusive");
+  const all = await inclusive.all();
   const mirrorOf = async (path: string): Promise<string | null> => {
     const file = await store.locate(path);
     return folders.find((folder) => isWithin(file, folder)) ?? null;
   };
   const entering: string[] = [];
   for (const [source, target] of moves) {
+    if (all[target]?.replacement) throw new StoreError("conflict", "Finish or cancel the replacement at the destination before moving a doc there.");
     const [left, entered] = [await mirrorOf(source), await mirrorOf(target)];
     if (left === entered) continue;
     if (left !== null) throw new StoreError("invalid", `"${source}" is in the copy of your Confluence space, so it cannot be moved out. Copy it instead.`);
+    if (all[source]?.replacement) throw new StoreError("conflict", "Finish or cancel the replacement before adding this doc to Confluence.");
     if (await store.isLink(source)) throw new StoreError("invalid", `"${source}" is only a link to another file, so it cannot go to Confluence.`);
     entering.push(target);
   }
-  const doc = await moveDoc(store, links, from, to);
+  // Relative addresses in an imported copy can change too. Keep its clean hash when only the addresses changed.
+  const doc = await moveDoc(store, inclusive, from, to);
   for (const path of entering) {
     await links.add(path);
     await bringPictures(store, path, (await mirrorOf(path))!);
@@ -108,14 +103,40 @@ export async function addToMirror(store: DocStore, links: PageLinks, record: Mir
   return (await moveByHand(store, links, path, target)).path;
 }
 
-/** Out of the mirror, as a doc of its own that is never published. `leftOut` counts the parts that only its page has. */
+/** A copy keeps the last confirmed page and its original blocks, without becoming another owner of that page. */
 export async function copyFromMirror(store: DocStore, links: PageLinks, record: MirrorRecord, path: string): Promise<{ path: string; leftOut: number }> {
   if (!path.startsWith(`${record.folder}/`)) throw new StoreError("invalid", `"${path}" is not in "${record.folder}".`);
   const doc = await store.read(path);
-  const target = await freePath(store, "", nameOf(doc));
+  const all = await new PageLinks(store.root, "inclusive").all();
+  const reserved = Object.keys(all).filter((name) => all[name]?.replacement);
+  const target = await freePath(store, "", nameOf(doc), reserved);
+  const link = all[path];
+  const source = link && await store.resolveFile(path) === join(store.root, path) ? copiedSource(link, record) : null;
+  const originals = link && source ? await links.originals(link) : null;
+  const relocated = relink(doc.markdown, path, target, new Map());
   await links.remove(target);
-  const { markdown, count } = withoutKept(relink(doc.markdown, path, target, new Map()));
+  if (link && source && originals) {
+    const copy = await store.create(target, relocated);
+    // Local edits copied along with the page must still count as edits.
+    await links.set(target, { ...link, hash: link.hash === doc.hash ? copy.hash : link.hash, source }, originals);
+    return { path: target, leftOut: 0 };
+  }
+  const { markdown, count } = withoutKept(relocated);
   return { path: (await store.create(target, markdown)).path, leftOut: count };
+}
+
+function copiedSource(link: PageLink, record: MirrorRecord): PageLink["source"] | null {
+  if (link.site !== record.site || link.spaceId !== record.spaceId || link.source?.detached || link.isGuess || link.replacement || !link.hash) return null;
+  const nodes = new Map(record.nodes.map((node) => [node.id, node]));
+  const page = nodes.get(link.pageId);
+  if (page?.kind !== "page") return null;
+  const trail: string[] = [];
+  nodes.delete(page.id);
+  for (let parent = nodes.get(page.parentId); parent; parent = nodes.get(parent.parentId)) {
+    trail.unshift(parent.title);
+    nodes.delete(parent.id);
+  }
+  return { accountId: record.accountId, title: page.title, trail: [record.spaceName || record.spaceKey, ...trail], detached: true };
 }
 
 /** `confluence`, or the next name that is free. A folder with nothing in it but pages of this space is used as it is. */
@@ -133,17 +154,22 @@ export async function chooseFolder(store: DocStore, links: PageLinks, space: Pic
 
 /** Docs that were moved without Galley keep their pages, when that is certain. */
 async function keepSure(store: DocStore, links: PageLinks): Promise<void> {
-  const [docs, all] = [await store.listHashed(), await links.all()];
+  const [docs, all] = [await store.listHashed(), await new PageLinks(store.root, "inclusive").all()];
   const present = new Set(docs.map(({ path }) => path));
-  const missing = Object.entries(all).filter(([path]) => !present.has(path)).map(([path, link]) => ({ path, link, title: undefined }));
+  const missing = Object.entries(all).filter(([path, link]) => !link.source?.detached && !present.has(path)).map(([path, link]) => ({ path, link, title: undefined }));
   await keepStrays(links, (await findStrays(store, links, docs.filter(({ path }) => !all[path]), missing)).strays);
 }
 
 /** Docs that are pages of the space already move into the mirror, with their edits. So there is never a second copy. */
-export async function adoptLinked(store: DocStore, links: PageLinks, { folder, site, spaceId }: MirrorRecord): Promise<void> {
+export async function adoptLinked(store: DocStore, links: PageLinks, { folder, site, spaceId, accountId }: MirrorRecord): Promise<void> {
   await keepSure(store, links);
   const present = new Map((await store.list()).map(({ path }) => [path, path.startsWith(`${folder}/`)]));
   const own = Object.entries(await links.all()).filter(([, link]) => link.site === site && link.spaceId === spaceId);
+  for (const [path, link] of own) {
+    if (!link.source) continue;
+    if (link.replacement) throw new StoreError("conflict", `Finish or cancel the replacement of "${path}" before syncing.`);
+    if (present.has(path) && link.source.accountId !== accountId) throw new StoreError("conflict", `"${path}" was imported by another Confluence account. Connect that account first.`);
+  }
   // Docs in the mirror come first, so another doc with the same page becomes the plain one.
   own.sort(([a], [b]) => Number(present.get(b) ?? false) - Number(present.get(a) ?? false));
   const pages = new Set<string>();
@@ -162,10 +188,12 @@ export async function adoptLinked(store: DocStore, links: PageLinks, { folder, s
     taken.add(foldCase(target));
     moves.set(path, target);
   }
-  if (moves.size === 0) return;
-  await moveDocs(store, links, moves);
+  if (moves.size) await moveDocs(store, links, moves);
   const mirror = join(store.root, folder);
   for (const path of moves.values()) await keepUnedited(store, links, path, () => bringPictures(store, path, mirror));
+  for (const [path, link] of Object.entries(await links.all())) {
+    if (link.source && path.startsWith(folder + "/") && link.site === site && link.spaceId === spaceId) await links.adopt(path, link);
+  }
 }
 
 /** A picture that got another address is the same picture, so the doc must not start to look edited. */

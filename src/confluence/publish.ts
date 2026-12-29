@@ -17,6 +17,15 @@ import { adfToMarkdown } from "./to-markdown.js";
 
 export { countUnlinked, NOT_A_PAGE_YET, toPageBody } from "./page-body.js";
 
+/** A single source selected by the authenticated route. It cannot choose a different destination. */
+export interface OriginalTarget {
+  path: string;
+  link: PageLink;
+  key: string;
+  files: ReadonlyMap<string, string>;
+  verify: () => Promise<void>;
+}
+
 export interface PublishRequest {
   path: string;
   /** Needed the first time only. */
@@ -31,6 +40,8 @@ export interface PublishRequest {
   baseHash: string | null;
   /** The `approval` of the error the reader agreed to. It covers one version of one page, so a later change asks again. */
   overwrite: string | null;
+  /** A single-page comparison, reconstructed by the server from live data. */
+  reviewed?: Reviewed;
 }
 export interface PublishResult {
   url: string;
@@ -57,6 +68,7 @@ export class PublishError extends Error {
       | "wrong-site"
       | "wrong-account"
       | "wrong-space"
+      | "source-changed"
       | "unsynced"
       | "local-only"
       | "new-page"
@@ -88,6 +100,20 @@ export const PICTURE_TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
 };
 
+/** The app draws diagrams and converts SVGs or unsupported images. Other pictures must come from disk. */
+export function checkDrawings({ assets }: Doc, pictures: PublishRequest["pictures"]): void {
+  if (!pictures.size) return;
+  // The app draws all assets, including ones in unchanged blocks the draft can reuse.
+  const allowed = new Set(assets.filter(({ kind, src }) => {
+    if (kind === "diagram") return true;
+    const extension = extname(pathOf(src)).toLowerCase();
+    return extension === ".svg" || !PICTURE_TYPES[extension];
+  }).map(({ index }) => index));
+  for (const index of pictures.keys()) {
+    if (!allowed.has(index)) throw new PublishError("plan-changed", "These drawings do not match the document. Review the pictures again.");
+  }
+}
+
 interface Upload {
   name: string;
   type: string;
@@ -95,7 +121,7 @@ interface Upload {
 }
 type Picture = Upload & Pick<PlacedFile, "alt" | "size" | "isDiagram">;
 
-/** Only the push planner supplies this. A missing update target must never turn into a new page. */
+/** A missing update target must never turn into a new page. */
 interface Reviewed {
   page: Page | null;
   agreesToGuess: boolean;
@@ -106,13 +132,16 @@ function checkPage(review: Reviewed, link: PageLink | undefined, current: Page |
   const { page } = review;
   const matches = page === null
     ? !link && !current
-    : current?.id === page.id && current.version === page.version && current.spaceId === page.spaceId && current.parentId === page.parentId && link?.pageId === page.id;
-  if (!matches) throw new PublishError("plan-changed", "This page changed or went away during the push. Review the changes again.");
+    : current?.id === page.id && current.version === page.version && current.spaceId === page.spaceId &&
+      current.parentId === page.parentId && current.authorId === page.authorId && current.title === page.title && link?.pageId === page.id;
+  if (!matches) throw new PublishError("plan-changed", "This page changed or is no longer available. Review the changes again.");
 }
 
 function changedPicture(path: string): PublishError {
-  return new PublishError("plan-changed", `The picture "${path}" changed during the push. Review the changes again.`);
+  return new PublishError("plan-changed", `The picture "${path}" changed. Review the changes again.`);
 }
+
+const sourceChanged = () => new PublishError("source-changed", "The original page changed or is no longer available. Check the source and try again.");
 
 /** The app draws diagrams at twice their size, so they stay sharp. */
 const DIAGRAM_SCALE = 2;
@@ -172,10 +201,11 @@ export class Publisher {
     private readonly site: string,
     private readonly store: DocStore,
     private readonly links: PageLinks,
+    readonly original?: OriginalTarget,
   ) {}
 
   async publish(request: PublishRequest): Promise<PublishResult> {
-    return (await this.publishStep(request)).result;
+    return (await this.publishStep(request, request.reviewed)).result;
   }
 
   /** The page is kept by a push in case it has to fill in links after creating other pages. */
@@ -197,8 +227,62 @@ export class Publisher {
   }
 
   /** Whether docs in this folder, or one of them, may go to Confluence. Returns the mirror they are in, if any. */
-  maySend(path: string | null): Promise<MirrorRecord | null> {
-    return assertMaySend(this.store.root, path, { site: this.site, accountId: this.person.accountId });
+  async maySend(path: string | null): Promise<MirrorRecord | null> {
+    if (!this.original) return assertMaySend(this.store.root, path, { site: this.site, accountId: this.person.accountId });
+    const { link, key } = this.original;
+    if (!key || !path || path !== this.original.path || !link.pageId || !link.spaceId || link.isGuess) throw sourceChanged();
+    if (link.site !== this.site) throw new PublishError("wrong-site", `Connect to ${link.site} to change the original page.`);
+    if (!link.source?.accountId || link.source.accountId !== this.person.accountId) {
+      throw new PublishError("wrong-account", "Connect with the account that copied this page.");
+    }
+    const pending = link.replacement;
+    if (pending && (!pending.from || pending.from === pending.to || (link.pageId !== pending.from && link.pageId !== pending.to))) throw sourceChanged();
+    await this.original.verify();
+    return null;
+  }
+
+  /** The route chose this record before we took the document claim. */
+  assertOriginalLink(link: PageLink | undefined, expected = this.original?.link): void {
+    if (this.original && JSON.stringify(expected) !== JSON.stringify(link)) throw sourceChanged();
+  }
+
+  /** A replacement can have made progress since the route was entered. Check its latest saved step. */
+  async verifyOriginal(expected?: PageLink): Promise<void> {
+    if (!this.original) return;
+    await this.original.verify();
+    this.assertOriginalLink((await this.links.all())[this.original.path], expected);
+  }
+
+  assertOriginalPage(page: Page | null, id: string): void {
+    if (this.original && (!page || !id || page.id !== id || page.spaceId !== this.original.link.spaceId)) throw sourceChanged();
+  }
+
+  /** A review belongs to this copy, including edits to pictures that leave the Markdown unchanged. */
+  async originalReview(hash?: string): Promise<string> {
+    if (!this.original) return "";
+    const { path, key, link, files } = this.original;
+    const docHash = hash ?? (await this.store.read(path)).hash;
+    return hashText(JSON.stringify([path, key, link, docHash, [...files].sort()]));
+  }
+
+  private async checkUpdate(page: Page, doc: Doc, review?: Reviewed): Promise<void> {
+    const current = await this.client.page(page.id);
+    if (this.original) {
+      this.assertOriginalPage(current, this.original.link.pageId);
+      if (!current || current.version !== page.version || current.title !== page.title || current.parentId !== page.parentId || current.authorId !== page.authorId) throw sourceChanged();
+      await this.verifyOriginal();
+    } else if (review) {
+      checkPage(review, (await this.links.all())[doc.path], current);
+      await this.verifyReviewed(doc, review.files);
+    }
+  }
+
+  /** Check again after remote reads. OriginalTarget.verify already covers the document and its pictures. */
+  async verifyReviewed(doc: Doc, files?: ReadonlyMap<string, string>): Promise<void> {
+    if (!files || this.original) return;
+    const current = await this.store.read(doc.path);
+    if (current.hash !== doc.hash) throw new PublishError("changed-locally", "This document changed. Review it again before sending.");
+    await this.pictureHashes(current, files);
   }
 
   private async run(asked: PublishRequest, review?: Reviewed): Promise<{ result: PublishResult; page: Page }> {
@@ -208,22 +292,24 @@ export class Publisher {
     if (request.baseHash !== null && request.baseHash !== doc.hash) {
       throw new PublishError("changed-locally", "This doc changed after you opened it. Read the new version, then publish.");
     }
+    checkDrawings(doc, request.pictures);
     const all = await this.links.all();
     const linked = await this.findLinked(request, all[request.path]);
     if (review) checkPage(review, all[request.path], linked);
     if (mirror && linked && linked.spaceId !== mirror.spaceId) {
       throw new PublishError("wrong-space", `Its page is not in "${mirror.spaceName}", the space this folder copies.`, linked.url);
     }
-    const draft = await this.draft(doc, all[request.path] ?? null, linked, review?.files);
+    const files = this.original?.files ?? review?.files;
+    const draft = await this.draft(doc, all[request.path] ?? null, linked, files);
     if (!draft.isFormatted) {
       throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
     }
     const notes = [...draft.notes];
-    const uploads = await this.collect(draft.assets, request.pictures, notes, review?.files);
+    const uploads = await this.collect(draft.assets, request.pictures, notes, files);
     const unsent = draft.losesPicture ? draft.assets.filter(({ index }) => !uploads.has(index)) : [];
     const guess = linked && all[request.path]?.isGuess && !review?.agreesToGuess ? [replacesPage(linked.title)] : [];
     const losses = [...guess, ...draft.losses, ...unsent.map((asset) => `${markerFor(asset)} cannot be sent. The page would show this name in place of a picture.`)];
-    if (linked) this.assertAgreed(linked, all[request.path], losses, request.overwrite);
+    if (linked) this.assertAgreed(linked, all[request.path], losses, request.overwrite, await this.originalReview(doc.hash));
     const existing = linked ?? (await this.findUnlinked(request, doc, all, losses));
     if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
     // Every loss is asked about before anything is written. Afterwards is too late.
@@ -240,7 +326,9 @@ export class Publisher {
     }
     // Pictures need a page to belong to, so a new page is filled in with a second write.
     if (existing !== null || uploads.size > 0) {
-      const files = await this.upload(page.id, uploads, notes);
+      const before = page;
+      const check = this.original || request.reviewed ? () => this.checkUpdate(before, doc, request.reviewed) : undefined;
+      const files = await this.upload(page.id, uploads, notes, check);
       const missing = existing && [...uploads].find(([index]) => !files.has(index))?.[1];
       if (missing) throw new ConfluenceError(502, `Confluence did not list "${missing.name}" after the upload, so the page was not changed. Try again.`);
       const drawn = draft.finish(files);
@@ -248,7 +336,10 @@ export class Publisher {
       const { replacement } = all[request.path] ?? {};
       const title = replacement?.to === page.id ? replacement.temporary : draft.title;
       const finished = { ...drawn, originals: { ...drawn.originals, title: { ...drawn.originals.title, page: title } } };
+      await check?.();
       page = await this.client.updatePage(page, { title, body: bodyOf(finished) });
+      this.assertOriginalPage(page, before.id);
+      if (this.original && page.version !== before.version + 1) throw sourceChanged();
       await this.remember(doc, page, finished, true, draft.unlinked);
     }
     const result = {
@@ -271,6 +362,13 @@ export class Publisher {
     return { ...request, spaceId };
   }
 
+  private async pictureHashes(doc: Doc, reviewed?: ReadonlyMap<string, string>): Promise<Map<string, string>> {
+    const paths = doc.assets.flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : []));
+    const pictures = await hashFiles(this.store, paths);
+    if (reviewed) for (const path of paths) if (reviewed.get(path) !== pictures.get(path)) throw changedPicture(path);
+    return pictures;
+  }
+
   /** What publishing this doc would do to its page, or make when there is none. Reads from Confluence, but changes nothing. */
   async draft(doc: Doc, linked: PageLink | null, page: Page | null, reviewed?: ReadonlyMap<string, string>): Promise<Draft> {
     const all = await this.links.all();
@@ -280,9 +378,7 @@ export class Publisher {
     const saved = link ? await this.links.originals(link) : null;
     const isSamePage = page !== null && page.id === link?.pageId;
     const originals = saved && isSamePage && page.version === link.version ? await this.refreshed(saved, page) : saved;
-    const paths = doc.assets.flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : []));
-    const pictures = await hashFiles(this.store, paths);
-    if (reviewed) for (const path of paths) if (reviewed.get(path) !== pictures.get(path)) throw changedPicture(path);
+    const pictures = await this.pictureHashes(doc, reviewed);
     const pageOf = (path: string): string | null => (all[path]?.site === this.site ? `${this.site}/${all[path].pageId}` : null);
     const drafted = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
     const draft = isSamePage && link?.former?.length ? { ...drafted, finish: (files: Parameters<Draft["finish"]>[0]) => withoutFormer(drafted.finish(files), link.former ?? [], page) } : drafted;
@@ -319,23 +415,34 @@ export class Publisher {
 
   /** The page this doc is linked to. Null when it has none, it is gone, or the reader chose another one. */
   private async findLinked(request: PublishRequest, link: PageLink | undefined): Promise<Page | null> {
+    if (this.original) {
+      this.assertOriginalLink(link);
+      if (!link || (request.pageId !== null && request.pageId !== link.pageId) ||
+          (request.spaceId !== null && request.spaceId !== link.spaceId) || request.parentId !== null) throw sourceChanged();
+      if (link.replacement) throw new PublishError("source-changed", "Finish or cancel the replacement before updating this page.");
+    }
     if (!link || (request.pageId !== null && request.pageId !== link.pageId)) return null;
     if (link.site !== this.site) {
       throw new PublishError("wrong-site", `This doc was published to ${link.site}, but you are connected to ${this.site}.`, link.url);
     }
-    return this.client.page(link.pageId);
+    const page = await this.client.page(link.pageId);
+    this.assertOriginalPage(page, link.pageId);
+    return page;
   }
 
-  private assertAgreed(page: Page, link: PageLink | undefined, losses: string[], overwrite: string | null): void {
-    if (overwrite === approvalOf(this.site, page, losses)) return;
+  private assertAgreed(page: Page, link: PageLink | undefined, losses: string[], overwrite: string | null, original: string): void {
+    const normal = approvalOf(this.site, page, losses);
+    const approval = original ? hashText(JSON.stringify(["update-original", original, normal, page.parentId, page.authorId])) : normal;
+    if (overwrite === approval) return;
     const isEdited = page.version !== link?.version;
     const reasons = [...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []), ...summarizeLosses(losses)];
-    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join("\n"), page.url, approvalOf(this.site, page, losses));
+    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join("\n"), page.url, approval);
+    if (original && overwrite) throw sourceChanged();
   }
 
   /** Sends the pictures of a draft to a page that exists, and builds the body with them. `prefix` keeps them apart from files that are there. */
-  async finish(draft: Draft, pageId: string, pictures: PublishRequest["pictures"], notes: Note[], prefix: string, check: () => Promise<void>): Promise<Finished> {
-    const uploads = await this.collect(draft.assets, pictures, notes);
+  async finish(draft: Draft, pageId: string, pictures: PublishRequest["pictures"], notes: Note[], prefix: string, check: () => Promise<void>, reviewedFiles?: ReadonlyMap<string, string>): Promise<Finished> {
+    const uploads = await this.collect(draft.assets, pictures, notes, this.original?.files ?? reviewedFiles);
     const named = new Map([...uploads].map(([index, upload]) => [index, { ...upload, name: prefix + upload.name }]));
     return draft.finish(await this.upload(pageId, named, notes, check));
   }
@@ -399,7 +506,7 @@ export class Publisher {
     return placed;
   }
 
-  private remember(doc: Doc, page: Page, { lost, isWhole, originals }: Finished, isComplete: boolean, unlinked: number): Promise<void> {
+  private async remember(doc: Doc, page: Page, { lost, isWhole, originals }: Finished, isComplete: boolean, unlinked: number): Promise<void> {
     const link: PageLink = {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -411,6 +518,11 @@ export class Publisher {
       ...(isWhole ? { isImported: true } : {}),
       ...(unlinked ? { unlinked } : {}),
     };
-    return this.links.set(doc.path, link, originals);
+    if (!this.original) return this.links.set(doc.path, link, originals);
+    const before = this.original.link;
+    link.source = { ...before.source!, title: page.title };
+    if (!await this.links.swap(doc.path, before, link, originals)) {
+      throw new PublishError("source-changed", "Confluence updated the page, but the local copy changed. Check the page before trying again.", page.url);
+    }
   }
 }

@@ -440,12 +440,12 @@ describe("a failure at any moment", () => {
 });
 
 describe("without a copy of the space", () => {
-  it("replaces a page in a team space beside the old one, which stays", async () => {
+  it("keeps the old page beside the new one for a legacy team-space link", async () => {
     await kit.close();
     kit = await openKit();
     kit.addPage("900", "Team page", "team text");
     Object.assign(kit.fake.pages.get("900")!, { spaceId: "99", editors: ["me-1", "ai-1"] });
-    await kit.ask("POST", "/api/confluence/import", { page: `https://${SITE}/wiki/spaces/99/pages/900` });
+    await kit.importLegacy("900");
     const plan = await planOf("team-page.md");
     expect(plan).toMatchObject({ blocked: "", keepsOld: expect.stringMatching(/personal space/) });
     const { body } = await apply(plan.approval, "team-page.md");

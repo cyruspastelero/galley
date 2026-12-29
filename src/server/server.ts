@@ -106,6 +106,18 @@ const routes: Record<string, Handler> = {
   "GET /api/confluence/spaces": ({ confluence, response, url }) => confluence.spaces(url.searchParams.get("site"), response),
   "GET /api/confluence/pages": ({ confluence, response, url }) => confluence.pages(requireQuery(url, "space"), url.searchParams.get("site"), response),
   "GET /api/confluence/page": ({ confluence, response, url }) => confluence.page(requireQuery(url, "path"), response),
+  "GET /api/confluence/compare": ({ confluence, response, url }) =>
+    confluence.compare(requireQuery(url, "path"), requireQuery(url, "mode"), url.searchParams.get("sourceKey"), response),
+  "POST /api/confluence/original": async ({ confluence, request, response }) =>
+    confluence.sendOriginal("update", await readJson(request, MAX_PUBLISH_BYTES), response),
+  "GET /api/confluence/original/replace": ({ confluence, response, url }) =>
+    confluence.originalPlan(requireQuery(url, "path"), requireQuery(url, "sourceKey"), false, url.searchParams.get("changeAuthor") === "true", response),
+  "POST /api/confluence/original/replace": async ({ confluence, request, response }) =>
+    confluence.sendOriginal("replace", await readJson(request, MAX_PUBLISH_BYTES), response),
+  "GET /api/confluence/original/replace/cancel": ({ confluence, response, url }) =>
+    confluence.originalPlan(requireQuery(url, "path"), requireQuery(url, "sourceKey"), true, false, response),
+  "POST /api/confluence/original/replace/cancel": async ({ confluence, request, response }) =>
+    confluence.sendOriginal("cancel", await readJson(request), response),
   "POST /api/confluence/import": async ({ confluence, request, response }) => confluence.import(await readJson(request), response),
   "GET /api/confluence/replace": ({ confluence, response, url }) => confluence.replacePlan(requireQuery(url, "path"), response, url.searchParams.get("changeAuthor") === "true"),
   "GET /api/confluence/replace/cancel": ({ confluence, response, url }) => confluence.cancelPlan(requireQuery(url, "path"), response),

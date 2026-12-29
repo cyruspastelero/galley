@@ -381,16 +381,18 @@ describe("between My docs and the copy", () => {
     expect((await kit.view()).changes).toEqual([]);
   });
 
-  it("counts the parts only the page has, which cannot stand for anything in the copy", async () => {
+  it("keeps Confluence-only blocks available for a round trip from My docs", async () => {
     kit.addPage("300", "Board", "", "200", [
       { type: "paragraph", content: [{ type: "text", text: "x" }] },
       { type: "extension", attrs: { extensionKey: "jira", extensionType: "a" } },
     ]);
     await kit.sync();
     expect(await kit.read("confluence/overview/board.md")).toContain("{kept:");
-    expect((await kit.ask("POST", "/api/mirror/copy", { path: "confluence/overview/board.md" })).body).toEqual({ path: "board.md", leftOut: 1 });
-    expect(await kit.read("board.md")).toMatch(/only on the Confluence page/);
-    expect(await kit.read("board.md")).not.toContain("{kept:");
+    expect((await kit.ask("POST", "/api/mirror/copy", { path: "confluence/overview/board.md" })).body).toEqual({ path: "board.md", leftOut: 0 });
+    expect(await kit.read("board.md")).toContain("{kept:");
+    const sources = new PageLinks(kit.root, "sources");
+    const original = await sources.originals((await sources.all())["board.md"]!);
+    expect(original?.blocks.flatMap(({ nodes }) => nodes)).toContainEqual({ type: "extension", attrs: { extensionKey: "jira", extensionType: "a" } });
   });
 
   it("refuses to move a page out, which would look like deleting it", async () => {

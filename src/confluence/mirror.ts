@@ -1,16 +1,16 @@
 import { mkdir, rmdir } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { SyncProgress } from "../core/progress.js";
-import type { Doc } from "../core/types.js";
-import { withoutKept } from "../core/kept.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError, type Person } from "./client.js";
 import { ImportError, type ImportedPage, Importer, type ImportOptions } from "./import.js";
-import { PageLinks } from "./links.js";
+import { ImportSources } from "./import-source.js";
+import { type PageLink, PageLinks } from "./links.js";
 import { keepStrays } from "./strays.js";
 import { findChanges, isEdited, type MirrorChange, originOf, Places, readDocs } from "./mirror-docs.js";
-import { addToMirror, adoptLinked, chooseFolder, copyFromMirror, NoLinks } from "./mirror-files.js";
+import { addToMirror, adoptLinked, chooseFolder, copyFromMirror } from "./mirror-files.js";
 import { oneMoveAtATime } from "./moves-lock.js";
+import { claimOriginalOwner, followOriginal, remapMirror } from "./original-mirror.js";
 import { assertAccount, assertSynced, type FoundMirror, isRunning, isStarted, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
 import { Publisher, PublishError, type PublishRequest, type PublishResult } from "./publish.js";
 import { pull } from "./pull.js";
@@ -320,6 +320,27 @@ export class Mirror {
     });
   }
 
+  /** An explicit My docs write to a page of this space. The mirror only reads Confluence afterwards. */
+  async withOriginal<T>(session: Session, source: PageLink, readSource: () => Promise<PageLink | undefined>, work: () => Promise<T>): Promise<T> {
+    return this.sending(session, async (record, own) => {
+      const owner = await claimOriginalOwner(this.store.root, record, own.store, own.links, source);
+      try {
+        if (JSON.stringify(await readSource()) !== JSON.stringify(source)) throw new PublishError("source-changed", "The original changed. Check the source again.");
+        const result = await work();
+        try {
+          const after = await followOriginal(record, own.links, owner, source, await readSource());
+          await this.refreshAfterWrite(session, record, owner?.link.pageId ?? source.pageId, after);
+        } catch (error: unknown) {
+          // The write already happened. Preserve the result and show any local problem with the mirror.
+          await this.fail(error);
+        }
+        return result;
+      } finally {
+        await owner?.release();
+      }
+    });
+  }
+
   async replacePlan(path: string, options: Pick<ReplaceOptions, "canDraw" | "changeAuthor">, session: Session): Promise<ReplacePlan> {
     return this.sending(session, async (record, own) => {
       const inside = await this.settled(record, own, path);
@@ -335,16 +356,19 @@ export class Mirror {
       const before = (await own.links.all())[inside]?.pageId ?? "";
       const result = await this.replacer(session, own).apply(inside, approval, options);
       const after = (await own.links.all())[inside]?.pageId ?? before;
-      const stale = new Map<string, string>();
-      if (after !== before) {
-        // The new page has the place of the old one. Confluence may still list the pages under it in the old place.
-        const rename = (id: string): string => (id === before ? after : id);
-        for (const { id, parentId } of record.nodes) if (parentId === before) stale.set(id, before);
-        await this.mirrors.update(this.store.root, { nodes: record.nodes.map((node) => ({ ...node, id: rename(node.id), parentId: rename(node.parentId) })) });
-      }
-      await this.refresh(session, stale);
+      await this.refreshAfterWrite(session, record, before, after);
       return { ...result, path };
     });
+  }
+
+  private async refreshAfterWrite(session: Session, record: MirrorRecord, before: string, after: string): Promise<void> {
+    const stale = new Map<string, string>();
+    if (after !== before) {
+      // The new page has the place of the old one. Confluence may still list the pages under it in the old place.
+      for (const { id, parentId } of record.nodes) if (parentId === before) stale.set(id, before);
+      await this.mirrors.update(this.store.root, remapMirror(record, before, after));
+    }
+    await this.refresh(session, stale);
   }
 
   async cancelPlan(path: string, session: Session): Promise<CancelPlan> {
@@ -491,29 +515,15 @@ function toRoot<T extends PushStep>(step: T, { folder }: MirrorRecord): T {
   return { ...step, path: `${folder}/${originOf(step.path)}` };
 }
 
-/**
- * Copies pages for reading. Next to a mirror they are plain docs without a page, and stay out of the mirror. Without one
- * they are linked to their pages, as before.
- */
-export async function importInto(store: DocStore, { client, site }: Session, page: string, options: ImportOptions): Promise<ImportedPage[]> {
+/** Beside a mirror the original is available only for an explicit action on this My docs copy. */
+export async function importInto(store: DocStore, { client, site, person }: Session, page: string, options: ImportOptions): Promise<ImportedPage[]> {
   const above = await mirrorAbove(store.root);
   if (above && (store.root === above.folder || store.root.startsWith(`${above.folder}/`))) {
     throw new PublishError("mirrored", `"${above.record.folder}" is a copy of your Confluence space. Import into another folder.`);
   }
   const avoid = [...(above ? [above] : []), ...(await mirrorsBelow(store.root))].map((found) => posix.relative(store.root, found.folder));
-  if (!above) return new Importer(client, site, store, new PageLinks(store.root)).run(page, { ...options, avoid });
-  const { onPage, ...rest } = options;
-  const items = await new Importer(client, site, store, new NoLinks(store.root)).run(page, { ...rest, avoid });
-  for (const item of items) {
-    if (item.result === "created") await detach(store, await store.read(item.path));
-    onPage?.(item);
-  }
-  return items;
-}
-
-async function detach(store: DocStore, doc: Doc): Promise<void> {
-  const { markdown, count } = withoutKept(doc.markdown);
-  if (count) await store.save(doc.path, markdown, doc.hash, "synced");
+  const links = new PageLinks(store.root, above ? "sources" : "ordinary");
+  return new Importer(client, site, store, links, new ImportSources(client, person.accountId, !!above)).run(page, { ...options, avoid });
 }
 
 /** The mirror a file is in, with its path from the docs root. Null for a file that is in none. */

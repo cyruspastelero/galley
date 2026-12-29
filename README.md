@@ -232,6 +232,22 @@ use **Import from Confluence** above the list of docs.
 Run it again to refresh. Docs you haven't edited are updated. Docs you have edited are left alone, and so are docs written
 here that hold more than their page can, such as diagram source.
 
+### Send a local edit back to its source
+
+1. Import a page or choose **Copy to My docs** in the Confluence tab. Open the copy in **My docs**.
+   **Copied from** shows the original page, site, space and any parent pages Galley could read. Click the title to open it.
+2. Edit the copy, then choose **Update original**. Compare the current Confluence page on the left with the proposed
+   title and text on the right. The arrows jump between changes. Confirm to keep the existing address, author and history.
+3. To create a new page under your account in your personal space, choose **Replace original**. Review the comparison,
+   then check what moves and what will be lost. Galley verifies the new page before moving the old one to the trash.
+   The local copy follows the new address.
+
+You can update a shared page you have permission to edit. Bulk sync stays in your personal space. If the source or copy
+changes during review, reopen the comparison. Resolve any unsent changes in the Confluence tab first.
+
+An older copy may have no **Copied from** link. Import the original again and transfer your edits to the linked copy.
+Galley never picks an original from a matching title.
+
 Markdown can't hold everything a Confluence page can, such as macros, text colours and inline comments. Galley remembers
 those, and shows a macro as a card with its name (`{kept:jira macro}` in the file). When you publish, every block you didn't
 touch goes back exactly as it was. Only the blocks you edited are written again from Markdown. If one of them would lose
@@ -247,7 +263,7 @@ galley sync ~/docs --off    # stops, and leaves the docs as they are
 
 The app then has two views. **Confluence** is the copy of your space, with the same pages in the same order. **My docs**
 is everything else in the folder. It stays on your computer, arranged the way you like. Syncing only brings changes here.
-Nothing goes to Confluence until you push. If a page changed on both sides, Galley keeps both versions and asks you.
+You choose when to send changes. If a page changed on both sides, Galley keeps both versions and asks you.
 
 To move a local document, open it in **My docs** and choose **Add to Confluence**. Search by name or path, or click
 **Folders** to hide pages. Select a folder, parent page or the top of your personal space. Check the full path, then
@@ -372,7 +388,11 @@ The file must exist. Omit `--line` on start to report only the document. Update 
 same position. Each report expires two minutes after the last update. Reporting works locally and never opens
 another Galley instance.
 
-`galley where "Payments refund plan" --in ~/docs --json` helps an agent find an existing document or choose a folder
+For new documents, use sentence case and keep proper names and acronyms intact. A parent page could be
+`# Payments` in `payments.md`. A child would be `# Payments: Refund policy` in `payments/refund-policy.md`.
+The same rules appear in `galley guide` and the writing skill. They leave existing titles and file names alone.
+
+`galley where "Payments: Refund policy" --in ~/docs --json` helps an agent find an existing document or choose a folder
 and relative links for a new one. It lists choices when the title is ambiguous. It stays in My docs unless you ask
 for your synced personal space with `--mine`. Pass the folder path from **Copy for agent** to `--in` to search just that branch.
 

@@ -53,13 +53,18 @@ export class ReplaceCanceller {
       const { plan, link, copy, contributions } = await this.prepare(path);
       if (plan.approval !== approval) throw new PublishError("plan-changed", "Something changed after you saw the plan. Look at the new one, then try again.", plan.url);
       if (plan.blocked) throw new PublishError("cannot-cancel", plan.blocked, plan.copyUrl);
+      await this.publisher.verifyOriginal(link);
       const result = { path, url: plan.url };
       try {
         if (copy) {
+          const checkRemaining = this.publisher.original ? async () => {
+            this.publisher.assertOriginalPage(await this.client.page(link.pageId), link.pageId);
+          } : undefined;
           const beforeDelete = async (): Promise<void> => {
             if ((await this.contributions(copy.id)) !== contributions) throw new PublishError("plan-changed", "Files or comments changed on the copy. Check it again before dropping it.", copy.url);
+            await this.publisher.verifyOriginal(link);
           };
-          await this.client.trashPage(copy, new Set(), { beforeDelete });
+          await this.client.trashPage(copy, new Set(), { beforeDelete, checkRemaining });
         }
       } catch (error: unknown) {
         if (!(error instanceof ConfluenceError)) throw error;
@@ -75,14 +80,19 @@ export class ReplaceCanceller {
   private async prepare(path: string): Promise<Prepared> {
     await this.publisher.maySend(path);
     const link = (await this.links.all())[path];
+    this.publisher.assertOriginalLink(link);
     const replacement = link?.replacement;
     if (!link || !replacement) throw new PublishError("cannot-cancel", "The page of this doc is not being replaced, so there is nothing to drop.");
     if (link.site !== this.site) throw new PublishError("wrong-site", `Its page is on ${link.site}, but you are connected to ${this.site}.`, link.url);
     if (link.pageId !== replacement.from) throw new PublishError("cannot-cancel", "The new page is complete and is the page of this doc now. Continue instead.", link.url);
+    if (this.publisher.original) this.publisher.assertOriginalPage(await this.client.page(link.pageId), link.pageId);
     const copy = replacement.to ? await this.client.page(replacement.to) : await this.client.pageByTitle(link.spaceId, replacement.temporary);
+    if (copy) this.publisher.assertOriginalPage(copy, replacement.to || copy.id);
     const plan = { path, copyTitle: copy?.title ?? "", copyUrl: copy?.url ?? "", url: link.url, blocked: copy ? await this.whyNot(copy, replacement) : "" };
     const contributions = copy && !plan.blocked ? await this.contributions(copy.id) : "";
-    const approval = hashText(JSON.stringify(["cancel", plan, copy?.id, copy?.version, contributions]));
+    const facts = ["cancel", plan, copy?.id, copy?.version, contributions];
+    if (this.publisher.original) facts.push(await this.publisher.originalReview());
+    const approval = hashText(JSON.stringify(facts));
     return { plan: { approval, ...plan }, link, copy, contributions };
   }
 

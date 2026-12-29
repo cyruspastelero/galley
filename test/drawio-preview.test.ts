@@ -35,6 +35,13 @@ describe("a draw.io part in the app", () => {
     expect(await html()).not.toContain("Shown in Confluence");
   });
 
+  it("shows the original diagram beside a personal mirror without adding the import to a push", async () => {
+    await kit.start();
+    await bring([drawio("Order flow")], { "Order flow": SOURCE, "Order flow.png": PICTURE });
+    expect(picturesIn(await html()).map(({ alt }) => alt)).toEqual(["draw.io diagram: Order flow"]);
+    expect((await kit.plan()).steps).toEqual([]);
+  });
+
   it("gives each diagram its own picture, also after one above it was removed or a doc was saved", async () => {
     await bring([drawio("First"), jira, drawio("Second"), drawio("First")], { First: SOURCE, "First.png": PICTURE, Second: SOURCE, "Second.png": PICTURE });
     expect(picturesIn(await html()).map(({ alt }) => alt)).toEqual(["First", "Second", "First"].map((name) => `draw.io diagram: ${name}`));

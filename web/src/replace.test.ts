@@ -21,6 +21,9 @@ async function go(path: string, title: string) {
   location.hash = "#/" + path;
   await waitFor(() => expect(document.querySelector("article h1")?.textContent).toBe(title));
 }
+async function reviewReplacement() {
+  (await waitFor(() => button("Review replacement"))).click();
+}
 async function open(name: ReplaceScene) {
   await scene(name);
   await go("Engineering.md", "Engineering");
@@ -28,6 +31,10 @@ async function open(name: ReplaceScene) {
   button("Document menu").click();
   (await waitFor(() => button(ITEM))).click();
   await waitFor(() => expect(box()).toBeTruthy());
+  if (name !== "replace-only-you" && name !== "replace-blocked") {
+    await waitFor(() => expect(box()?.querySelector(".page-comparison, [role=alert]")).toBeTruthy());
+    if (box()?.querySelector(".page-comparison")) await reviewReplacement();
+  }
 }
 /** The reader has had time to read. */
 async function confirm(label = REPLACE) {
@@ -63,6 +70,7 @@ test("Replace beside Update page shows the creator and requires consent to trash
   await go("Engineering.md", "Engineering");
   await waitFor(() => button("Update page"));
   button("Replace").click();
+  await reviewReplacement();
   const replace = await waitFor(() => button(REPLACE));
   expect(text()).toContain("Sam Reyes");
   expect(text()).toContain("Claude");
@@ -90,6 +98,7 @@ test("Replace is available under Actions in Go to", async () => {
   await waitFor(() => button("Update page"));
   await openActions();
   (await waitFor(() => button(ITEM))).click();
+  await reviewReplacement();
   await waitFor(() => button(REPLACE));
 });
 
@@ -111,7 +120,7 @@ test("replaces the page with the drawn pictures, and says what is left to do", a
   await open("replace-names");
   await confirm();
   await waitFor(() => expect(text()).toContain("The page was replaced"));
-  expect(sent).toEqual([{ path: "Engineering.md", approval: expect.any(String), pictures: { 0: "AAAA" } }]);
+  expect(sent).toEqual([{ path: "Engineering.md", approval: expect.any(String), comparison: expect.any(String), pictures: { 0: "AAAA" } }]);
   expect(box()!.querySelector<HTMLAnchorElement>('a[href*="/pages/9"]')?.textContent).toContain("Open the new page");
   expect(text()).toContain("Publish these docs again");
   expect(box()!.querySelector('a[href="#/Runbooks/on-call.md"]')?.textContent).toBe("On-call handover");
@@ -125,6 +134,7 @@ test("when only you are listed it says so, and doing it anyway takes two steps",
   expect(() => button(REPLACE)).toThrow();
   expect(text()).not.toContain("What is lost");
   button("Replace it anyway").click();
+  await reviewReplacement();
   await waitFor(() => expect(text()).toContain("What is lost"));
   expect(sent).toEqual([]);
   await confirm();
@@ -158,6 +168,7 @@ test("an earlier try that stopped is continued", async () => {
 test("a plan that changed is shown again, and needs another yes", async () => {
   await open("replace-changes");
   await confirm();
+  await reviewReplacement();
   await waitFor(() => expect(text()).toContain("Sam Rivera"));
   expect(text()).toContain("Something changed");
   await settle(100);
@@ -170,6 +181,7 @@ test("a try that stops halfway says what exists now, and goes on from there", as
   await waitFor(() => expect(text()).toContain("The old page is still whole."));
   expect(text()).toContain("Made the new page");
   button("Continue").click();
+  await reviewReplacement();
   await waitFor(() => expect(text()).toContain("An earlier try stopped halfway"));
   expect(sent).toHaveLength(1);
   await confirm("Continue");
@@ -193,6 +205,7 @@ test("going back from dropping it shows the plan again, and a finished copy cann
   await open("replace-continues");
   (await waitFor(() => button("Drop the half-made page…"))).click();
   (await waitFor(() => button("Back"))).click();
+  await reviewReplacement();
   await waitFor(() => button("Continue"));
   expect(sent).toEqual([]);
   button("Close").click();
@@ -269,6 +282,7 @@ test("when the answer gets lost it does not claim that nothing happened", async 
   await confirm();
   await waitFor(() => expect(text()).toContain("not clear how far it got"));
   button("Check again").click();
+  await reviewReplacement();
   await waitFor(() => button(REPLACE));
 });
 
@@ -278,6 +292,7 @@ test("without a connection it offers to connect, and comes back to the plan", as
   await waitFor(() => expect(text()).toContain("Connect to Confluence first."));
   await confluence.connect("example.atlassian.net", "reader@example.test", "mock-only-value");
   button("Connect").click();
+  await reviewReplacement();
   await waitFor(() => button(REPLACE));
 });
 
@@ -294,5 +309,6 @@ test("offline it says so and can try again", async () => {
   await waitFor(() => expect(text()).toContain("Can’t reach Galley"));
   vi.stubGlobal("fetch", transport);
   button("Check again").click();
+  await reviewReplacement();
   await waitFor(() => button(REPLACE));
 });

@@ -12,7 +12,8 @@ import { type SavedDiagram, saveDiagrams } from "./drawio.js";
 import { type Original, type Originals, pack, pairUp } from "./originals.js";
 import { type BodyBlock, toPageBody } from "./page-body.js";
 import { fileName, fitsPath, shortened } from "./file-name.js";
-import type { PageLink, PageLinks } from "./links.js";
+import type { ImportSources } from "./import-source.js";
+import { type PageLink, PageLinks } from "./links.js";
 import { PICTURE_TYPES } from "./publish.js";
 import { adfToMarkdown, unifyLines } from "./to-markdown.js";
 
@@ -68,6 +69,7 @@ export interface PlannedPage {
   path: string;
   /** Set when an earlier import or publish already tied this page to a doc. */
   link: PageLink | null;
+  problem?: string;
 }
 
 type BringOptions = Pick<ImportOptions, "onPage" | "onProgress"> & {
@@ -122,6 +124,7 @@ export class Importer {
     private readonly site: string,
     private readonly store: DocStore,
     private readonly links: PageLinks,
+    private readonly sources?: ImportSources,
   ) {}
 
   async run(page: string, options: ImportOptions): Promise<ImportedPage[]> {
@@ -141,9 +144,9 @@ export class Importer {
     // Everything is read first. A page that cannot be read gets no file, so links to it must keep their web address.
     const read = new Map<string, Source | string>();
     progress("reading", 0);
-    for (const { id: pageId, path, link } of plan) {
+    for (const { id: pageId, path, link, problem } of plan) {
       before?.();
-      const source = this.whyNot(path, link !== null, avoid) ?? (await this.read(pageId));
+      const source = problem ?? this.whyNot(path, link !== null, avoid) ?? (await this.read(pageId));
       if (typeof source !== "string") {
         if (spaceId && source.page.spaceId !== spaceId) throw new StoreError("conflict", "A page left your personal space during sync. Check for changes again.");
         if (parents && (source.page.parentId ?? "") !== parents.get(pageId)) throw new StoreError("conflict", "A page moved during sync. Review the folder again.");
@@ -184,16 +187,36 @@ export class Importer {
 
   private async knownPages(): Promise<[string, string][]> {
     return Object.entries(await this.links.all())
-      .filter(([path, link]) => link.site === this.site && !path.startsWith(".galley/"))
+      .filter(([path, link]) => link.site === this.site && !path.startsWith(".galley/") && !this.sourceProblem(link))
       .map(([path, link]) => [link.pageId, path]);
+  }
+
+  private sourceProblem(link: PageLink | undefined): string | undefined {
+    if (!this.sources || !link) return;
+    if (link.replacement) return "Finish or cancel the replacement before importing this page.";
+    if (link.isGuess) return "The page for this document has not been confirmed.";
+    if (link.source && link.source.accountId !== this.sources.accountId) return "Import this page with the account that copied it.";
   }
 
   /** Decides every path before anything is written, so links between the pages can be pointed at files. */
   private async plan(roots: Pick<Page, "id" | "title">[], { folder, children, avoid = [] }: ImportOptions): Promise<PlannedPage[]> {
     const links = await this.links.all();
     const existing = new Set((await this.store.list()).map(({ path }) => path));
-    const known = new Map(Object.entries(links).filter(([path, link]) => link.site === this.site && existing.has(path)).map(([path, link]) => [link.pageId, path]));
+    const known = new Map<string, string>();
+    const blocked = new Map<string, string>();
     const taken = new Set([...existing].map(foldCase));
+    const saved = this.sources ? await new PageLinks(this.store.root, "inclusive").all() : links;
+    for (const [path, link] of Object.entries(saved)) {
+      if (path.startsWith(".galley/")) continue;
+      if (link.replacement || link.source) taken.add(foldCase(path));
+      if (link.site !== this.site) continue;
+      if (this.sources && link.replacement) {
+        for (const id of [link.replacement.from, link.replacement.to]) blocked.set(id, this.sourceProblem(link)!);
+      }
+      if (!links[path] || !existing.has(path)) continue;
+      if (this.sources && known.has(link.pageId)) blocked.set(link.pageId, "More than one doc has this original. Choose which copy to keep first.");
+      known.set(link.pageId, path);
+    }
     const avoided = new Set(avoid.map(foldCase));
     const visited = new Set<string>();
     const plan: PlannedPage[] = [];
@@ -210,7 +233,8 @@ export class Importer {
         const isUsable = isDocPath(`${base}.md`) && posix.basename(base) !== "index" && !taken.has(foldCase(`${base}.md`));
         const path = before ?? `${isUsable ? base : `${base}-${item.id}`}.md`;
         taken.add(foldCase(path));
-        plan.push({ id: item.id, title: item.title, path, link: before ? (links[before] ?? null) : null });
+        const link = before ? links[before] : undefined;
+        plan.push({ id: item.id, title: item.title, path, link: link ?? null, problem: blocked.get(item.id) ?? this.sourceProblem(link) });
         base = path.slice(0, -".md".length);
       }
       if (!children) return;
@@ -227,14 +251,27 @@ export class Importer {
     const base = { path, title, url: link?.url ?? "", reason: "", lost: [] as string[] };
     if (typeof source === "string") return { ...base, result: "skipped", reason: source, isUnread: true };
     const { page, body } = source;
+    const release = this.sources && link ? await this.links.claim(path) : null;
     try {
       const item = { ...base, title: page.title, url: page.url };
+      if (this.sources && link) {
+        if (!release || JSON.stringify((await this.links.all())[path]) !== JSON.stringify(link)) {
+          return { ...item, result: "skipped", reason: "The page link changed or is in use. Try importing again." };
+        }
+        if (link.pageId !== page.id || link.spaceId !== page.spaceId || link.site !== this.site) {
+          return { ...item, result: "skipped", reason: "This page changed spaces. Check its original before importing again." };
+        }
+      }
       const current = link ? await this.store.read(path) : null;
       const saveSources = (): Promise<SavedDiagram[]> => saveDiagrams(this.client, this.store, page.id, body.content, posix.dirname(path));
       if (link && page.version < link.version) return { ...item, result: "skipped", reason: "Confluence sent an older version of this page. Try again later." };
+      const origin = await this.sources?.forPage(page);
       if (link && page.version === link.version && (!link.retryPictures || current?.hash !== link.hash)) {
         const diagrams = await saveSources();
-        if (diagrams.length) await this.links.set(path, { ...link, diagrams: this.located(diagrams) });
+        if (diagrams.length || origin) {
+          const next = { ...link, ...(diagrams.length ? { diagrams: this.located(diagrams) } : {}), ...(origin ? { source: origin, url: page.url } : {}) };
+          if (!(await this.links.swap(path, link, next))) throw new StoreError("conflict", "This page link changed. Try importing again.");
+        }
         return { ...item, result: "unchanged", lost: link.lost ?? [], ...(diagrams.length ? { diagrams } : {}) };
       }
       if (link && current?.hash !== link.hash) {
@@ -250,12 +287,14 @@ export class Importer {
       const { markdown, lost } = converted;
       const diagrams = await saveSources();
       const doc = current ? await this.store.save(path, markdown, current.hash, "synced") : await this.store.create(path, markdown, "synced");
-      await this.remember(doc, page, converted, diagrams);
+      await this.remember(doc, page, converted, diagrams, origin, link);
       return { ...item, result: current ? "updated" : "created", lost, ...(diagrams.length ? { diagrams } : {}) };
     } catch (error: unknown) {
       const isExpected = error instanceof ConfluenceError || error instanceof StoreError || error instanceof RangeError;
       if (!isExpected) throw error;
       return { ...base, result: "skipped", reason: error.message };
+    } finally {
+      await release?.();
     }
   }
 
@@ -332,7 +371,7 @@ export class Importer {
     throw new StoreError("exists", `"${stem + extension}" already has local edits. Move it aside before importing this picture.`);
   }
 
-  private remember(doc: Doc, page: Page, { lost, originals, retryPictures }: Converted, diagrams: SavedDiagram[]): Promise<void> {
+  private async remember(doc: Doc, page: Page, { lost, originals, retryPictures }: Converted, diagrams: SavedDiagram[], source: PageLink["source"], before: PageLink | null): Promise<void> {
     const link: PageLink = {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -341,11 +380,13 @@ export class Importer {
       version: page.version,
       hash: doc.hash,
       isImported: true,
+      ...(source ? { source } : {}),
       ...(retryPictures ? { retryPictures: true } : {}),
       ...(lost.length ? { lost } : {}),
       diagrams: this.located(diagrams),
     };
-    return this.links.set(doc.path, link, originals);
+    if (!source || !before) return this.links.set(doc.path, link, originals);
+    if (!(await this.links.swap(doc.path, before, link, originals))) throw new StoreError("conflict", "This page link changed. Try importing again.");
   }
 
   /** With full paths. The files stay where they are when the doc moves. */

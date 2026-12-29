@@ -1,8 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { markerFor } from "../../src/core/dialect";
 import { api, RequestError } from "./api";
+import type { OriginalPage } from "./confluence";
 import { preparePictures } from "./images";
 import { message } from "./model";
+import type { Proof } from "./proof";
+import { changedMessage, requireCurrent, type Review } from "./review";
 import { type CancelPlan, type CancelResult, replaceApi, type ReplacePlan, type ReplaceResult } from "./replace";
 
 export type Phase =
@@ -15,7 +18,7 @@ export type Phase =
   | { at: "error"; text: string; code?: string; /** The answer got lost, so the work may have been done. */ isUnclear: boolean };
 
 /** The server says these before it touches anything. After any other failure nobody knows how far it got. */
-const NOTHING_DONE = new Set(["plan-changed", "cannot-replace", "cannot-cancel", "not-needed", "busy", "new-page", "wrong-site", "unsynced", "local-only", "not-connected"]);
+const NOTHING_DONE = new Set(["plan-changed", "cannot-replace", "cannot-cancel", "not-needed", "busy", "new-page", "wrong-site", "unsynced", "local-only", "not-connected", "source-changed"]);
 
 const jobs = new Map<string, Job>();
 const listeners = new Set<() => void>();
@@ -28,13 +31,21 @@ function changed() {
 /** Replacing one page. It belongs to the app and not to its dialog, so closing that stops nothing. */
 export class Job {
   phase: Phase = { at: "loading" };
+  private readonly target: ReturnType<typeof replaceApi>;
   /** The reader said yes, so how it ended has to reach them. */
   hasRun = false;
   constructor(
     readonly path: string,
     readonly title: string,
-    private readonly hooks: { save: () => Promise<unknown>; finished: () => void },
-  ) {}
+    private readonly hooks: { proof: Proof; finished: () => void },
+    readonly source?: OriginalPage,
+  ) {
+    this.target = replaceApi(path, source);
+  }
+
+  get proof() {
+    return this.hooks.proof;
+  }
 
   private to(phase: Phase) {
     this.phase = phase;
@@ -47,8 +58,8 @@ export class Job {
     jobs.set(this.path, this);
     this.to({ at: "loading" });
     try {
-      await this.hooks.save();
-      this.to({ at: "plan", plan: await replaceApi.plan(this.path), hasChanged });
+      await this.proof.savedDocument();
+      this.to({ at: "plan", plan: await this.target.plan(), hasChanged });
     } catch (reason) {
       const isOffline = reason instanceof TypeError;
       const text = isOffline ? "Can’t reach Galley, so there is nothing to show yet. Nothing was changed." : message(reason);
@@ -56,19 +67,25 @@ export class Job {
     }
   };
 
-  run = async (plan: ReplacePlan) => {
+  run = async (plan: ReplacePlan, review: Review) => {
     if (this.phase.at !== "plan" || this.phase.plan !== plan) return;
     this.hasRun = true;
     this.to({ at: "running", label: "Preparing pictures…" });
     let missing = "";
     let isSent = false;
     try {
-      const { assets } = await api.doc(this.path);
+      requireCurrent(this.proof, review);
+      const { assets, hash } = await api.doc(this.path);
+      if (hash !== review.hash) {
+        await this.proof.refresh();
+        throw new RequestError(changedMessage, "plan-changed");
+      }
       const { pictures, skipped } = await preparePictures(assets, this.path);
+      requireCurrent(this.proof, review);
       missing = skipped.map(markerFor).join(", ");
       this.to({ at: "running", label: "Making the new page…" });
       isSent = true;
-      const result = await replaceApi.run(this.path, plan, pictures);
+      const result = await this.target.run(plan, pictures, review.comparison.approval);
       this.to({ at: "result", plan, result });
     } catch (reason) {
       const code = reason instanceof RequestError ? reason.code : undefined;
@@ -88,7 +105,7 @@ export class Job {
     if (this.phase.at === "running") return;
     this.to({ at: "loading" });
     try {
-      this.to({ at: "drop", plan: await replaceApi.cancelPlan(this.path), hasChanged });
+      this.to({ at: "drop", plan: await this.target.cancelPlan(), hasChanged });
     } catch (reason) {
       this.to({ at: "error", text: reason instanceof TypeError ? "Can’t reach Galley. Nothing was changed." : message(reason), code: reason instanceof RequestError ? reason.code : undefined, isUnclear: false });
     }
@@ -99,7 +116,7 @@ export class Job {
     this.hasRun = true;
     this.to({ at: "running", label: "Dropping the half-made page…", isDropping: true });
     try {
-      this.to({ at: "dropped", result: await replaceApi.cancel(this.path, plan.approval) });
+      this.to({ at: "dropped", result: await this.target.cancel(plan.approval) });
     } catch (reason) {
       const code = reason instanceof RequestError ? reason.code : undefined;
       if (code === "plan-changed") {
@@ -114,16 +131,17 @@ export class Job {
   /** Forgets it, unless it still runs. */
   dismiss = () => {
     if (this.phase.at === "running") return;
+    if (this.source) this.hooks.finished();
     if (jobs.get(this.path) === this) jobs.delete(this.path);
     changed();
   };
 }
 
 /** The work that already runs for this doc or ended unseen, or a new plan. */
-export function jobFor(path: string, title: string, hooks: ConstructorParameters<typeof Job>[2]): Job {
+export function jobFor(path: string, title: string, hooks: ConstructorParameters<typeof Job>[2], source?: OriginalPage): Job {
   const known = jobs.get(path);
   if (known?.hasRun) return known;
-  const job = new Job(path, title, hooks);
+  const job = new Job(path, title, hooks, source);
   void job.load();
   return job;
 }

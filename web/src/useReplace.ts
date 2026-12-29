@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { OriginalPage } from "./confluence";
 import type { usePage } from "./Publish";
 import type { useProof } from "./proof";
 import { jobFor, useJobs, type Job } from "./replacing";
@@ -22,27 +23,28 @@ export function useReplace({ session: { doc, proof }, page, views, workspace, is
     choose(job);
     show();
   }
-  function start() {
+  function start(source?: OriginalPage) {
     if (!doc) return;
     const finished = () => {
       page.reload();
       void workspace.refresh();
     };
-    reopen(jobFor(doc.path, doc.title, { save: () => proof.savedDocument(), finished }));
+    reopen(jobFor(doc.path, doc.title, { proof, finished }, source));
   }
   const isLocal = !!views.mirror && views.place === "mine";
   return {
     jobs,
     job: isOpen ? chosen : undefined,
     /** Only for a doc whose page Galley may touch. */
-    start: page.info?.page && !isLocal ? start : undefined,
+    start: page.info?.page && !page.info.source && !isLocal ? () => start() : undefined,
+    original: (source: OriginalPage) => start(source),
     reopen,
     connect: () => {
       const job = chosen;
       if (job) views.connectThen(() => {
         void job.load();
         reopen(job);
-      });
+      }, false, job.source?.site);
     },
     titleOf: (path: string) => workspace.docs.find((one) => one.path === path)?.title ?? path,
   };

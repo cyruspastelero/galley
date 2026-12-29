@@ -49,12 +49,12 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
   const [failure, setFailure] = useState<Failure>();
   const [target, setTarget] = useState<MirrorConflict>();
   const [bulkFolder, selectFolder] = useState("");
-  const connected = useRef<{ next: () => void; isAnother: boolean }>(undefined);
+  const connected = useRef<{ next: () => void; isAnother: boolean; site?: string }>(undefined);
   const lastSyncedAt = mirror?.lastSyncedAt ?? null;
 
   /** `isAnother` keeps the form open while a site is connected already, to add one. */
-  function connectThen(next: () => void, isAnother = false) {
-    connected.current = { next, isAnother };
+  function connectThen(next: () => void, isAnother = false, site?: string) {
+    connected.current = { next, isAnother, site };
     show("connect");
   }
 
@@ -122,6 +122,7 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     connectThen,
     connectAnother: () => connectThen(() => notify("Connected"), true),
     isAddingSite: () => !!connected.current?.isAnother,
+    wantedSite: () => connected.current?.site,
     connected: () => {
       show(undefined);
       if (!connected.current?.isAnother) reveal();

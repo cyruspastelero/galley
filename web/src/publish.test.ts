@@ -14,7 +14,7 @@ async function openExistingPage() {
 }
 
 function panelButton(label: string) {
-  const target = Array.from(document.querySelectorAll<HTMLButtonElement>(".publish button")).find(
+  const target = Array.from(document.querySelectorAll<HTMLButtonElement>(".publish button, dialog button")).find(
     (element) => element.textContent === label,
   );
   if (!target) throw new Error("Missing publish control " + label);
@@ -163,6 +163,7 @@ test("an edit that would lose part of the page names it, and going back is the e
   expect(document.activeElement).toBe(back);
   expect(panelButton("Publish without these parts").className).not.toContain("primary");
   back.click();
+  (await waitFor(() => panelButton("Review changes"))).click();
   (await waitFor(() => panelButton("Update page"))).click();
   (await waitFor(() => panelButton("Publish without these parts"))).click();
   await waitFor(() => expect(sent).toEqual([undefined, undefined, "9@3-ab"]));
@@ -210,11 +211,9 @@ test("a failed save prevents publishing and leaves the draft in the editor", asy
   });
   const { EditorView } = await import("@codemirror/view");
   const editor = EditorView.findFromDOM(content)!;
-  button("Update page").click();
-  const update = await waitFor(() => panelButton("Update page"));
   editor.dispatch({ changes: { from: 0, insert: "Unsaved text" } });
-  update.click();
-  await waitFor(() => expect(document.querySelector(".publish [role=alert]")?.textContent).toMatch(/save/i));
+  button("Update page").click();
+  await waitFor(() => expect(document.querySelector("dialog [role=alert]")?.textContent).toMatch(/save/i));
   expect(published).toBe(false);
   expect(editor.state.doc.toString()).toMatch(/^Unsaved text/);
 });

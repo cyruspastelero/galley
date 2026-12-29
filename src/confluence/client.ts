@@ -50,6 +50,8 @@ interface Owner {
   spaceId: string;
 }
 interface TrashChecks {
+  /** Verify the page that stays before the final read of the page going to the trash. */
+  checkRemaining?: (copy: Page | null) => Promise<void>;
   beforeDelete?: (current: Page) => Promise<void>;
   /** Only a one-page replacement can have a separately approved change of creator. */
   replacement?: { originalAuthor: string; accountId: string; copyId: string };
@@ -453,13 +455,14 @@ export class ConfluenceClient {
     const owner = await this.owner();
     const staying = (await this.page(id)) ? (await this.children("pages", id)).filter((child) => !leaving.has(child.id)) : [];
     const change = checks.replacement;
+    const copy = change ? await this.page(change.copyId) : null;
     if (change) {
-      const copy = await this.page(change.copyId);
       if (!copy || copy.id !== change.copyId || copy.id === id || !owner.accountId || change.accountId !== owner.accountId ||
           copy.authorId !== owner.accountId || !owner.spaceId || copy.spaceId !== owner.spaceId) {
         throw new ConfluenceError(409, "The new page could not be verified in your personal space. The old page was kept.");
       }
     }
+    await checks.checkRemaining?.(copy);
     const page = await this.page(id);
     if (!page) return;
     if (change && (!change.originalAuthor || page.authorId !== change.originalAuthor || page.spaceId !== owner.spaceId)) {

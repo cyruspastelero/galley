@@ -5,9 +5,12 @@ import { vi } from "vitest";
 import type { AdfNode } from "../src/confluence/adf.js";
 import { ConfluenceClient } from "../src/confluence/client.js";
 import { configFolder } from "../src/confluence/config-folder.js";
+import { Importer } from "../src/confluence/import.js";
+import { PageLinks } from "../src/confluence/links.js";
 import type { MirrorView } from "../src/confluence/mirror.js";
 import type { PushPlan, PushResult } from "../src/confluence/push.js";
 import { type RunningServer, startServer } from "../src/server/server.js";
+import { DocStore } from "../src/server/store.js";
 import { startFakeConfluence } from "./fake-confluence.js";
 import { keyOf } from "./key-of.js";
 
@@ -69,6 +72,11 @@ export async function openKit() {
     read,
     put,
     addPage,
+    /** Earlier imports saved a publish link without the account or source required for Update original. */
+    importLegacy: async (id: string) => {
+      const { client } = await ConfluenceClient.connect({ site: SITE, email: "sam@example.com", token: "test" });
+      return new Importer(client, SITE, await DocStore.open(root), new PageLinks(root)).run(id, { folder: "", children: true });
+    },
     server: () => server,
     /** Opens Galley again, on this folder or another one. */
     reopen: async (folder = root, options = {}): Promise<void> => {

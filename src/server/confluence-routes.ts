@@ -7,6 +7,7 @@ import { personalSpaceLink } from "../confluence/import.js";
 import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
 import { assertReachable, isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { moveByHand } from "../confluence/mirror-files.js";
+import { comparePage } from "../confluence/page-comparison.js";
 import { Publisher, PublishError, type PublishRequest } from "../confluence/publish.js";
 import { ReplaceCanceller } from "../confluence/replace-cancel.js";
 import { Replacer } from "../confluence/replace.js";
@@ -16,6 +17,7 @@ import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } fr
 import { HttpError, requireString, sendJson } from "./http.js";
 import type { Doc } from "../core/types.js";
 import { DocStore } from "./store.js";
+import { originalInfo, openLinked, openOriginal, type OriginalContext, writeOriginal } from "./original.js";
 
 interface Connection {
   client: ConfluenceClient;
@@ -91,15 +93,68 @@ export class ConfluenceRoutes {
     const parent = findParent(path, links);
     sendJson(response, 200, {
       page: link ? { url: link.url, isCurrent: link.hash === doc.hash } : null,
+      source: await originalInfo(this.store, doc),
       suggestedParent: parent ? { path: parent.path, pageId: parent.link.pageId, spaceId: parent.link.spaceId, site: parent.link.site } : null,
     });
+  }
+
+  private original(path: string, key: string): Promise<OriginalContext> {
+    return openOriginal(this.store, path, key);
+  }
+
+  async compare(path: string, mode: string, sourceKey: string | null, response: ServerResponse): Promise<void> {
+    if (mode !== "update" && mode !== "replace") throw new HttpError(400, "Choose update or replace.");
+    const context = sourceKey === null
+      ? await openLinked(this.store, path, await this.requirePageOf(path))
+      : await this.original(path, sourceKey);
+    sendJson(response, 200, (await comparePage(context, mode)).comparison);
+  }
+
+  async originalPlan(path: string, key: string, cancel: boolean, changeAuthor: boolean, response: ServerResponse): Promise<void> {
+    const { session: { client, person, site }, links, publisher } = await this.original(path, key);
+    const plan = cancel
+      ? await new ReplaceCanceller(client, person, site, links, publisher).plan(path)
+      : await new Replacer(client, person, site, this.store, links, publisher).plan(path, { canDraw: true, changeAuthor });
+    sendJson(response, 200, plan);
+  }
+
+  async sendOriginal(action: "update" | "replace" | "cancel", body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const fields = {
+      update: ["baseHash", "pictures", "overwrite", "comparison"],
+      replace: ["approval", "pictures", "anyway", "changeAuthor", "comparison"],
+      cancel: ["approval"],
+    };
+    const allowed = ["path", "sourceKey", ...fields[action]];
+    if (Object.keys(body).some((field) => !allowed.includes(field))) throw new HttpError(400, "Unexpected field for an original page.");
+    for (const flag of ["anyway", "changeAuthor"]) {
+      if (body[flag] !== undefined && typeof body[flag] !== "boolean") throw new HttpError(400, `"${flag}" must be a boolean.`);
+    }
+    const path = requireString(body, "path");
+    const context = await this.original(path, requireString(body, "sourceKey"));
+    const { session: { client, person, site }, links, publisher } = context;
+    const result = await writeOriginal<unknown>(context, this.mirror, async () => {
+      if (action === "cancel") return new ReplaceCanceller(client, person, site, links, publisher).apply(path, requireString(body, "approval"));
+      const pictures = parsePictures(body["pictures"]);
+      const { reviewed } = await comparePage(context, action, requireString(body, "comparison"));
+      if (action === "replace") {
+        const options = { canDraw: true, isAnyway: body["anyway"] === true, changeAuthor: body["changeAuthor"] === true, pictures };
+        return new Replacer(client, person, site, this.store, links, publisher).apply(path, requireString(body, "approval"), options);
+      }
+      return publisher.publish({
+        path, baseHash: requireString(body, "baseHash"), pictures, reviewed, spaceId: null, parentId: null, pageId: null,
+        overwrite: body["overwrite"] === undefined ? null : requireString(body, "overwrite"),
+      });
+    });
+    sendJson(response, 200, result);
   }
 
   async publish(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const optional = (field: string): string | null => (body[field] === undefined || body[field] === null ? null : requireString(body, field));
     const path = requireString(body, "path");
     // `site` is the one whose spaces the reader chose from. A page that exists already stays on its own.
-    const session = await this.require(optional("site"), path);
+    const site = optional("site");
+    await this.requireOrdinary(path, site);
+    const session = await this.require(site, path);
     const request: PublishRequest = {
       path,
       spaceId: optional("spaceId"),
@@ -109,6 +164,10 @@ export class ConfluenceRoutes {
       pictures: parsePictures(body["pictures"]),
       overwrite: optional("overwrite"),
     };
+    if (body["comparison"] !== undefined) {
+      const context = await openLinked(this.store, path, session);
+      request.reviewed = (await comparePage(context, "update", requireString(body, "comparison"))).reviewed;
+    }
     const place = await this.placeInMirror(request.path);
     sendJson(response, 200, place ? await place.mirror.publish({ ...request, path: place.path }, session) : await session.publisher.publish(request));
   }
@@ -124,9 +183,14 @@ export class ConfluenceRoutes {
 
   async replace(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const [path, approval] = [requireString(body, "path"), requireString(body, "approval")];
-    const options = { canDraw: true, isAnyway: body["anyway"] === true, changeAuthor: body["changeAuthor"] === true, pictures: parsePictures(body["pictures"]) };
     const place = await this.placeInMirror(path);
     const session = await this.requirePageOf(path);
+    const review = body["comparison"] === undefined ? null :
+      await comparePage(await openLinked(this.store, path, session), "replace", requireString(body, "comparison"));
+    const options = {
+      canDraw: true, isAnyway: body["anyway"] === true, changeAuthor: body["changeAuthor"] === true,
+      pictures: parsePictures(body["pictures"]), reviewedFiles: review?.reviewed.files,
+    };
     const result = place ? await place.mirror.replace(place.path, approval, options, session) : await this.replacer(session).apply(path, approval, options);
     sendJson(response, 200, { ...result, path });
   }
@@ -151,8 +215,17 @@ export class ConfluenceRoutes {
     return new ReplaceCanceller(client, person, site, this.links, publisher);
   }
 
-  /** For what needs a page. A doc that has none says so, because no choice of a site would help. */
+  /** Even an older open tab must use the reviewed source routes on a new import. */
+  private async requireOrdinary(path: string, site?: string | null): Promise<void> {
+    const source = (await new PageLinks(this.store.root, "sources").all())[path];
+    if (source) {
+      if (site && site !== source.site) throw new PublishError("wrong-site", "Connect to the site where you copied this page.");
+      throw new PublishError("source-changed", "Open the document in My docs and review the original page first.");
+    }
+  }
+
   private async requirePageOf(path: string): Promise<Session & Connection> {
+    await this.requireOrdinary(path);
     try {
       return await this.require(null, path);
     } catch (error: unknown) {
@@ -168,7 +241,8 @@ export class ConfluenceRoutes {
   /** Shows the saved pictures of draw.io diagrams. Reading and saving a doc must work without them. */
   async withDrawings(doc: Doc): Promise<Doc> {
     try {
-      return await withDrawings(doc, (await this.links.all())[doc.path], (link) => this.links.originals(link), this.store);
+      const links = new PageLinks(this.store.root, "inclusive");
+      return await withDrawings(doc, (await links.all())[doc.path], (link) => links.originals(link), this.store);
     } catch (error: unknown) {
       process.stderr.write(`galley: the draw.io pictures of ${doc.path} are not shown: ${String(error)}\n`);
       return doc;
@@ -324,9 +398,10 @@ function picturesByPath(value: unknown) {
 
 function parsePictures(value: unknown): Map<number, Uint8Array<ArrayBuffer>> {
   if (value === undefined) return new Map();
-  if (typeof value !== "object" || value === null) throw new HttpError(400, '"pictures" must be an object.');
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new HttpError(400, '"pictures" must be an object.');
   return new Map(
     Object.entries(value).map(([index, data]) => {
+      if (!/^[1-9]\d*$/.test(index) || !Number.isSafeInteger(Number(index))) throw new HttpError(400, "Invalid picture number.");
       const content = typeof data === "string" ? Buffer.from(data, "base64") : Buffer.alloc(0);
       const isPng = content.subarray(0, 8).toString("hex") === PNG_SIGNATURE;
       if (!isPng || content.length > MAX_PICTURE_BYTES) throw new HttpError(400, `Picture ${index} must be a PNG under 10 MB.`);

@@ -1,5 +1,5 @@
 import { array, request, shape, string } from "./api";
-import { nullable, pageUrl } from "./confluence";
+import { nullable, pageUrl, type OriginalPage } from "./confluence";
 
 /** What a fresh page would mean. The words come from the server. See src/confluence/replace.ts. */
 export interface ReplacePlan {
@@ -88,13 +88,16 @@ const result = shape<ReplaceResult>({
 const cancelPlan = shape<CancelPlan>({ approval: string, path: string, copyTitle: string, copyUrl: maybeUrl, url: maybeUrl, blocked: string });
 const cancelResult = shape<CancelResult>({ path: string, isCancelled: boolean, failed: nullable(string), url: maybeUrl });
 
-export const replaceApi = {
-  /** Changes nothing. */
-  cancelPlan: (path: string) => request("confluence/replace/cancel?path=" + encodeURIComponent(path), cancelPlan),
-  cancel: (path: string, approval: string) => request("confluence/replace/cancel", cancelResult, { path, approval }),
-  /** Changes nothing. */
-  plan: (path: string) => request("confluence/replace?" + new URLSearchParams({ path, changeAuthor: "true" }), plan),
-  /** `approval` is the plan on screen. The server refuses to do anything else. */
-  run: (path: string, { approval, isNeeded, changeAuthor }: ReplacePlan, pictures: Record<number, string>) =>
-    request("confluence/replace", result, { path, approval, pictures, ...(!isNeeded ? { anyway: true } : {}), ...(changeAuthor ? { changeAuthor } : {}) }),
-};
+/** The review, approval, retries and cancellation all refer to the same page. */
+export function replaceApi(path: string, source?: OriginalPage) {
+  const endpoint = source ? "confluence/original/replace" : "confluence/replace";
+  const target: Record<string, string> = source ? { path, sourceKey: source.key } : { path };
+  return {
+    cancelPlan: () => request(endpoint + "/cancel?" + new URLSearchParams(target), cancelPlan),
+    cancel: (approval: string) => request(endpoint + "/cancel", cancelResult, { ...target, approval }),
+    plan: () => request(endpoint + "?" + new URLSearchParams({ ...target, changeAuthor: "true" }), plan),
+    /** `approval` is the plan on screen. The server refuses to do anything else. */
+    run: ({ approval, isNeeded, changeAuthor }: ReplacePlan, pictures: Record<number, string>, comparison: string) =>
+      request(endpoint, result, { ...target, approval, comparison, pictures, ...(!isNeeded ? { anyway: true } : {}), ...(changeAuthor ? { changeAuthor } : {}) }),
+  };
+}

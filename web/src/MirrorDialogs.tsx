@@ -113,7 +113,7 @@ function ResolveDialog({ views, close }: { views: Views; close: () => void }) {
 }
 
 function ConnectDialog({ views, close }: { views: Views; close: () => void }) {
-  const { account, progress, error, connect, load } = useAccount();
+  const { account, progress, error, connect, load } = useAccount(undefined, views.wantedSite());
   const [hasAdded, setAdded] = useState(false);
   const isAnother = views.isAddingSite();
   const isConnected = isAnother ? hasAdded : !!account?.connected;
@@ -132,7 +132,7 @@ function ConnectDialog({ views, close }: { views: Views; close: () => void }) {
           )}
           {!isConnected && (account || (isAnother && error)) && (
             <ConnectForm
-              site={account && !account.connected ? account.wanted : undefined}
+              site={views.wantedSite() ?? (account && !account.connected ? account.wanted : undefined)}
               connect={(request) => {
                 connect(request);
                 request.then(() => setAdded(true), () => undefined);

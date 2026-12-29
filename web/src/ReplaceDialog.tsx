@@ -3,8 +3,11 @@ import { Check, ExternalLink } from "lucide-react";
 import { pageUrl } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { link } from "./model";
+import { SourceLocation } from "./Original";
 import type { CancelPlan, CancelResult, ReplacePlan, ReplaceResult } from "./replace";
 import type { Job } from "./replacing";
+import type { Review } from "./review";
+import { ReviewChanges } from "./ReviewChanges";
 
 const listOf = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
 
@@ -136,12 +139,32 @@ function Listed({ plan: { names, isContinuing, title } }: { plan: ReplacePlan })
 function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: ReplacePlan; hasChanged: boolean }) {
   const [isWanted, want] = useState(false);
   const [agreed, agree] = useState(false);
+  const [review, reviewed] = useState<Review>();
   const isAsking = plan.isNeeded || isWanted;
+  const introduction = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (review) introduction.current?.focus();
+  }, [review]);
+  if (isAsking && !plan.blocked && !review) {
+    return (
+      <ReviewChanges
+        proof={job.proof}
+        mode="replace"
+        person={plan.newAuthor}
+        source={job.source}
+        reloaded={hasChanged}
+        drop={plan.canCancel ? () => void job.askDrop() : undefined}
+        close={docs.close}
+        accept={reviewed}
+      />
+    );
+  }
   return (
     <>
       {hasChanged && <p role="alert">Something changed after you saw the plan, so nothing was done. This is the plan now.</p>}
+      {job.source && <SourceLocation source={job.source} />}
       <Listed plan={plan} />
-      <p>Update keeps the current page and its history. Replace creates a new page as <strong>{plan.newAuthor}</strong>.</p>
+      <p ref={introduction} tabIndex={-1}>Update keeps the current page and its history. Replace creates a new page as <strong>{plan.newAuthor}</strong>.</p>
       {!plan.isNeeded && <p>Only you are listed on this page. A new one would not change that.</p>}
       {plan.blocked && isAsking && (
         <p role="alert">
@@ -164,6 +187,7 @@ function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: R
         </label>
       )}
       <div className="actions">
+        {review && <button onClick={() => { agree(false); reviewed(undefined); }}>Back to changes</button>}
         {!isAsking && <button onClick={() => want(true)}>Replace it anyway</button>}
         <button className={isAsking ? undefined : "primary"} onClick={docs.close}>
           {isAsking ? "Cancel" : "Done"}
@@ -173,8 +197,8 @@ function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: R
             Check again
           </button>
         )}
-        {!plan.blocked && isAsking && (
-          <ConfirmButton disabled={plan.changeAuthor && !agreed} className={plan.keepsOld ? "primary" : "danger"} confirm={() => void job.run(plan)}>
+        {!plan.blocked && isAsking && review && (
+          <ConfirmButton disabled={plan.changeAuthor && !agreed} className={plan.keepsOld ? "primary" : "danger"} confirm={() => void job.run(plan, review)}>
             {plan.isContinuing ? "Continue" : "Replace the page"}
           </ConfirmButton>
         )}
@@ -314,6 +338,13 @@ interface Props extends Docs {
 export function ReplaceDialog({ job, connect, titleOf, close: hide }: Props) {
   const { phase } = job;
   const body = useRef<HTMLDivElement>(null);
+  const opener = useRef(document.activeElement);
+  useEffect(() => () => {
+    const button = opener.current;
+    if (document.activeElement === document.body && button instanceof HTMLElement && button.isConnected) {
+      button.focus({ preventScroll: true });
+    }
+  }, []);
   function close() {
     hide();
     job.dismiss();
@@ -324,7 +355,7 @@ export function ReplaceDialog({ job, connect, titleOf, close: hide }: Props) {
   }, [phase.at]);
   const docs = { titleOf, close };
   return (
-    <Dialog title="Replace with a fresh page" kind="replace" close={close}>
+    <Dialog title={job.source ? "Replace original" : "Replace with a fresh page"} kind="replace" close={close}>
       <div ref={body} tabIndex={-1}>
         {phase.at === "loading" && (
           <>
@@ -348,15 +379,16 @@ export function ReplaceDialog({ job, connect, titleOf, close: hide }: Props) {
           <>
             <p role="alert">
               {phase.text}
+              {phase.code === "source-changed" && " Close this dialog and reopen the original to review it again."}
               {phase.isUnclear && " It is not clear how far it got. The old page only goes to the trash once the new one is complete. Check again to see what is there now."}
             </p>
             <div className="actions">
               <button onClick={close}>Cancel</button>
-              {phase.code === "not-connected" ? (
+              {phase.code === "not-connected" || (job.source && phase.code === "wrong-site") ? (
                 <button className="primary" onClick={connect}>
                   Connect
                 </button>
-              ) : (
+              ) : phase.code !== "source-changed" && (
                 <button className="primary" onClick={() => void job.load()}>
                   Check again
                 </button>

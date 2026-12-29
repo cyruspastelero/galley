@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useCopy } from "./Copy";
+import type { OriginalPage } from "./confluence";
 import { PublishPanel, usePage } from "./Publish";
 import type { useProof } from "./proof";
 
@@ -12,10 +13,10 @@ export function useOutput(
   const timer = useRef<number>(undefined);
   const page = usePage(doc);
   const clipboard = useCopy(path, notify);
-  const [activation, setActivation] = useState(0);
+  const [panel, setPanel] = useState<{ path: string; activation: number; source?: OriginalPage }>();
   const dirty = !!draft || !!saving;
 
-  useEffect(() => setActivation(0), [path]);
+  useEffect(() => setPanel(undefined), [path]);
 
   function notify(text: string) {
     clearTimeout(timer.current);
@@ -31,22 +32,23 @@ export function useOutput(
     );
   }
 
-  function publish() {
+  function openPanel(source?: OriginalPage) {
     clipboard.close();
-    setActivation((count) => count + 1);
+    setPanel((previous) => ({ path, activation: (previous?.activation ?? 0) + 1, source }));
   }
   const copy: typeof clipboard.copy = (...args) => {
-    setActivation(0);
+    setPanel(undefined);
     return clipboard.copy(...args);
   };
-  const kit = activation ? (
+  const kit = panel?.path === path ? (
     <PublishPanel
-      key={path}
-      activation={activation}
+      key={panel.source ? path + ":" + panel.activation : path}
+      activation={panel.activation}
+      source={panel.source}
       proof={proof}
       root={root}
       page={page}
-      close={() => setActivation(0)}
+      close={() => setPanel(undefined)}
     />
   ) : (
     clipboard.kit
@@ -56,7 +58,8 @@ export function useOutput(
     copy,
     copyPlain,
     dirty,
-    publish,
+    publish: () => openPanel(),
+    updateOriginal: (source: OriginalPage) => openPanel(source),
     page,
     kit,
     toast,

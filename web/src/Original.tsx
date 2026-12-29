@@ -1,0 +1,47 @@
+import { ExternalLink } from "lucide-react";
+import type { OriginalPage } from "./confluence";
+import "./original.css";
+
+/** Show the original title, even if the Markdown heading or the local path has changed. */
+export function SourceLocation({ source }: { source: OriginalPage }) {
+  const title = source.title || "Page " + source.pageId;
+  const trail = [source.site, ...source.trail].join(" / ");
+  return (
+    <div className="source-location">
+      <div>
+        Copied from
+        <a href={source.url} target="_blank" rel="noreferrer" title={trail + " / " + title}>
+          <span>{title}</span>
+          <ExternalLink />
+        </a>
+      </div>
+      <span translate="no" title={trail}>{trail}</span>
+    </div>
+  );
+}
+
+interface Props {
+  source: OriginalPage;
+  update?: () => void;
+  replace?: () => void;
+  error: string;
+  retry: () => void;
+}
+
+export function Original({ source, update, replace, error, retry }: Props) {
+  return (
+    <section className="original" aria-label="Confluence source">
+      <SourceLocation source={source} />
+      {error ? (
+        <div role="alert">{error} <button onClick={retry}>Retry</button></div>
+      ) : (
+        <div className="original-actions">
+          {!source.isReplacing && <button className="primary" disabled={!update} onClick={update}>Update original</button>}
+          <button className="secondary" disabled={!replace} onClick={replace}>
+            {source.isReplacing ? "Continue replacement…" : "Replace original…"}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

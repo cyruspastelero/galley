@@ -5,9 +5,11 @@ import { Importer } from "./import.js";
 import type { PageLink, PageLinks } from "./links.js";
 import { isEdited, type LinkedDoc, readDocs } from "./mirror-docs.js";
 import type { MirrorRecord, StoredConflict } from "./mirrors.js";
+import { recoverOriginals } from "./original-mirror.js";
 import { Placement } from "./placement.js";
 import { PullScope } from "./pull-scope.js";
 import { inChunks } from "./push.js";
+import { isOurCopy } from "./replace-copy.js";
 import { readSpace, type SpaceNode } from "./space-tree.js";
 
 export interface PullOptions {
@@ -34,19 +36,23 @@ type Fate = { state: "present" } | { state: "unknown" } | { state: "gone"; reaso
 export async function pull(client: ConfluenceClient, record: MirrorRecord, options: PullOptions): Promise<void> {
   const { store, links, docsRoot, stale = new Map(), adopt, check, save, onProgress } = options;
   onProgress?.({ phase: "listing", completed: 0, total: 0, path: "" });
-  const known = new Map(record.nodes.map((node) => [node.id, node]));
+  let known = new Map(record.nodes.map((node) => [node.id, node]));
   const { name: spaceName, homePageId: homeId } = await client.space(record.spaceId);
   const listed = await readSpace(client, record.spaceId, homeId, known, onProgress);
   await adopt();
-  const own = Object.values(await links.all()).filter(({ site, spaceId }) => site === record.site && spaceId === record.spaceId);
-  const { space, unfinished } = hideReplaced(listed, own);
+  const recovered = await recoverOriginals(client, record, options, listed);
+  if (recovered.record !== record) known = new Map(recovered.record.nodes.map((node) => [node.id, node]));
+  record = recovered.record;
+  const { space, unfinished } = await hideReplaced(client, recovered.listed, recovered.own, recovered.pending);
   const pages = new Map(space.filter(({ kind }) => kind === "page").map(({ id, parentId }) => [id, parentId]));
   const docs = await readDocs(store, links, record);
   const { linked } = docs;
   const scope = options.scope === undefined ? undefined : new PullScope(options.scope, docs, record, space);
   if (pages.size === 0 && linked.size > 0) throw new ConfluenceError(502, `Confluence listed no pages at all in "${spaceName}", so nothing was changed here.`);
   const missing = [...linked.keys()].filter((id) => !pages.has(id) && (!scope || scope.has(id)));
-  const fates = new Map(await inChunks(missing, async (id) => [id, await fateOf(client, id, record.spaceId)] as const));
+  // An interrupted My docs handoff can leave the mirror pointing at the old page after it went to the trash.
+  const replacing = new Set(recovered.pending.flatMap(({ replacement }) => [replacement?.from, replacement?.to]));
+  const fates = new Map(await inChunks(missing, async (id) => [id, replacing.has(id) ? { state: "present" as const } : await fateOf(client, id, record.spaceId)] as const));
 
   const placed = await new Placement(store, links, { ...record, homeId }, docsRoot, stale, check, scope).run(space);
   if (scope) await inChunks(placed.wanted, ({ path }) => scope.check(store, path));
@@ -88,15 +94,30 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
 }
 
 /** While a page is being replaced there are two of it, and only the one its doc has counts. */
-function hideReplaced(listed: SpaceNode[], links: PageLink[]): { space: SpaceNode[]; unfinished: Map<string, string> } {
+async function hideReplaced(client: ConfluenceClient, listed: SpaceNode[], links: PageLink[], pending: PageLink[]): Promise<{ space: SpaceNode[]; unfinished: Map<string, string> }> {
   let space = listed;
   const unfinished = new Map<string, string>();
-  for (const { pageId, replacement } of links) {
+  const owners = new Set(links.map(({ pageId }) => pageId));
+  for (const link of [...links, ...pending]) {
+    const { replacement } = link;
     if (!replacement) continue;
     const { from, fromUrl, to, temporary, title } = replacement;
-    const other = pageId === from ? (to || listed.find((node) => node.title === temporary)?.id) : from;
-    space = space.filter(({ id }) => id !== other).map((node) => (node.parentId === other ? { ...node, parentId: pageId } : node));
-    unfinished.set(pageId, `"${title}" is not replaced yet. Choose "Replace with a fresh page" in its menu, or run "galley replace", to go on. The old page is ${fromUrl}`);
+    // After an interruption the source may have switched ids while its mirror doc still has the old one.
+    const pageId = link.source && owners.has(from) ? from : link.pageId;
+    let other = pageId === from ? to : from;
+    if (!other) {
+      const candidate = listed.find((node) => node.kind === "page" && node.title === temporary && node.id !== from);
+      if (candidate && !link.source) other = candidate.id;
+      else if (candidate) {
+        // A lost create response leaves only the private marker as proof. The title alone belongs to anyone.
+        const page = await client.page(candidate.id);
+        if (page && page.authorId === link.source?.accountId && await isOurCopy(client, page, replacement)) other = candidate.id;
+      }
+    }
+    if (other) space = space.filter(({ id }) => id !== other).map((node) => (node.parentId === other ? { ...node, parentId: pageId } : node));
+    unfinished.set(pageId, link.source
+      ? `Finish replacing "${title}" from its copy in My docs. The old page is ${fromUrl}`
+      : `"${title}" is not replaced yet. Choose "Replace with a fresh page" in its menu, or run "galley replace", to go on. The old page is ${fromUrl}`);
   }
   return { space, unfinished };
 }

@@ -1,5 +1,6 @@
 import type { Doc, Note } from "../../src/core/types";
-import { array, extras, request, shape, string, type Check } from "./api";
+import { array, extras, number, request, shape, string, type Check } from "./api";
+import type { Comparison } from "./PageComparison";
 
 export type Connection =
   /** `needsSite`: several are connected and nothing says which. `wanted`: the doc belongs to a site that is not connected. */
@@ -12,9 +13,23 @@ export interface Sites {
   /** True when no other site can be chosen. */
   isFixed: boolean;
 }
+/** The page a local copy came from. Never a suggested destination for creating a page. */
+export interface OriginalPage {
+  site: string;
+  spaceId: string;
+  pageId: string;
+  title: string;
+  url: string;
+  trail: string[];
+  version: number;
+  isCurrent: boolean;
+  key: string;
+  isReplacing: boolean;
+}
 export interface PageInfo {
   page: { url: string; isCurrent: boolean } | null;
   suggestedParent: { path: string; pageId: string; spaceId: string; site: string } | null;
+  source?: OriginalPage | null;
 }
 
 export interface Destination {
@@ -91,9 +106,23 @@ export function pageUrl(value: unknown): value is string {
   return url.protocol === "https:" && url.hostname.endsWith(".atlassian.net") && !url.username && !url.password;
 }
 
+const original = shape<OriginalPage>({
+  site: string,
+  spaceId: string,
+  pageId: string,
+  title: string,
+  url: pageUrl,
+  trail: array(string),
+  version: number,
+  isCurrent: boolean,
+  key: (value): value is string => string(value) && value.length > 0,
+  isReplacing: boolean,
+});
 const pageInfo = shape<PageInfo>({
   page: nullable(shape({ url: pageUrl, isCurrent: boolean })),
   suggestedParent: nullable(shape({ path: string, pageId: string, spaceId: string, site: string })),
+  source: (value): value is PageInfo["source"] =>
+    value === undefined || value === null || (original(value) && new URL(value.url).host === value.site),
 });
 
 export function oneOf<T extends string>(...values: T[]): Check<T> {
@@ -126,6 +155,12 @@ const publication = shape<Publication>({
   isAuthor: boolean,
   personName: string,
   notes: extras.notes,
+});
+const comparison = shape<Comparison>({
+  before: string, after: string, beforeTitle: string, afterTitle: string,
+  version: (value): value is number => number(value) && Number.isSafeInteger(value) && value > 0,
+  url: pageUrl, notes: array(string),
+  approval: (value): value is string => string(value) && value.length > 0,
 });
 
 function query(values: Record<string, string | undefined>) {
@@ -160,18 +195,24 @@ export const confluence = {
   /** `approval` is the plan on screen. The server refuses to do anything else. */
   push: ({ approval, site }: PushPlan, pictures: Record<string, Record<number, string>>, spaceId: string) =>
     request("confluence/push", pushResult, { approval, pictures, spaceId, site }),
+  compare: (path: string, mode: "update" | "replace", source: OriginalPage | undefined, signal: AbortSignal) =>
+    request("confluence/compare" + query({ path, mode, sourceKey: source?.key }), comparison, undefined, "GET", signal),
+  updateOriginal: ({ path, hash }: Pick<Doc, "path" | "hash">, pictures: Record<number, string>, sourceKey: string, comparison: string, overwrite?: string) =>
+    request("confluence/original", publication, { path, baseHash: hash, pictures, sourceKey, comparison, ...(overwrite ? { overwrite } : {}) }),
   /** `baseHash` is the version on screen, and `site` the one shown. The server refuses to publish anything else, or elsewhere. */
   publish: (
     { path, hash }: Pick<Doc, "path" | "hash">,
     pictures: Record<number, string>,
     destination: Pick<Destination, "site"> & Partial<Destination>,
     overwrite?: string,
+    comparison?: string,
   ) =>
     request("confluence/publish", publication, {
       path,
       baseHash: hash,
       pictures,
       ...destination,
+      ...(comparison ? { comparison } : {}),
       ...(overwrite ? { overwrite } : {}),
     }),
 };

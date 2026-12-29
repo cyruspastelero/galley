@@ -174,7 +174,9 @@ describe("with two sites connected", () => {
       printed = "";
       await replace(at(path), flags);
       expect(JSON.parse(printed)).toMatchObject({ title, blocked: "" });
-      expect(await kit.ask("GET", `/api/confluence/replace?path=${path}`)).toMatchObject({ status: 200, body: { title, blocked: "" } });
+      const { body: { source } } = await kit.ask<{ source: { key: string } }>("GET", `/api/confluence/page?path=${path}`);
+      const plan = await kit.ask("GET", `/api/confluence/original/replace?path=${path}&sourceKey=${source.key}`);
+      expect(plan).toMatchObject({ status: 200, body: { title, blocked: "" } });
     }
     await expect(replace(at("refunds.md"), { ...flags, site: OTHER })).rejects.toMatchObject({ code: "wrong-site" });
   });

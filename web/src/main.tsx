@@ -11,6 +11,7 @@ import { trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
 import { useOutput } from "./output";
+import { Original } from "./Original";
 import { Reader } from "./Reader";
 import { FolderView } from "./References";
 import { ImportDialog, PushDialog } from "./Sync";
@@ -104,11 +105,19 @@ function useDesk() {
   }, [theme.dark]);
 
   const replacing = useReplace({ session, page: output.page, views, workspace, isOpen: modal === "replace", show: () => show("replace") });
+  const source = views.place === "mine" ? output.page.info?.source : undefined;
+  const ready = !output.dirty && output.page.ready && !session.loadError;
+  const original = source && {
+    source,
+    update: ready && !source.isReplacing ? () => output.updateOriginal(source) : undefined,
+    replace: ready ? () => replacing.original(source) : undefined,
+  };
 
   return {
     ...review,
     ...output,
     replacing,
+    original,
     views,
     workspace,
     session,
@@ -168,6 +177,11 @@ function paletteActions(desk: Desk) {
       { label: "Copy Markdown", run: () => copy("markdown") },
       { label: "Copy for Google Docs or Word", run: () => copy("google") },
     );
+  if (desk.original?.update) actions.push({ label: "Update original", run: desk.original.update });
+  if (desk.original?.replace) actions.push({
+    label: desk.original.source.isReplacing ? "Continue replacement…" : "Replace original…",
+    run: desk.original.replace,
+  });
   if (marks.length) actions.push({ label: "Mark as read", run: proof.markRead });
 
   return actions;
@@ -326,7 +340,7 @@ function Header({ desk }: { desk: Desk }) {
     <Toolbar
       send={sendFor(desk)}
       copyHere={desk.views.place === "confluence" ? desk.views.copy : undefined}
-      page={desk.page.info?.page}
+      page={desk.original ? undefined : desk.page.info?.page}
       replace={desk.replacing.start}
       copyLink={desk.copyLink}
       path={doc || path.endsWith("/") ? path : ""}
@@ -361,7 +375,7 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: SyncModal }) {
     if (modal === "bulk" && folder !== undefined) views.bulk(folder);
     else desk.show(modal);
   }, isAnother);
-  if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} />;
+  if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} select={views.select} />;
   return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close} connect={connect} />;
 }
 
@@ -463,6 +477,7 @@ function App() {
       {visible && <DesktopLibrary>{library}</DesktopLibrary>}
       <main>
         <Header desk={desk} />
+        {desk.original && <Original {...desk.original} error={desk.page.error} retry={desk.page.reload} />}
         <SaveAlerts desk={desk} />
         <ReplaceNotices jobs={desk.replacing.jobs} open={desk.replacing.job} show={desk.replacing.reopen} />
         <Surface desk={desk} />

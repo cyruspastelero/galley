@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import { titleFromPath } from "../../src/core/templates";
 import type { Doc } from "../../src/core/types";
 import type { Mirror, MirrorChange } from "./mirror";
+import { rememberSource } from "./mockOriginal";
 
 export interface Desk {
   files: Map<string, Doc>;
@@ -201,7 +202,12 @@ export function mockMirror(
     const under = typeof data.under === "string" ? data.under.replace(/\.md$/, "") : FOLDER;
     const path = action === "mirror/add" ? under + "/" + name : name;
     if (desk.files.has(path)) return refuse(409, "exists", `"${path}" already exists. Choose another name.`);
-    desk.write(path, file.markdown);
+    const copy = desk.write(path, file.markdown);
+    const pageId = ids.get(file.path);
+    if (action === "mirror/copy" && pageId) {
+      const trail = file.path.split("/").slice(1, -1);
+      rememberSource(copy, { site, spaceId: "personal", pageId, url: `https://${site}/wiki/pages/${pageId}`, trail: [mirror.spaceName, ...trail] });
+    }
     if (action === "mirror/add") desk.remove(file.path);
     desk.changed();
     return action === "mirror/add" ? { path } : { path, leftOut: file.markdown.split("{kept:").length - 1 };

@@ -6,9 +6,10 @@ import type { Send } from "./Toolbar";
 const other = (view: View): View => (view === "confluence" ? "mine" : "confluence");
 
 /** What the button in the toolbar does for the open doc. */
-export function sendFor({ views, page, publish, push, show }: Desk): Send | undefined {
+export function sendFor({ views, page, publish, push, show, original }: Desk): Send | undefined {
   const { mirror, place } = views;
   const update = { label: "Update page", run: publish };
+  if (original && (!mirror || original.source.isReplacing)) return;
   if (!mirror) return page.info?.page ? update : { label: "Publish", run: publish };
   if (place === "mine") return { label: "Add to Confluence", short: "Add", run: () => show("add"), isQuiet: true };
   if (!mirror.isSynced) return { label: "Not synced" };

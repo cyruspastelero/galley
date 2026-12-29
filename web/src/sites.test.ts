@@ -79,9 +79,11 @@ test("a doc that has a page offers no other site, and says where it goes beside 
   await open("Engineering.md", "Engineering");
   (await waitFor(() => button("Update page"))).click();
   const update = await find(".publish .primary");
-  expect(update.textContent).toBe("Update page");
+  expect(update.textContent).toBe("Review changes");
   expect(update.previousElementSibling?.textContent).toBe("On " + HOME);
+  await waitFor(() => expect(text("dialog")).toContain(HOME));
   expect(document.querySelector(".publish select")).toBeNull();
+  (await waitFor(() => button("Cancel"))).click();
   button("Close publish panel").click();
 });
 

@@ -1,0 +1,71 @@
+/* The review is in a portal, so the panel keeps its state and focus target. */
+body:has(> dialog.update-review[open]) .kit.publish {
+  display: none;
+}
+dialog.update-review, dialog.replace:has(.page-review) {
+  width: min(1040px, 94vw);
+  max-height: 84dvh;
+}
+:is(dialog.update-review, dialog.replace:has(.page-review)) > div {
+  display: flex;
+  flex-direction: column;
+  max-height: 84dvh;
+  min-height: 0;
+}
+.page-review, dialog.replace [tabindex="-1"]:has(> .page-review) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.page-review:has(.page-comparison) {
+  height: 70dvh;
+}
+.review-context {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.review-context strong {
+  color: var(--ink);
+}
+.review-context [translate] {
+  margin-left: auto;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.page-review .actions {
+  margin-top: 16px;
+}
+.page-review .actions .drop {
+  margin-right: auto;
+}
+@media (max-width: 640px), (max-height: 580px) {
+  :is(dialog.update-review, dialog.replace:has(.page-review)) > div {
+    padding: 12px;
+  }
+  :is(dialog.update-review, dialog.replace:has(.page-review)) .row {
+    margin-bottom: 4px;
+  }
+  .page-review .actions {
+    margin-top: 8px;
+  }
+  .page-review .actions button {
+    padding-inline: 10px;
+  }
+  .review-context {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+  }
+  .review-context [translate] {
+    margin-left: 0;
+  }
+}

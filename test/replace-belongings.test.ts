@@ -385,7 +385,7 @@ describe("two Galleys at once, outside a copy of the space", () => {
     Object.assign(kit.fake.settings, { ownFiles: true, uniqueTitles: true });
     kit.fake.pages.get("201")!.editors = ["me-1", "ai-1"];
     for (const id of ["202", "203"]) kit.fake.pages.delete(id);
-    await kit.ask("POST", "/api/confluence/import", { page: `https://${SITE}/wiki/spaces/7/pages/201` });
+    await kit.importLegacy("201");
   });
   const claimAs = (pid: number) => writeFile(join(configFolder(), "busy.json"), JSON.stringify({ [join(kit.root, PATH)]: { id: "x", pid, startedAt: Date.now() } }));
   const links = () => new PageLinks(kit.root);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { markerFor } from "../../src/core/dialect";
 import type { Doc } from "../../src/core/types";
@@ -8,27 +9,32 @@ import {
   pageUrl,
   type Connection,
   type Destination,
+  type OriginalPage,
   type PageInfo,
   type Publication,
 } from "./confluence";
 import { DestinationPicker, OnSite, spaceKey } from "./Destination";
+import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
 import { message } from "./model";
+import { SourceLocation } from "./Original";
 import type { Proof } from "./proof";
+import { requireCurrent, type Review } from "./review";
+import { ReviewChanges } from "./ReviewChanges";
 import { SiteField } from "./Sites";
 
 export function usePage(doc?: Doc) {
-  const [info, setInfo] = useState<PageInfo & { path: string }>();
+  const [info, setInfo] = useState<PageInfo & { path: string; hash: string }>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const path = doc?.path;
   useEffect(() => {
-    if (!path) return;
+    if (!path || !doc) return;
     let active = true;
     setError("");
     confluence.page(path).then(
       (data) => {
-        if (active) setInfo({ ...data, path });
+        if (active) setInfo({ ...data, path, hash: doc.hash });
       },
       (reason) => {
         if (active) setError(message(reason));
@@ -41,6 +47,7 @@ export function usePage(doc?: Doc) {
   return {
     path,
     info: info?.path === path ? info : undefined,
+    ready: !!info && info.path === path && info.hash === doc?.hash && !error,
     error,
     reload: () => setAttempt((count) => count + 1),
   };
@@ -51,6 +58,8 @@ interface PanelProps {
   root: string;
   proof: Proof;
   page: ReturnType<typeof usePage>;
+  /** Fixed when the review opens, even if the page or the doc changes meanwhile. */
+  source?: OriginalPage;
   close: () => void;
 }
 
@@ -167,7 +176,7 @@ export function useAccount(path?: string, site?: string) {
     load,
     /** Another site may be the one this doc needs, so what was connected does not decide which one is used. */
     connect: (request: Promise<Connection>) => check(request.then(status), "Checking your token…"),
-    disconnect: () => check(confluence.disconnect(account?.connected ? account.site : undefined).then(() => confluence.status(path)), "Disconnecting…"),
+    disconnect: () => check(confluence.disconnect(account?.connected ? account.site : undefined).then(status), "Disconnecting…"),
   };
 }
 
@@ -176,21 +185,29 @@ async function publishSaved(
   site: string,
   progress: (value: string) => void,
   active: () => boolean,
+  source?: OriginalPage,
   destination?: Destination,
   overwrite?: string,
+  review?: Review,
 ) {
+  if (!destination && !review) throw new RequestError("Review the changes first.", "plan-changed");
+  if (review) requireCurrent(proof, review);
   progress("Saving edits…");
   const doc = await proof.savedDocument();
   if (!active()) return;
   progress("Preparing pictures…");
   const { pictures, skipped } = await preparePictures(doc.assets, doc.path);
   if (!active()) return;
+  if (review) requireCurrent(proof, review);
   const latest = proof.snapshot();
   if (latest.draft || latest.doc?.hash !== doc.hash || latest.loadError) {
     throw new Error("The document changed. Review it and try publishing again.");
   }
   progress(destination ? "Creating page…" : "Updating page…");
-  const result = await confluence.publish(doc, pictures, destination ?? { site }, overwrite);
+  const comparison = review?.comparison.approval;
+  const result = source
+    ? await confluence.updateOriginal(doc, pictures, source.key, comparison!, overwrite)
+    : await confluence.publish(doc, pictures, destination ?? { site }, overwrite, comparison);
   for (const asset of skipped) {
     const marker = markerFor(asset);
     if (!result.notes.some((note) => note.message.includes(marker))) {
@@ -207,39 +224,50 @@ async function publishSaved(
 /** Publishing would replace something in Confluence, so the reader has to agree first. */
 const NEEDS_CONSENT = new Set(["edited-in-confluence", "would-lose-content", "page-exists"]);
 
-function usePublisher({ proof, root, page, activation, site }: PanelProps & { site: string }) {
+function usePublisher({ proof, root, page, site, source }: PanelProps & { site: string }) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<Publication>();
-  const [edited, setEdited] = useState<{ url: string; reason: string; losesContent: boolean; approval?: string; destination?: Destination }>();
+  const [edited, setEdited] = useState<{ url: string; reason: string; losesContent: boolean; approval?: string; destination?: Destination; review?: Review }>();
+  const [reviewing, setReviewing] = useState<"open" | "stale" | undefined>(source || page.info?.page ? "open" : undefined);
   const [error, setError] = useState("");
   const [needsSpace, setNeedsSpace] = useState(false);
+  const [stale, setStale] = useState(false);
+  const changed = !!source && (stale || page.info?.source?.key !== source.key || !!page.info.source.isReplacing);
   const active = useRef(true);
+  const sending = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
     };
   }, []);
-  useEffect(() => {
-    setResult(undefined);
-  }, [activation]);
-
-  function fail(reason: unknown, destination?: Destination) {
+  function fail(reason: unknown, destination?: Destination, review?: Review) {
+    if (review && reason instanceof RequestError && reason.code === "plan-changed") {
+      setReviewing("stale");
+      return;
+    }
+    setReviewing(undefined);
     if (reason instanceof RequestError) {
-      if (reason.code && NEEDS_CONSENT.has(reason.code) && (pageUrl(reason.url) || !reason.url)) {
-        setEdited({ url: reason.url ?? "", reason: reason.message, losesContent: reason.code === "would-lose-content", approval: reason.approval, destination });
+      if (source && reason.code === "source-changed") {
+        setStale(true);
         return;
       }
-      if (reason.code === "needs-space") setNeedsSpace(true);
+      if (reason.code && NEEDS_CONSENT.has(reason.code) && (pageUrl(reason.url) || !reason.url)) {
+        setEdited({ url: reason.url ?? "", reason: reason.message, losesContent: reason.code === "would-lose-content", approval: reason.approval, destination, review });
+        return;
+      }
+      if (!source && !review && reason.code === "needs-space") setNeedsSpace(true);
     }
     setError(message(reason));
   }
 
-  async function publish(destination?: Destination, overwrite?: string) {
+  async function publish(destination?: Destination, overwrite?: string, review?: Review) {
+    if (sending.current || changed || (source && (!review || destination || source.site !== site))) return;
+    sending.current = true;
     setError("");
     setEdited(undefined);
     try {
-      const published = await publishSaved(proof, site, setProgress, () => active.current, destination, overwrite);
+      const published = await publishSaved(proof, site, setProgress, () => active.current, source, destination, overwrite, review);
       if (!published) return;
       if (destination) {
         try {
@@ -250,42 +278,70 @@ function usePublisher({ proof, root, page, activation, site }: PanelProps & { si
       }
       setNeedsSpace(false);
       setResult(published);
+      setReviewing(undefined);
       page.reload();
     } catch (reason) {
-      fail(reason, destination);
+      fail(reason, destination, review);
+      if (source) page.reload();
     } finally {
+      sending.current = false;
       setProgress("");
     }
   }
-  return { progress, result, edited, error, needsSpace, publish, goBack: () => setEdited(undefined) };
+  return {
+    progress, result, edited, error, needsSpace, changed, publish, reviewing,
+    openReview: () => { setError(""); setReviewing("open"); },
+    closeReview: () => { setReviewing(undefined); page.reload(); },
+    goBack: () => setEdited(undefined),
+  };
 }
 
 interface ActionsProps extends PanelProps {
   site: string;
+  person: string;
   /** Other sites are connected too, so the reader has to see which one this is. */
   several: boolean;
   disconnect: () => void;
   connectAnother: () => void;
 }
 function PublishActions(props: ActionsProps) {
-  const { page, site, several } = props;
+  const { page, site, several, source } = props;
   const parent = page.info?.suggestedParent;
-  const { progress, result, edited, error, needsSpace, publish, goBack } = usePublisher(props);
+  const { progress, result, edited, error, needsSpace, changed, publish, goBack, reviewing, openReview, closeReview } = usePublisher(props);
   const update = page.info?.page && !needsSpace;
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  function cancelReview() {
+    restore.current = true;
+    closeReview();
+  }
+  useEffect(() => {
+    if (!reviewing && restore.current) {
+      restore.current = false;
+      reviewButton.current?.focus();
+    }
+  }, [reviewing]);
   return (
     <>
       {result ? (
         <Success result={result} />
+      ) : changed || (!source && page.info?.source) ? (
+        <p role="alert">The document or its source changed. Close this panel and reopen Update original to review it again.</p>
       ) : (
         <>
-          <fieldset disabled={!!progress || !!page.error} hidden={!!edited} data-busy={!!progress || undefined}>
-            {update ? (
+          <fieldset disabled={!!progress || !!page.error || (!!source && !page.ready)} hidden={!!edited} data-busy={!!progress || undefined}>
+            {source ? (
+              <>
+                <SourceLocation source={source} />
+                <p>Update this page’s text and pictures. Its address and history stay the same.</p>
+                {source.isCurrent && <small>No local changes since version {source.version}.</small>}
+                <button ref={reviewButton} className="primary" onClick={openReview}>Review changes</button>
+              </>
+            ) : update ? (
               <>
                 <p>Sends this doc’s text and pictures.</p>
                 {several && <OnSite site={site} />}
-                <button className="primary" onClick={() => publish()}>
-                  Update page
-                </button>
+                <button ref={reviewButton} className="primary" onClick={openReview}>Review changes</button>
               </>
             ) : (
               <DestinationPicker
@@ -297,6 +353,22 @@ function PublishActions(props: ActionsProps) {
               />
             )}
           </fieldset>
+          {reviewing && !page.error && createPortal(
+            <Dialog title="Review changes" kind="update-review" close={cancelReview} locked={!!progress}>
+              <ReviewChanges
+                proof={props.proof}
+                mode="update"
+                source={source}
+                person={props.person}
+                stale={reviewing === "stale"}
+                reload={openReview}
+                close={cancelReview}
+                progress={progress}
+                accept={(review) => void publish(undefined, undefined, review)}
+              />
+            </Dialog>,
+            document.body,
+          )}
           {edited && (
             <section>
               {edited.losesContent && <h3>Some parts would be lost</h3>}
@@ -310,7 +382,7 @@ function PublishActions(props: ActionsProps) {
               <button className="primary" autoFocus onClick={goBack}>
                 Go back
               </button>
-              <button className="quiet-danger" onClick={() => publish(edited.destination, edited.approval)}>
+              <button className="quiet-danger" disabled={!!source && !page.ready} onClick={() => publish(edited.destination, edited.approval, edited.review)}>
                 {edited.losesContent ? "Publish without these parts" : "Update with this version"}
               </button>
             </section>
@@ -344,20 +416,21 @@ export function WantedSite({ site }: { site: string }) {
 }
 
 export function PublishPanel(props: PanelProps) {
-  const { page, close } = props;
+  const { page, close, source } = props;
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.focus();
   }, [props.activation]);
   const [picked, pick] = useState<string>();
   const [isAdding, setAdding] = useState(false);
-  const { account, error, progress, connect, disconnect, load } = useAccount(page.path, picked);
+  const { account, error, progress, connect, disconnect, load } = useAccount(page.path, source?.site ?? picked);
   const several = !!account && account.sites.length > 1;
-  const canPick = several && !!page.info && !page.info.page;
+  const canPick = !source && !page.info?.source && several && !!page.info && !page.info.page;
+  const heading = source ? "Update original" : "Publish to Confluence";
   return (
-    <aside ref={panel} tabIndex={-1} className="kit publish" aria-label="Publish to Confluence">
+    <aside ref={panel} tabIndex={-1} className="kit publish" aria-label={heading}>
       <div className="row">
-        <h2>Publish to Confluence</h2>
+        <h2>{heading}</h2>
         <button aria-label="Close publish panel" onClick={close}>
           <X />
         </button>
@@ -376,6 +449,8 @@ export function PublishPanel(props: PanelProps) {
               Cancel
             </button>
           </>
+        ) : account?.connected && source && account.site !== source.site ? (
+          <p role="alert">This page belongs to {source.site}. Reopen Update original to check the connection.</p>
         ) : account?.connected ? (
           <>
             <div className="identity">
@@ -391,8 +466,9 @@ export function PublishPanel(props: PanelProps) {
             {page.info && (
               <PublishActions
                 {...props}
-                key={account.site}
+                key={account.site + ":" + props.activation}
                 site={account.site}
+                person={account.personName}
                 several={several}
                 disconnect={() => void disconnect().then(() => pick(undefined))}
                 connectAnother={() => setAdding(true)}
@@ -405,7 +481,7 @@ export function PublishPanel(props: PanelProps) {
               </div>
             )}
           </>
-        ) : account?.needsSite ? (
+        ) : account?.needsSite && !source ? (
           <>
             <p>You are connected to more than one site, and nothing in this doc says which one it is for.</p>
             <SiteField sites={account.sites} pick={pick} />
@@ -414,7 +490,7 @@ export function PublishPanel(props: PanelProps) {
           account && (
             <>
               {account.wanted && <WantedSite site={account.wanted} />}
-              <ConnectForm connect={connect} site={account.wanted} />
+              <ConnectForm connect={connect} site={source?.site ?? account.wanted} />
             </>
           )
         )}

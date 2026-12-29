@@ -1,0 +1,206 @@
+.page-comparison {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  gap: 8px;
+  container: comparison / inline-size;
+  font: 400 13px/20px var(--sans);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.comparison-summary, .comparison-counts, .comparison-controls {
+  display: flex;
+  align-items: center;
+}
+.comparison-summary {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.comparison-counts {
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-weight: 500;
+}
+.comparison-add {
+  color: var(--green-900);
+}
+.comparison-remove {
+  color: var(--red-900);
+}
+.comparison-controls {
+  margin-left: auto;
+  gap: 2px;
+  color: var(--muted);
+}
+.comparison-controls span {
+  margin-right: 6px;
+}
+.comparison-pages {
+  font-size: 12px;
+}
+.comparison-notes {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  max-height: min(120px, 16dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+}
+.comparison-notes svg {
+  margin-top: 2px;
+  color: var(--tone);
+}
+.comparison-notes > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.comparison-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  position: relative;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--page);
+}
+.comparison-columns, [data-comparison-row] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.comparison-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--subtle);
+  box-shadow: 0 1px 0 var(--rule);
+  font-weight: 600;
+}
+.comparison-columns [role="columnheader"], .comparison-columns a {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.comparison-columns [role="columnheader"] {
+  min-height: var(--medium);
+  padding: 0 12px;
+}
+.comparison-columns a {
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: 4px;
+}
+.comparison-columns a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.comparison-columns svg {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+.comparison-columns > :last-child, [data-comparison-row] > :last-child {
+  border-left: 1px solid var(--rule);
+}
+[data-comparison-row] {
+  font: 400 13px/20px var(--mono);
+}
+[data-comparison-row] [role="cell"] {
+  display: grid;
+  grid-template-columns: 5ch 2ch minmax(0, 1fr);
+  padding: 3px 12px 3px 8px;
+}
+.comparison-number, .comparison-sign {
+  font: 400 12px/20px var(--mono);
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+.comparison-sign {
+  text-align: center;
+  font-weight: 600;
+}
+[data-comparison-row] [data-text] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  unicode-bidi: plaintext;
+}
+[data-comparison-row][data-title] {
+  border-bottom: 1px solid var(--rule);
+}
+[data-comparison-row][data-title] [role="cell"] {
+  padding-block: 10px;
+}
+[data-comparison-row][data-title] [data-text] {
+  font: 600 15px/20px var(--sans);
+}
+[data-comparison-row][data-change] [data-side="before"] {
+  --line: var(--red-100);
+  --accent: var(--red-900);
+  --highlight: var(--red-400);
+}
+[data-comparison-row][data-change] [data-side="after"] {
+  --line: var(--green-100);
+  --accent: var(--green-900);
+  --highlight: var(--green-400);
+}
+[data-comparison-row][data-change] [role="cell"]:not(.comparison-gap) {
+  background: var(--line);
+}
+[data-comparison-row][data-change] .comparison-sign {
+  color: var(--accent);
+}
+[data-comparison-row] mark {
+  border-radius: 3px;
+  color: inherit;
+  background: var(--highlight);
+}
+[data-comparison-row][data-active] [data-side="before"] {
+  --line: var(--red-300);
+}
+[data-comparison-row][data-active] [data-side="after"] {
+  --line: var(--green-300);
+}
+.comparison-gap {
+  background: var(--subtle);
+}
+.comparison-empty {
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+/* On a phone, stack each changed pair and show shared lines once. */
+@container comparison (width < 560px) {
+  .comparison-columns [role="columnheader"] {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .comparison-columns [role="columnheader"], .comparison-columns a {
+    gap: 4px;
+  }
+  .comparison-counts {
+    gap: 2px 8px;
+  }
+  [data-comparison-row] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-comparison-row]:not([data-change]) [data-side="before"],
+  [data-comparison-row] .comparison-gap {
+    display: none;
+  }
+  [data-comparison-row] > :last-child {
+    border-left: 0;
+  }
+  [data-comparison-row] [role="cell"] {
+    padding-inline: 4px 8px;
+  }
+}

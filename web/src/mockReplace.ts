@@ -20,6 +20,7 @@ let scene: ReplaceScene = "replace-names";
 let asked = 0;
 let lastId = 899;
 let isHalfway = false;
+export const replacementPending = () => isHalfway;
 let release: (() => void) | undefined;
 
 export const isReplaceScene = (name: string | null): name is ReplaceScene => !!name?.startsWith("replace-");

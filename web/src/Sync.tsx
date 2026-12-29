@@ -6,7 +6,7 @@ import { BulkScope, foldersIn } from "./BulkScope";
 import { confluence, type ImportedPage, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
-import { message } from "./model";
+import { link, message } from "./model";
 import { saveEverything } from "./proof";
 import { SiteField, useSites } from "./Sites";
 import { Progress } from "./SyncProgress";
@@ -310,11 +310,12 @@ const isMissingSite = (code?: string) => code === "not-connected" || code === "w
 
 interface ImportProps {
   close: () => void;
+  select: (path: string) => void;
   connect: (isAnother: boolean) => void;
   /** The personal space is already here, so only other pages can come in. */
   hasMirror: boolean;
 }
-export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
+export function ImportDialog({ close, connect, hasMirror, select }: ImportProps) {
   const [source, setSource] = useState<"mine" | "link">(hasMirror ? "link" : "mine");
   const sites = useSites();
   const [pages, setPages] = useState<ImportedPage[]>();
@@ -338,7 +339,19 @@ export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
           <ul>
             {pages.map((page) => (
               <li key={page.path}>
-                <span>{page.title}</span>
+                {page.result === "skipped" ? <span>{page.title}</span> : (
+                  <a
+                    href={link(page.path)}
+                    aria-label={"Open " + page.title + " in My docs"}
+                    title={page.path}
+                    onClick={() => {
+                      select(page.path);
+                      close();
+                    }}
+                  >
+                    {page.title}
+                  </a>
+                )}
                 <small>
                   {results[page.result]}
                   {page.reason && ": " + page.reason}
@@ -360,11 +373,7 @@ export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
             void submit(new FormData(event.currentTarget));
           }}
         >
-          <p>
-            {hasMirror
-              ? "Copies pages from another space into My docs. Nothing changes in Confluence, and your copy stays on this computer."
-              : "Copies pages into this folder. Nothing changes in Confluence."}
-          </p>
+          <p>Import copies pages into My docs. You can review each copy there before updating the original in Confluence.</p>
           {!hasMirror && (
             <label>
               Pages

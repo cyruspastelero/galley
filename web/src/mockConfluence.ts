@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { Doc } from "../../src/core/types";
 import { mockCancelReplace, mockReplace } from "./mockReplace";
+import { rememberSource, sourceOf, updatedSource } from "./mockOriginal";
 import { hasMirror, isMirrored, mirrorPage, mirrorPlan, mirrorPush, type Desk } from "./mockMirror";
 
 const HOME = "example.atlassian.net";
@@ -66,7 +67,31 @@ function pageInfo(path: string, files: Map<string, Doc>) {
   const link = links.get(path);
   return {
     page: link ? { url: link.url, isCurrent: link.hash === files.get(path)?.hash } : null,
+    source: sourceOf(files.get(path)),
     suggestedParent: parentFor(path),
+  };
+}
+
+function compare(path: string, query: URLSearchParams, files: Map<string, Doc>, response: ServerResponse) {
+  const doc = files.get(path);
+  const source = sourceOf(doc);
+  if ((source?.key ?? null) !== query.get("sourceKey")) {
+    response.statusCode = 409;
+    return { code: "source-changed", error: "The source changed." };
+  }
+  const { refusal } = choose(source?.site, path, response);
+  if (refusal) return refusal;
+  const page = source ?? (isMirrored(path) ? mirrorPage(path, files) : pageInfo(path, files)).page;
+  if (!doc || !page) {
+    response.statusCode = 409;
+    return { code: "new-page", error: "This doc has no page in Confluence yet." };
+  }
+  const after = doc.markdown.replace(/^# [^\n]*\n*/, "");
+  const before = page.isCurrent ? after : "## Next steps\n\n- [ ] Confirm the release date.\n- [ ] Check the rollout plan.";
+  return {
+    before, after, beforeTitle: source?.title ?? doc.title, afterTitle: doc.title,
+    version: source?.version ?? 2, url: page.url, notes: [],
+    approval: "comparison-" + query.get("mode") + "-" + doc.hash,
   };
 }
 
@@ -129,8 +154,38 @@ export function mockConfluence(
     }
     case "confluence/page":
       return isMirrored(path) ? mirrorPage(path, files) : pageInfo(path, files);
-    case "confluence/import":
-      return choose(typeof data.page === "string" ? new URL(data.page).hostname : data.site, "", response).refusal ?? { pages: [{ path: "overview.md", title: "Overview", result: "created", reason: "", lost: ["mentions"] }] };
+    case "confluence/compare":
+      return compare(path, url.searchParams, files, response);
+    case "confluence/import": {
+      const { site = HOME, refusal } = choose(typeof data.page === "string" ? new URL(data.page).hostname : data.site, "", response);
+      if (refusal) return refusal;
+      const doc = files.get("overview.md") ?? desk.write("overview.md", "# Overview\n\nRelease plans for the team.\n");
+      rememberSource(doc, { site, pageId: "812", spaceId: "1", url: urlFor("812", site), trail: ["Engineering"] });
+      return { pages: [{ path: doc.path, title: doc.title, result: "created", reason: "", lost: ["mentions"] }] };
+    }
+    case "confluence/original":
+    case "confluence/original/replace":
+    case "confluence/original/replace/cancel": {
+      const doc = files.get(path);
+      const source = sourceOf(doc);
+      if (!doc || !source || (data.sourceKey ?? url.searchParams.get("sourceKey")) !== source.key) {
+        response.statusCode = 409;
+        return { code: "source-changed", error: "The source changed." };
+      }
+      const { refusal } = choose(source.site, path, response);
+      if (refusal) return refusal;
+      if (action === "confluence/original") {
+        updatedSource(doc, source.url);
+        return { url: source.url, title: doc.title, created: false, isAuthor: true, personName, notes: doc.notes };
+      }
+      if (source.spaceId !== "personal") {
+        response.statusCode = 409;
+        return { code: "cannot-replace", error: "Only pages in your personal space can be replaced." };
+      }
+      const request = { path, title: source.title, url: source.url, data };
+      if (action.endsWith("/cancel")) return mockCancelReplace(request);
+      return mockReplace({ ...request, moved: (url) => updatedSource(doc, url) }, response);
+    }
     case "confluence/push": {
       const { site, refusal } = choose(data.site ?? url.searchParams.get("site"), "", response);
       if (refusal) return refusal;
