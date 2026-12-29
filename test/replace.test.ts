@@ -290,6 +290,18 @@ describe("a failure at any moment", () => {
     return { sent: () => sent, stop: () => vi.stubGlobal("fetch", real) };
   };
 
+  it("answers with the result when only the sync after it fails, which shows as a sync error", async () => {
+    const { approval } = await planOf();
+    const send = kit.fake.failures;
+    kit.fake.hooks.push({ method: "GET", path: /\/spaces\/7$/, change: () => kit.fake.hooks.push({ method: "GET", path: /\/spaces\/7$/, change: () => void send.set("/wiki/api/v2/spaces/7", 500) }) });
+    const answer = await apply(approval);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ isFinished: true, failed: null, names: [] });
+    expect((await kit.view()).error).toBe("Confluence answered 500.");
+    send.clear();
+    await expectFresh(answer.body);
+  });
+
   it("leaves the page whole, and the next run finishes the same copy", { timeout: 300_000 }, async () => {
     const { approval } = await planOf();
     const counter = failAt(-1, "before");

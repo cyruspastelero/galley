@@ -21,6 +21,8 @@ export interface Group {
   group: string | null;
   /** The boxes only lie on top of it. In draw.io they are not grouped. */
   isByPosition?: true;
+  /** It has no words and no outline: somebody only grouped the boxes to move them together. */
+  isUnseen?: true;
   isHidden?: true;
 }
 export interface Arrow {
@@ -38,6 +40,8 @@ export interface Arrow {
   toRow?: string;
   /** How many on each side, in a data model. */
   marks?: string;
+  /** Ends with a meaning of their own, such as "cross". */
+  ends?: string;
   isHidden?: true;
 }
 /** Words that belong to no box. They often explain an arrow or the page. */
@@ -48,6 +52,8 @@ export interface LooseText {
 }
 export interface DrawioPage {
   name: string;
+  /** Why nothing of it could be read. */
+  unread?: string;
   /** Which way most arrows go. */
   flow: "right" | "down";
   boxes: Box[];

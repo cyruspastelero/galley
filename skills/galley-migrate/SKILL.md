@@ -13,7 +13,8 @@ copies, in small batches, and let the reader decide what is true, what moves and
 1. The space must be copied here first: `galley sync --json`. If that answers `not-connected`, ask the reader to run
    `galley connect`. If anything was edited in Confluence or here since, sort that out before you start.
 2. Run `galley survey <folder> --json`. It lists what needs work: draw.io diagrams, empty pages, similar titles, untidy
-   folders, broken links and other names on a page.
+   folders, broken links and other names in the text. Add `--authors` to ask Confluence who else is listed on each page, such
+   as an AI connector. Look at `authors.unread` too: those pages were not checked.
 3. Read the pages, not only the survey. Folders and titles can be wrong about what is inside.
 
 ## 2. Agree on a plan before you change anything
@@ -39,10 +40,14 @@ For each page:
 2. **Rewrite it** with the galley-write skill. Keep a `{kept:…}` line where it is, unless you replace that part here.
 3. **Redraw a draw.io diagram** with the galley-diagram skill:
    - `galley diagrams <file.md>` lists every box, arrow and loose note in it, and gives a first draft. An import saves the
-     original as `assets/<name>.drawio`. Keep the draft's ids, shorten its words, and choose what to highlight.
+     original in `assets/`, and the command prints its path. Keep the draft's ids and choose what to highlight. Keep the words
+     too: only small ones such as "the" and "is" can go without counting as a difference.
    - Put your diagram where the `{kept:drawio …}` line is, and delete that line.
-   - Run `galley diagrams <file.drawio> --against <file.md>`. Fix every box or arrow that is missing, new or says something
-     else. Shorter words are fine. It compares flowcharts only, so check a table or sequence by hand.
+   - Run `galley diagrams <file.drawio> --against <file.md>` and go by its last line:
+     - `SAME`: every box, group, arrow and word is there.
+     - `DIFFERENT`: fix what it lists. If you changed something on purpose, tell the reader what and why.
+     - `NOT FULLY COMPARED`: check each listed item in the picture yourself, and tell the reader which ones you checked by
+       eye. Never report this one as the same. It is common, because loose notes and tables can't be compared.
    - What it calls "Not clear" and loose notes such as "out of date?" are questions for the reader.
 4. **Check the page against your list.** Each fact is on the page, or in your report as left out. A fact you can't confirm
    stays as it was written, and goes in the plan as a question.

@@ -1,84 +1,77 @@
+import { type Flowchart, type FlowItem, type FlowLine, readFlowchart, type TreeNode } from "./flowchart.js";
+import { placesIn } from "./twins.js";
 import type { DrawioPage } from "./types.js";
+import { isShortened, keyOf, likeness, sameWords } from "./words.js";
 
-/** A part of a Mermaid flowchart, as Galley's drawing engine reads it. */
-interface TreeNode {
-  type: string;
-  children?: TreeNode[];
-  [field: string]: unknown;
+export interface Comparison {
+  /**
+   * True only when every box, group, arrow and word was compared and found again. Null when nothing differs, but something
+   * could not be compared: `notCompared` says what. Shapes, colours, links and layers are never compared.
+   */
+  isSame: boolean | null;
+  missingBoxes: string[];
+  addedBoxes: string[];
+  rewordedBoxes: string[];
+  /** Boxes and groups that are in another group. */
+  movedBoxes: string[];
+  missingArrows: string[];
+  addedArrows: string[];
+  rewordedArrows: string[];
+  /** Arrows with another line, or with an arrowhead more or less. */
+  changedArrows: string[];
+  /** Words left out that say nothing, such as "the". Not a difference. */
+  shortened: string[];
+  notCompared: string[];
 }
+
 interface Item {
   id: string;
   words: string;
   /** For messages: the words, or something to find it by. */
   name: string;
+  /** Words that Galley's draft gives something without any. */
+  stand?: string;
+  /** Why it may be missing. The reader gets to know. */
+  excuse?: string;
+  /** Only its words can be found again. */
+  isText?: true;
 }
-interface Line {
-  from: string;
-  to: string;
-  words: string;
-  isOneWay: boolean;
-}
-
-export interface Comparison {
-  /** No box or arrow is missing or new, and no arrow says something else. Shorter words are fine. */
-  isSame: boolean;
-  missingBoxes: string[];
-  addedBoxes: string[];
-  rewordedBoxes: string[];
-  missingArrows: string[];
-  addedArrows: string[];
-  rewordedArrows: string[];
-  /** Arrows of the original with an end that touches nothing. Only the picture can tell. */
-  notCompared: string[];
+interface Line extends Pick<FlowLine, "from" | "to" | "words" | "line" | "heads"> {
+  excuse?: string;
 }
 
-/** What a redrawn flowchart leaves out of the original, and what it adds. Boxes are found again by words or by id. */
+/** What a redrawn flowchart leaves out of the original, and what it changes or adds. When in doubt, it never says "the same". */
 export function compareDiagrams(page: DrawioPage, tree: TreeNode, code: string): Comparison {
-  const original = [
-    ...page.boxes.filter(({ isHidden }) => !isHidden).map(({ id, words, shape }): Item => ({ id, words, name: words || `(${shape} without words)` })),
-    ...page.groups.filter(({ isHidden, words }) => !isHidden && words).map(({ id, words }): Item => ({ id, words, name: `${words} (group)` })),
-  ];
+  const original = itemsOf(page);
   const redrawn = readFlowchart(tree, code);
-  const matches = match(original, redrawn.items);
-  const originalOf = new Map([...matches].map(([before, after]) => [after, before]));
-  const itemOf = new Map(redrawn.items.map((item) => [item.id, item]));
-  const matched = (id: string): string => {
-    const item = itemOf.get(id);
-    return (item && originalOf.get(item)?.id) ?? `new ${id}`;
-  };
-  const names = new Map([...original, ...page.groups.map(({ id, words }) => ({ id, name: words || id }))].map(({ id, name }) => [id, name.replace(/ \(group\)$/, "")]));
-  for (const item of redrawn.items) names.set(matched(item.id), names.get(matched(item.id)) ?? item.name.replace(/ \(group\)$/, ""));
-  const describe = ({ from, to, words, isOneWay }: Line): string => `${names.get(from) ?? from} ${isOneWay ? "->" : "--"} ${names.get(to) ?? to}${words ? ` "${words}"` : ""}`;
+  const matches = match(original, redrawn.items, isInPlace(page, original, redrawn));
+  const originalOf = new Map([...matches].map(([before, now]) => [now.id, before]));
+  const left = original.filter((item) => !matches.has(item));
+  const added = redrawn.items.filter(({ id }) => !originalOf.has(id));
 
-  const visible = page.arrows.filter(({ isHidden }) => !isHidden).map((arrow) => ({ from: arrow.from ?? arrow.nearFrom ?? "", to: arrow.to ?? arrow.nearTo ?? "", words: arrow.words, isOneWay: arrow.heads === "end" }));
-  const complete = visible.filter(({ from, to }) => from && to);
-  const after = redrawn.lines.map((line) => ({ ...line, from: matched(line.from), to: matched(line.to) }));
-  const missing: Line[] = [];
-  const reworded: string[] = [];
-  let isMeaningKept = true;
-  // Arrows with the same words are paired first, so two between the same boxes are not mixed up.
-  const waiting: Line[] = [];
-  for (const line of complete) if (!take(after, line, true)) waiting.push(line);
-  for (const line of waiting) {
-    const found = take(after, line, false);
-    if (!found) missing.push(line);
-    else {
-      reworded.push(`${describe(line)} now says ${found.words ? `"${found.words}"` : "nothing"}`);
-      if (likeness(line.words, found.words) === 0) isMeaningKept = false;
-    }
+  const rewordedBoxes: string[] = [];
+  const shortened: string[] = [];
+  for (const [before, now] of matches) {
+    if (before.words ? sameWords(before.words, now.words) : [before.id, before.stand ?? before.id].some((words) => sameWords(words, now.words))) continue;
+    (isShortened(before.words, now.words) ? shortened : rewordedBoxes).push(`"${before.words || before.name}" is now "${now.words}"`);
   }
-  const taken = new Set(matches.values());
+  // An id of the original never has a space.
+  const matched = (id: string): string => originalOf.get(id)?.id ?? `new ${id}`;
+  const names = new Map([...original.map(({ id, name }) => [id, name] as const), ...added.map((item) => [`new ${item.id}`, nameOf(item)] as const)].map(([id, name]) => [id, name.replace(/ \(group\)$/, "")]));
+  const arrows = compareArrows(page, redrawn.lines.map((line) => ({ ...line, from: matched(line.from), to: matched(line.to) })), names);
+
   const result = {
-    missingBoxes: original.filter((item) => !matches.has(item)).map(({ name }) => name),
-    addedBoxes: redrawn.items.filter((item) => !taken.has(item)).map(({ name }) => name),
-    rewordedBoxes: [...matches].filter(([before, now]) => before.words && plain(before.words) !== plain(now.words)).map(([before, now]) => `"${before.words}" is now "${now.words}"`),
-    missingArrows: missing.map(describe),
-    addedArrows: after.map(describe),
-    rewordedArrows: reworded,
-    notCompared: visible.filter(({ from, to }) => !from || !to).map((line) => describe({ ...line, from: line.from || "(loose)", to: line.to || "(loose)" })),
+    missingBoxes: left.filter(({ excuse }) => !excuse).map(({ name }) => name),
+    addedBoxes: added.map(nameOf),
+    rewordedBoxes,
+    movedBoxes: movedOf(page, matches, originalOf, redrawn.groupOf),
+    ...arrows,
+    shortened: [...shortened, ...arrows.shortened],
+    notCompared: [...left.flatMap(({ name, excuse }) => (excuse ? [`${name}: ${excuse}`] : [])), ...arrows.notCompared, ...redrawn.problems, ...page.problems],
   };
-  const isSame = isMeaningKept && [result.missingBoxes, result.addedBoxes, result.missingArrows, result.addedArrows].every((list) => list.length === 0);
-  return { isSame, ...result };
+  const { shortened: _harmless, notCompared, ...differences } = result;
+  const isDifferent = Object.values(differences).some((list) => list.length > 0);
+  return { isSame: isDifferent ? false : notCompared.length ? null : true, ...result };
 }
 
 /** How many boxes two diagrams share. Tells which diagram of a doc was drawn from which page. */
@@ -86,89 +79,134 @@ export function sharedBoxes(page: DrawioPage, tree: TreeNode, code: string): num
   return match(page.boxes.map(({ id, words }) => ({ id, words, name: words })), readFlowchart(tree, code).items).size;
 }
 
-function take(lines: Line[], wanted: Line, isExact: boolean): Line | null {
-  const index = lines.findIndex(({ from, to, words }) => {
-    const isJoined = (from === wanted.from && to === wanted.to) || (!wanted.isOneWay && from === wanted.to && to === wanted.from);
-    return isJoined && (!isExact || plain(words) === plain(wanted.words));
-  });
-  return index === -1 ? null : lines.splice(index, 1)[0]!;
+const HIDDEN = "hidden in the original, or in a collapsed group";
+
+/** Everything with words, and everything an arrow leads to. What can be seen comes first. */
+function itemsOf(page: DrawioPage): Item[] {
+  const used = new Set(page.arrows.flatMap(({ from, to, nearFrom, nearTo }) => [from ?? nearFrom, to ?? nearTo]));
+  const items = [
+    ...page.boxes.map(({ id, words, shape, isHidden }): Item => ({ id, words, name: words || `(${shape} without words)`, stand: shape, ...(isHidden ? { excuse: HIDDEN } : {}) })),
+    ...page.groups
+      .filter(({ id, words, isUnseen }) => words || used.has(id) || !isUnseen)
+      .map(({ id, words, isHidden }): Item => ({ id, words, name: `${words || id} (group)`, ...(isHidden ? { excuse: HIDDEN } : !words && !used.has(id) ? { excuse: "a frame without words" } : {}) })),
+    ...page.texts.map(({ words }, index): Item => ({ id: `text ${index}`, words, name: `"${words}"`, isText: true, excuse: "loose text, which belongs to no box" })),
+  ];
+  return items.sort((a, b) => Number(Boolean(a.excuse)) - Number(Boolean(b.excuse)));
 }
 
-const wordsIn = (text: string): string[] => text.toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
-const plain = (text: string): string => wordsIn(text).join(" ");
+const nameOf = ({ words, isGroup }: FlowItem): string => (isGroup ? `${words} (group)` : words);
 
-/** 1 when all words of the shorter text are in the other one. */
-function likeness(first: string, second: string): number {
-  const [a, b] = [new Set(wordsIn(first)), new Set(wordsIn(second))];
-  if (!a.size || !b.size) return 0;
-  return [...a].filter((word) => b.has(word)).length / Math.min(a.size, b.size);
+type InPlace = (item: Item, other: FlowItem) => boolean;
+
+/** Whether two boxes with the same words also have the same things around them. */
+function isInPlace(page: DrawioPage, original: readonly Item[], { items, groupOf, lines }: Flowchart): InPlace {
+  const words = new Map(original.map((item) => [item.id, item.words]));
+  const arrows = page.arrows.map((arrow) => ({ ...arrow, from: arrow.from ?? arrow.nearFrom ?? "", to: arrow.to ?? arrow.nearTo ?? "" }));
+  const [before, after] = placesIn([
+    { words, groupOf: holderIn(page, words), lines: arrows },
+    { words: new Map(items.map((item) => [item.id, item.words])), groupOf: (id) => groupOf.get(id) ?? null, lines },
+  ]);
+  return (item, other) => before.get(item.id) === after.get(other.id);
 }
 
-/** Pairs boxes: the same words, then the same id, then most of the words. */
-function match(before: readonly Item[], after: readonly Item[]): Map<Item, Item> {
-  const pairs = new Map<Item, Item>();
+/** The nearest group around something, of those that are `known`. */
+function holderIn(page: DrawioPage, known: { has(id: string): boolean }): (id: string) => string | null {
+  const holders = new Map([...page.boxes, ...page.groups].map(({ id, group }) => [id, group]));
+  return (id) => {
+    let group = holders.get(id) ?? null;
+    while (group !== null && !known.has(group)) group = holders.get(group) ?? null;
+    return group;
+  };
+}
+
+/** Pairs what is most likely the same thing: equal words, then the same id, then most of the words. */
+function match(before: readonly Item[], after: readonly FlowItem[], isPlaced: InPlace = () => false): Map<Item, FlowItem> {
+  const pairs = new Map<Item, FlowItem>();
   const left = new Set(after);
-  const pair = (item: Item, other: Item | undefined): void => {
-    if (!other) return;
+  const pair = (item: Item, other: FlowItem | undefined): void => {
+    if (!other || pairs.has(item) || !left.has(other)) return;
     pairs.set(item, other);
     left.delete(other);
   };
-  const waiting = (): Item[] => before.filter((item) => !pairs.has(item));
-  const byWords = new Map<string, Item[]>();
-  for (const item of after) byWords.set(plain(item.words), [...(byWords.get(plain(item.words)) ?? []), item]);
-  for (const item of before) {
-    const same = plain(item.words) ? (byWords.get(plain(item.words)) ?? []).filter((other) => left.has(other)) : [];
-    pair(item, same.find(({ id }) => id === item.id) ?? same[0]);
-  }
+  const byWords = new Map<string, FlowItem[]>();
+  for (const item of after) byWords.set(keyOf(item.words), [...(byWords.get(keyOf(item.words)) ?? []), item]);
   const byId = new Map(after.map((item) => [item.id, item]));
-  for (const item of waiting()) {
-    const other = byId.get(item.id);
-    if (other && left.has(other)) pair(item, other);
-  }
-  const close = waiting().flatMap((item) => [...left].map((other) => ({ item, other, score: likeness(item.words, other.words) })));
-  for (const { item, other } of close.filter(({ score }) => score > 0.5).sort((a, b) => b.score - a.score)) if (!pairs.has(item) && left.has(other)) pair(item, other);
+  const isEqual = (item: Item, other: FlowItem | undefined): boolean => other !== undefined && Boolean(item.words) && sameWords(item.words, other.words);
+  // Two boxes can have the same words. The one in the same place goes first, then the one with the same id.
+  for (const item of before) if (item.words) pair(item, byWords.get(keyOf(item.words))?.find((other) => left.has(other) && isPlaced(item, other)));
+  for (const item of before) if (isEqual(item, byId.get(item.id))) pair(item, byId.get(item.id));
+  for (const item of before) if (item.words) pair(item, byWords.get(keyOf(item.words))?.find((other) => left.has(other)));
+  const waiting = before.filter(({ isText }) => !isText);
+  for (const item of waiting) pair(item, byId.get(item.id));
+  const close = waiting.filter((item) => !pairs.has(item)).flatMap((item) => [...left].map((other) => ({ item, other, score: likeness(item.words, other.words) })));
+  for (const { item, other } of close.filter(({ score }) => score > 0.5).sort((a, b) => b.score - a.score)) pair(item, other);
   return pairs;
 }
 
-function readFlowchart(tree: TreeNode, code: string): { items: Item[]; lines: Line[] } {
-  const labels = new Map<string, string>();
-  const groups = new Map<string, string>();
-  const lines: Line[] = [];
-  const visit = (node: TreeNode): void => {
-    const name = String(node["name"] ?? "");
-    if (node.type === "Subgraph") groups.set(name, textOf(node["title"]) || name);
-    if (node.type === "Node") {
-      const label = textOf(node["label"]) || labelInData(node["dataRange"], code);
-      if (label || !labels.has(name)) labels.set(name, label || labels.get(name) || "");
-    }
-    if (node.type === "Edge") lines.push({ from: String(node["from"]), to: String(node["to"]), words: textOf(node["label"]), isOneWay: true });
-    node.children?.forEach(visit);
+/** A group that is missing or new is said by itself, so what is in it is compared with the next group around it. */
+function movedOf(page: DrawioPage, matches: ReadonlyMap<Item, FlowItem>, originalOf: ReadonlyMap<string, Item>, groupOf: ReadonlyMap<string, string>): string[] {
+  const words = new Map([...matches.keys()].map(({ id, name }) => [id, name.replace(/ \(group\)$/, "")]));
+  const before = holderIn(page, words);
+  const now = (id: string): string | null => {
+    let group = groupOf.get(id);
+    while (group !== undefined && !originalOf.has(group)) group = groupOf.get(group);
+    return group === undefined ? null : originalOf.get(group)!.id;
   };
-  visit(tree);
-  const items = [...labels].filter(([id]) => !groups.has(id)).map(([id, label]): Item => ({ id, words: label || id, name: label || id }));
-  return { items: [...items, ...[...groups].map(([id, words]): Item => ({ id, words, name: `${words} (group)` }))], lines };
+  return [...matches].flatMap(([item, other]) => {
+    const [was, is] = [item.isText ? null : before(item.id), now(other.id)];
+    if (item.isText || was === is) return [];
+    const place = is === null ? "no group" : `"${words.get(is)}"`;
+    return [`${words.get(item.id)} is in ${place}, ${was === null ? "and was in none" : `not in "${words.get(was)}"`}`];
+  });
 }
 
-function textOf(label: unknown): string {
-  const text = typeof label === "object" && label !== null && "text" in label ? label.text : "";
-  return typeof text === "string" ? cleaned(text) : "";
+type ArrowLists = Pick<Comparison, "missingArrows" | "addedArrows" | "rewordedArrows" | "changedArrows" | "shortened" | "notCompared">;
+
+function compareArrows(page: DrawioPage, after: Line[], names: ReadonlyMap<string, string>): ArrowLists {
+  const found: ArrowLists = { missingArrows: [], addedArrows: [], rewordedArrows: [], changedArrows: [], shortened: [], notCompared: [] };
+  const describe = ({ from, to, words, line, heads }: Line): string => {
+    const sign = { end: "->", both: "<->", none: "--", "cross or circle": "-x", unknown: "-?-" }[heads];
+    return `${names.get(from) ?? (from || "(loose)")} ${sign} ${names.get(to) ?? (to || "(loose)")}${words ? ` "${words}"` : ""}${line === "solid" ? "" : ` (${line})`}`;
+  };
+  const isLikeIt = (line: Line, other: Line): boolean => line.line === other.line && line.heads === other.heads;
+  let waiting: Line[] = [];
+  for (const arrow of page.arrows) {
+    const line: Line = { from: arrow.from ?? arrow.nearFrom ?? "", to: arrow.to ?? arrow.nearTo ?? "", words: arrow.words, line: arrow.line, heads: arrow.heads };
+    const excuse = arrow.isHidden ? HIDDEN : isAround(page, line) ? "it joins a group with something in it, which Mermaid cannot draw" : "";
+    if (!line.from || !line.to) found.notCompared.push(`${describe(line)}: ${arrow.isHidden ? HIDDEN : "an end is attached to no box"}`);
+    else waiting.push({ ...line, ...(excuse ? { excuse } : {}) });
+    if (arrow.marks || arrow.ends) found.notCompared.push(`${describe(line)}: ${arrow.marks ? `how many on each side, ${arrow.marks}` : `the end of the arrow, ${arrow.ends}`}`);
+  }
+  // The closest ones are paired first, so that two arrows between the same boxes are not mixed up.
+  const pass = (isPair: (line: Line, other: Line) => boolean, say: (line: Line, other: Line) => void): void => {
+    waiting = waiting.filter((line) => {
+      const index = after.findIndex((other) => hasSameEnds(line, other) && isPair(line, other));
+      if (index === -1) return true;
+      say(line, after.splice(index, 1)[0]!);
+      return false;
+    });
+  };
+  waiting.sort((a, b) => Number(Boolean(a.excuse)) - Number(Boolean(b.excuse)));
+  pass((line, other) => isLikeIt(line, other) && sameWords(line.words, other.words), () => undefined);
+  pass((line, other) => isLikeIt(line, other) && isShortened(line.words, other.words), (line, other) => found.shortened.push(`${describe(line)} now says "${other.words}"`));
+  pass((line, other) => sameWords(line.words, other.words), (line, other) => found.changedArrows.push(`${describe(line)} is now ${describe(other)}`));
+  pass(isLikeIt, (line, other) => found.rewordedArrows.push(`${describe(line)} now says ${other.words ? `"${other.words}"` : "nothing"}`));
+  pass(() => true, (line, other) => found.changedArrows.push(`${describe(line)} is now ${describe(other)}`));
+  for (const line of waiting) {
+    if (line.excuse) found.notCompared.push(`${describe(line)}: ${line.excuse}`);
+    else found.missingArrows.push(describe(line));
+  }
+  found.addedArrows.push(...after.map(describe));
+  return found;
 }
 
-/** `@{ shape: doc, label: "Invoice" }` is only in the source. */
-function labelInData(range: unknown, code: string): string {
-  if (typeof range !== "object" || range === null || !("start" in range) || !("end" in range)) return "";
-  const [, inQuotes, bare] = /\blabel\s*:\s*(?:"([^"]*)"|([^,}\n]*))/.exec(code.slice(Number(range.start), Number(range.end))) ?? [];
-  return cleaned(inQuotes ?? bare ?? "");
+/** An arrow with one head has a direction. */
+function hasSameEnds(line: Line, other: Line): boolean {
+  const canTurn = line.heads !== "end" || other.heads !== "end";
+  return (line.from === other.from && line.to === other.to) || (canTurn && line.from === other.to && line.to === other.from);
 }
 
-const CHARACTERS: Record<string, string> = { quot: '"', amp: "&", lt: "<", gt: ">", nbsp: " " };
-
-function cleaned(text: string): string {
-  return text
-    .replace(/<[^<>]*>/g, " ")
-    .replace(/\bsketch:[\w-]+/g, " ")
-    .replace(/\*\*|`/g, "")
-    .replace(/[#&](?:#?(\d{1,7})|([a-z]+));/g, (whole, code: string, name: string) => (code ? (Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : "") : (CHARACTERS[name] ?? whole)))
-    .replace(/\s+/g, " ")
-    .trim();
+function isAround(page: DrawioPage, { from, to }: Pick<Line, "from" | "to">): boolean {
+  const isIn = (inner: string, outer: string): boolean => holderIn(page, new Set([outer]))(inner) === outer;
+  return isIn(from, to) || isIn(to, from);
 }

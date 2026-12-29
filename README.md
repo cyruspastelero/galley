@@ -25,7 +25,7 @@ the two is where the time goes:
 
 - **Pasting breaks the page.** Markdown loses its panels, statuses and diagrams on the way in, so you format it all again.
 - **Connectors are slow, and leave their name.** An agent working through a Confluence connector often resends the whole
-  page for a small change, and the page can carry the connector's name next to yours.
+  page for a small change, and the page can carry the connector's name next to yours. Confluence never takes that name off.
 - **You can't see what changed.** When an agent edits a long doc, you read all of it again to find the new part.
 - **Files pile up.** Plans end up spread over folders, and nobody knows which ones made it to Confluence.
 
@@ -56,6 +56,13 @@ Galley asks which version to keep.
 Markdown on the left, the finished page on the right. Your changes save to the same file the agent uses.
 
 ![The Markdown source of a plan next to the rendered page](docs/images/edit.png)
+
+### Diagrams drawn by hand
+
+Galley draws every `mermaid` block in one pen, so flows, decision trees and architecture look like they belong together.
+Agents write plain Mermaid and pick from [the shapes and icons](docs/diagrams.md).
+
+![A refund request drawn by hand: an agent checks it, and a person approves anything over $500](docs/images/diagrams/example-flow.svg)
 
 Point at a diagram and choose **Edit diagram** to change it by clicking: words, shapes, icons, arrows and highlights.
 Galley writes the Mermaid text for you, and leaves the rest of it as it was.
@@ -150,6 +157,17 @@ touch goes back exactly as it was. Only the blocks you edited are written again 
 something, Galley names the block and what it would lose, and waits for you to decide. It doesn't count column widths and
 table layout, and publishing resets those in the tables you edited.
 
+### Keep a copy of your personal space
+
+```sh
+galley sync ~/docs          # copies your personal space the first time, and brings what changed after that
+galley sync ~/docs --off    # stops, and leaves the docs as they are
+```
+
+The app then has two views. **Confluence** is the copy of your space, with the same pages in the same order. **My docs**
+is everything else in the folder. It stays on your computer, arranged the way you like. Syncing only brings changes here.
+Nothing goes to Confluence until you push. If a page changed on both sides, Galley keeps both versions and asks you.
+
 Pages imported with Galley 0.2 or earlier have nothing remembered yet. For those, Galley asks before it replaces a page with such parts.
 
 ## Rearrange here, then push
@@ -171,6 +189,33 @@ someone else wrote, even if you delete its doc here. Deleted pages go to the tra
 
 Docs with diagrams have to be pushed from the app, because the terminal can't draw them.
 
+## Take other names off a page
+
+Confluence keeps everybody who ever edited a page on its list of contributors, connectors included. Only a new page starts
+clean. Open the doc's menu and choose **Replace with a fresh page**, or run:
+
+```sh
+galley replace plan.md                      # shows who is listed, what happens and what is lost
+galley replace plan.md --apply <approval>   # does it
+```
+
+Galley makes the new page, copies the text, pictures and files, compares the two, moves the child pages over, and only then
+puts the old page in Confluence's trash. The page gets a new address, and its comments, likes and history don't come along.
+This works only for pages you created in your personal space.
+
+## Clean up an old space
+
+`galley survey` lists what needs work in the docs you imported: draw.io diagrams, empty and duplicate pages, broken links, old
+pages and pages that are buried too deep. It changes nothing. With `--authors` it also asks Confluence which pages list
+somebody besides you.
+
+draw.io diagrams come along with an import or a sync, in `assets/`. `galley diagrams` lists the boxes and arrows of one and
+drafts it in Mermaid. After an agent redraws it, `--against` answers same, different or not fully compared, and lists why. It
+compares flowcharts only, and other kinds need your eye.
+
+Ask your agent to clean up the space, and the `galley-migrate` skill has it agree on a plan with you first, then work in
+batches.
+
 ## Working with agents
 
 `galley init` writes an `AGENTS.md` that teaches the format, and a `CLAUDE.md` that points to it. Most coding agents read
@@ -187,7 +232,7 @@ one of them when they open the folder. It also adds five skills, for Claude Code
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 
-Agents can also run Galley. Add `--json` to `new`, `check`, `list`, `move`, `import`, `publish` or `push` for output a program can read:
+Agents can also run Galley. Add `--json` to `new`, `check`, `diagrams`, `list`, `survey`, `move`, `import`, `sync`, `publish`, `replace` or `push` for output a program can read:
 
 ```sh
 galley list --json                                   # every doc, and whether it is published
@@ -226,18 +271,25 @@ Confluence blocks. Table columns get widths that follow their text:
 | `galley new plan.md --template plan` | Create a doc from a template |
 | `galley check plan.md` | List what will not survive a paste, with line numbers |
 | `galley copy plan.md` | Copy a doc for Confluence from the terminal (macOS and Linux) |
-| `galley connect` | Connect your Confluence account |
+| `galley draw plan.md` | Draw the doc's diagrams as SVG pictures. `--icons` lists the icons |
+| `galley connect` | Connect your Confluence account. Each site keeps its own |
+| `galley disconnect <site>` | Disconnect a site and delete its token |
 | `galley publish plan.md --space ENG` | Create the page, or update it. Diagrams need the app |
 | `galley list` | List docs, and which are Confluence pages |
 | `galley move old.md new.md` | Move or rename a doc and the docs under it. Links and pages follow |
 | `galley import <page link>` | Save a page and the pages under it as docs. `--mine` copies your personal space |
+| `galley sync [folder]` | Copy your personal space, and later bring what changed there. Sends nothing |
+| `galley survey [folder]` | List what needs work before a cleanup |
+| `galley diagrams <file>` | Read draw.io diagrams, and compare a redrawn one with `--against` |
+| `galley replace plan.md` | Put a new page in place of the old one, with only your name on it |
 | `galley push [folder]` | Show what differs from Confluence, and make those changes with `--apply` |
 | `galley guide` | Print the writing guide |
 
 ## Privacy and security
 
-- Your docs stay in your folder. There is no Galley account, no telemetry and no sync.
-- Galley contacts only Atlassian, and only when you connect, publish, import or push.
+- Your docs stay in your folder. There is no Galley account, no telemetry and no cloud copy.
+- Galley contacts only Atlassian, and only when you connect, publish, import, sync, push or replace a page. A synced copy looks for changes by
+  itself while the app is open. Turn syncing off to stop that.
 - The app answers on your own computer only, and needs the key in the link it prints. The plain address shows no docs in a
   browser that never used that link.
 - Your API token is kept in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian, and
@@ -281,6 +333,7 @@ loads nothing from the internet. The writing checks in `galley-write` draw on
 - Links between your docs are pasted as plain text. Publishing keeps them.
 - Move docs in the app or with `galley move`. Both keep links working. If you move a published file any other way, a push
   still recognises it by its text or title, but links to it break.
+- draw.io reading was tested on made-up files, not yet on many real ones. Compare redrawn diagrams yourself too.
 - Diagrams are drawn by the app, so publish docs that have them from there, not from the terminal.
 
 ## Contributing

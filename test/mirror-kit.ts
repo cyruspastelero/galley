@@ -28,8 +28,8 @@ export async function openKit() {
   await mkdir(root);
   const fake = await startFakeConfluence();
   connectAs(SITE);
-  vi.spyOn(ConfluenceClient, "connect").mockImplementation(async (credentials) => {
-    const client = new ConfluenceClient(credentials, fake.url, fake.url, ({ hostname }) => hostname === "localhost");
+  vi.spyOn(ConfluenceClient, "connect").mockImplementation(async (credentials, pace = null) => {
+    const client = new ConfluenceClient(credentials, fake.url, fake.url, ({ hostname }) => hostname === "localhost", pace);
     return { client, person: await client.me() };
   });
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {

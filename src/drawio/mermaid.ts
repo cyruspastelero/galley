@@ -26,6 +26,7 @@ const quoted = (label: string): string => (label.startsWith('"') ? label : `"${l
 
 /** A flowchart with the same boxes, groups and arrows. It is a start: the agent still picks the words and the layout. */
 export function draftOf(page: DrawioPage, title: string): Draft {
+  if (page.unread) return none(page.unread);
   const boxes = page.boxes.filter(({ isHidden }) => !isHidden);
   const arrows = page.arrows.filter(({ isHidden }) => !isHidden);
   const size = boxes.length + page.groups.length;
@@ -59,12 +60,15 @@ export function draftOf(page: DrawioPage, title: string): Draft {
   const drawable = complete.filter(({ from, to }) => listed.has(from) && listed.has(to) && !isWithin(from, to) && !isWithin(to, from));
   const guessed = arrows.filter(({ from, to, nearFrom, nearTo }) => (from ?? nearFrom) && (to ?? nearTo) && !(from && to)).length;
   const missing = arrows.length - drawable.length;
+  const hidden = [...page.boxes, ...page.groups, ...page.arrows].filter(({ isHidden }) => isHidden).length;
   return {
     code: [`flowchart ${page.flow === "right" ? "LR" : "TD"}`, `  accTitle: ${titleOf(title)}`, ...write(null, "  "), ...drawable.map((arrow) => `  ${lineOf(arrow)}`)].join("\n"),
     reason: "",
     notes: [
       ...(guessed ? [`Arrows that only come close to a box in the original: ${guessed}. Check them in the picture.`] : []),
       ...(missing ? [`Arrows left out: ${missing}. An end is loose, or it joins a group with something inside it.`] : []),
+      ...(hidden ? [`Parts left out because they are hidden or in a collapsed group: ${hidden}. Draw them if they still matter.`] : []),
+      ...(page.texts.length ? [`Loose text left out: ${page.texts.length}. Put what still matters in the text around the diagram.`] : []),
       ...(boxes.length > 12 ? [`It has ${boxes.length} boxes. Above 12, two diagrams are easier to read.`] : []),
     ],
   };
@@ -83,13 +87,13 @@ function lineOf({ from, to, words, line, heads }: Joined): string {
 
 const PLAIN = /^[\p{L}\p{N}][\p{L}\p{N} ]*$/u;
 const OWN_WORDS = /\b(?:end|graph|subgraph|flowchart|style|class|click|default|direction)\b/i;
-const CODES: Record<string, string> = { '"': "#quot;", "#": "#35;", "&": "#amp;", "<": "#lt;", ">": "#gt;", "`": "#96;", "%": "#37;", "\\": "#92;" };
+const CODES: Record<string, string> = { '"': "#quot;", "#": "#35;", "&": "#amp;", "<": "#lt;", ">": "#gt;", "`": "#96;", "%": "#37;", "\\": "#92;", "*": "#42;" };
 
 /** Anything but plain words goes in quotes, where only a few characters still mean something. */
 function labelOf(words: string): string {
   if (PLAIN.test(words) && !OWN_WORDS.test(words)) return words;
   // Galley would draw a picture for a label that starts like this.
-  const text = words.replace(/["#&<>`%\\]/g, (character) => CODES[character]!).replace(/sketch:/gi, "sketch#58;");
+  const text = words.replace(/["#&<>`%\\*]/g, (character) => CODES[character]!).replace(/sketch:/gi, "sketch#58;");
   return `"${text}"`;
 }
 

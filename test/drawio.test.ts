@@ -231,7 +231,9 @@ describe("comparing a redrawn diagram", () => {
   const compare = async (code: string) => compareDiagrams(original(), (await checkDiagram(code)).drawing!.tree!, code);
 
   it("finds nothing when all of it is there", async () => {
-    expect(await compare(draft())).toMatchObject({ isSame: true });
+    const isLoose = /Runs every day/;
+    expect(await compare(draft())).toMatchObject({ isSame: null, notCompared: [expect.stringMatching(isLoose)] });
+    expect(await compare(`${draft()}\n  note[Runs every day]`)).toMatchObject({ isSame: true, notCompared: [] });
   });
 
   it("names the box and the arrow that went missing", async () => {
@@ -254,7 +256,7 @@ describe("comparing a redrawn diagram", () => {
 
   it("follows a box with shorter words and another name", async () => {
     const code = draft().replaceAll("tellTheCustomer", "tell").replace("[Tell the customer]", "[sketch:email Tell customer]");
-    expect(await compare(code)).toMatchObject({ missingBoxes: [], addedBoxes: [], missingArrows: [], rewordedBoxes: ['"Tell the customer" is now "Tell customer"'] });
+    expect(await compare(code)).toMatchObject({ missingBoxes: [], addedBoxes: [], missingArrows: [], rewordedBoxes: [], shortened: ['"Tell the customer" is now "Tell customer"'] });
   });
 });
 
