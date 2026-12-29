@@ -67,9 +67,11 @@ describe("surveying a folder of docs", () => {
 
   it("is quick with hundreds of pages", async () => {
     await put(Object.fromEntries(Array.from({ length: 600 }, (_, index) => [`f${index % 20}/p${index}.md`, `# Page ${index}\n\n${long(400)}\n\n[next](p${index + 20}.md)\n`])));
-    const start = performance.now();
+    // The work it does, not the time on the clock, which depends on what else the computer is doing.
+    const start = process.cpuUsage();
     expect((await look()).pages).toHaveLength(600);
-    expect(performance.now() - start).toBeLessThan(5000);
+    const { user, system } = process.cpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(5000);
   }, 20_000);
 });
 
