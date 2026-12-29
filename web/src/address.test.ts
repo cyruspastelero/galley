@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { holdPage, isHeld, onceFree } from "./address";
 
