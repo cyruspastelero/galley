@@ -23,7 +23,9 @@ const paragraph = (value: string): AdfNode => ({ type: "paragraph", content: val
 
 /** Galley open on an empty folder, and Sam's personal space: Overview > (Plans > (Refunds, Payouts), Old notes). */
 export async function openKit() {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "galley-mirror-")));
+  const around = await realpath(await mkdtemp(join(tmpdir(), "galley-mirror-")));
+  const root = join(around, "docs");
+  await mkdir(root);
   const fake = await startFakeConfluence();
   connectAs(SITE);
   vi.spyOn(ConfluenceClient, "connect").mockImplementation(async (credentials) => {
@@ -118,7 +120,7 @@ export async function openKit() {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
       await fake.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(around, { recursive: true, force: true });
       for (const file of ["mirrors.json", "pages.json"]) await rm(join(configFolder(), file), { force: true });
     },
   };

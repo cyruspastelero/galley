@@ -119,6 +119,15 @@ describe("pages that left the space", () => {
     expect(await kit.read(NOTES)).toContain("old text");
   });
 
+  it("are not deleted there when the doc was deleted here", async () => {
+    await post("/api/trash", { path: NOTES });
+    kit.fake.pages.get("204")!.spaceId = "99";
+    expect((await kit.plan()).steps).toEqual([]);
+    await kit.sync();
+    expect((await kit.view()).changes).toEqual([]);
+    expect((await kit.plan()).steps).toEqual([]);
+  });
+
   it("stay when the doc has edits", async () => {
     await kit.edit(NOTES, "old text", "mine");
     kit.deletePage("204");
