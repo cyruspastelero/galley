@@ -337,7 +337,7 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: "import" | "push" }) {
     desk.page.reload();
     void workspace.refresh();
   };
-  const connect = () => views.connectThen(() => desk.show(modal));
+  const connect = (isAnother: boolean) => views.connectThen(() => desk.show(modal), isAnother);
   if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} />;
   return <PushDialog close={close} connect={connect} />;
 }

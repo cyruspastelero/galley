@@ -43,15 +43,16 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
   const [progress, setProgress] = useState<"" | "start" | "sync" | "off" | "copy">("");
   const [failure, setFailure] = useState<Failure>();
   const [target, setTarget] = useState<MirrorConflict>();
-  const connected = useRef<() => void>(undefined);
+  const connected = useRef<{ next: () => void; isAnother: boolean }>(undefined);
   const lastSyncedAt = mirror?.lastSyncedAt ?? null;
 
-  function connectThen(next: () => void) {
-    connected.current = next;
+  /** `isAnother` keeps the form open while a site is connected already, to add one. */
+  function connectThen(next: () => void, isAnother = false) {
+    connected.current = { next, isAnother };
     show("connect");
   }
 
-  async function run(kind: typeof progress, work: () => Promise<unknown>) {
+  async function run(kind: typeof progress, work: () => Promise<unknown>, again?: () => void) {
     if (progress) return;
     setProgress(kind);
     setFailure(undefined);
@@ -61,7 +62,7 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     } catch (reason) {
       const code = reason instanceof RequestError ? reason.code : undefined;
       const needsConnection = code === "not-connected";
-      if (needsConnection && kind === "start") connectThen(start);
+      if (needsConnection && again) connectThen(again);
       else if (kind !== "copy") setFailure({ text: message(reason), code, after: lastSyncedAt });
       if (!needsConnection && (kind === "copy" || view !== "confluence" || !isLibraryOpen)) notify(message(reason));
     } finally {
@@ -70,8 +71,8 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     }
   }
 
-  function start() {
-    void run("start", mirrorApi.start);
+  function start(site?: string) {
+    void run("start", () => mirrorApi.start(site), () => start(site));
   }
   const sync = () => void run("sync", mirrorApi.sync);
 
@@ -99,10 +100,12 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
       void run(next ? "sync" : "off", () => mirrorApi.setSynced(next));
     },
     connectThen,
+    connectAnother: () => connectThen(() => notify("Connected"), true),
+    isAddingSite: () => !!connected.current?.isAnother,
     connected: () => {
       show(undefined);
-      reveal();
-      connected.current?.();
+      if (!connected.current?.isAnother) reveal();
+      connected.current?.next();
     },
     askResolve: (conflict: MirrorConflict) => {
       setTarget(conflict);

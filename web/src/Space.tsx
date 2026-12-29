@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CloudDownload, ExternalLink, Plus, RefreshCw } from "lucide-react";
 import { ago, viewNames, type Mirror, type View } from "./mirror";
 import { link } from "./model";
+import { SiteField, useSites } from "./Sites";
 import type { Views } from "./useViews";
 
 const order: View[] = ["confluence", "mine"];
@@ -68,10 +69,10 @@ function Failure({ views, mirror }: { views: Views; mirror?: Mirror }) {
   return (
     <div role="alert">
       {text}
-      {code === "not-connected" ? (
-        <button onClick={() => views.connectThen(views.sync)}>Connect</button>
+      {code === "not-connected" || code === "wrong-site" ? (
+        <button onClick={() => views.connectThen(mirror ? views.sync : () => undefined, code === "wrong-site")}>Connect</button>
       ) : code === "missing" ? (
-        mirror?.isSynced && <button onClick={views.start}>Copy it again</button>
+        mirror?.isSynced && <button onClick={() => views.start()}>Copy it again</button>
       ) : (
         mirror?.isSynced && <button onClick={views.sync}>Try again</button>
       )}
@@ -170,13 +171,15 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
 
 /** Asks nothing of Confluence until the button is pressed. */
 export function SpaceSetup({ views }: { views: Views }) {
+  const sites = useSites();
   return (
     <div className="space setup">
       <h3>Your personal space, copied here</h3>
       <p>The same pages in the same order. New edits in Confluence come in by themselves. Yours go up only after you approve them.</p>
       <p>Docs here that are already pages in that space move to this view. All others stay in My docs, on this computer.</p>
       <Failure views={views} />
-      <button className="primary" disabled={views.busy} onClick={views.start}>
+      {sites.several && <SiteField sites={sites.sites} site={sites.site} pick={sites.pick} disabled={views.busy} />}
+      <button className="primary" disabled={views.busy || sites.isOpen} onClick={() => views.start(sites.site)}>
         <CloudDownload />
         Copy my personal space
       </button>

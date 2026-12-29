@@ -4,7 +4,7 @@ import { Picker, type Option } from "./Destination";
 import { Dialog } from "./Dialogs";
 import { childFolder, docsIn, inOrder, trashFor, type Mirror } from "./mirror";
 import { message } from "./model";
-import { ConnectForm, useAccount } from "./Publish";
+import { ConnectForm, useAccount, WantedSite } from "./Publish";
 import type { Views } from "./useViews";
 
 const top: Option = { id: "", label: "Top of the space" };
@@ -129,7 +129,10 @@ function ResolveDialog({ views, close }: { views: Views; close: () => void }) {
 
 function ConnectDialog({ views, close }: { views: Views; close: () => void }) {
   const { account, progress, error, connect, load } = useAccount();
-  const isConnected = !!account?.connected;
+  const [hasAdded, setAdded] = useState(false);
+  const isAnother = views.isAddingSite();
+  const isConnected = isAnother ? hasAdded : !!account?.connected;
+  const others = account?.sites ?? [];
   useEffect(() => {
     if (isConnected) views.connected();
   }, [isConnected]);
@@ -137,7 +140,20 @@ function ConnectDialog({ views, close }: { views: Views; close: () => void }) {
     <Dialog title="Connect to Confluence" close={() => !progress && close()}>
       <div className="publish connect">
         <fieldset disabled={!!progress}>
-          {account && !isConnected && <ConnectForm connect={connect} />}
+          {account && !account.connected && account.wanted ? (
+            <WantedSite site={account.wanted} />
+          ) : (
+            isAnother && others.length > 0 && <p>{others.join(" and ")} {others.length === 1 ? "stays" : "stay"} connected.</p>
+          )}
+          {!isConnected && (account || (isAnother && error)) && (
+            <ConnectForm
+              site={account && !account.connected ? account.wanted : undefined}
+              connect={(request) => {
+                connect(request);
+                request.then(() => setAdded(true), () => undefined);
+              }}
+            />
+          )}
         </fieldset>
       </div>
       {progress && <p role="status">{progress}</p>}

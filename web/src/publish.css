@@ -45,13 +45,6 @@
 .publish [role="alert"] {
   white-space: pre-line;
 }
-.publish .disconnect {
-  margin: 24px 0 0 -16px;
-  color: var(--muted);
-}
-.publish .disconnect:hover {
-  text-decoration: underline;
-}
 .publish a,
 .publish h3 {
   display: inline-flex;
@@ -93,4 +86,49 @@
   width: 100%;
   text-align: left;
   justify-content: space-between;
+}
+.publish .accounts {
+  display: grid;
+  justify-items: start;
+  margin: 24px 0 0 -16px;
+}
+.publish .accounts button {
+  color: var(--muted);
+}
+.publish .accounts button:hover {
+  text-decoration: underline;
+}
+.site-field select {
+  width: 100%;
+  margin-top: 6px;
+}
+.publish .site-field {
+  margin: 0 0 16px;
+}
+.publish .on-site {
+  margin: 16px 0 -12px;
+}
+.on-site {
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.on-site span {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.left-out {
+  margin-top: 16px;
+}
+.left-out ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.left-out small {
+  display: block;
+  color: var(--muted);
 }
