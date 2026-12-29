@@ -1,3 +1,4 @@
+import { escapeHtml } from "../core/escape.js";
 import { INK, MARKER, PAPER, mix, outlineData, scale, size, strokeData, sub, unit, type Curve, type Ink, type Pen, type Point, type Stroke } from "./pen.js";
 import { polygonPoints, segmentEnd, type SubPath } from "./path.js";
 
@@ -8,7 +9,7 @@ export interface Box {
   h: number;
 }
 
-export const paint = (d: string, fill: string, more = ""): string => `<path d="${d}" fill="${fill}"${more}/>`;
+export const paint = (d: string, fill: string, more = ""): string => `<path d="${d}" fill="${escapeHtml(fill)}"${more}/>`;
 
 /** Paper first, then the pen, so a shape hides what runs behind it. */
 export function shape(pen: Pen, strokes: Stroke[], fill: string | null, ink?: Ink): string {

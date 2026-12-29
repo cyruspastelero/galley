@@ -1,7 +1,9 @@
 /**
- * The Fineliner pen, ported from assets/sketch/kit.mjs. Everything here is numbers in, SVG path data out,
- * so nothing a diagram says can reach the markup through it.
+ * The Fineliner pen, ported from assets/sketch/kit.mjs. Numbers in, SVG path data out. Colours are the only words that
+ * reach the markup from here, and they are escaped.
  */
+import { escapeHtml } from "../core/escape.js";
+
 export type Point = readonly [number, number];
 /** A cubic curve: two control points and the end. */
 export type Curve = readonly [number, number, number, number, number, number];
@@ -86,7 +88,7 @@ export class Pen {
   trace(stroke: Stroke, { weight: asked = 1, color = INK, isDashed = false }: Ink = {}): string {
     const weight = asked * this.strength;
     const dash = isDashed ? ' stroke-dasharray="6 5 7 5"' : "";
-    const line = `<path d="${strokeData(stroke)}" fill="none" stroke="${color}" stroke-width="${number(NIB * weight)}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
+    const line = `<path d="${strokeData(stroke)}" fill="none" stroke="${escapeHtml(color)}" stroke-width="${number(NIB * weight)}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
     if (isDashed) return line;
     let start = stroke.start;
     let pressure = "";
@@ -95,7 +97,7 @@ export class Pen {
       pressure += this.press(start, part, force);
       start = endOf(part);
     }
-    return pressure ? `${line}<path d="${pressure}" fill="${color}"/>` : line;
+    return pressure ? `${line}<path d="${pressure}" fill="${escapeHtml(color)}"/>` : line;
   }
 
   private press(a: Point, part: Curve, width: number): string {
@@ -184,7 +186,7 @@ export class Pen {
     const start = at(1.04, -0.44);
     const head: Stroke = { start, curves: [curve(at(0.62, -0.23), at(0.2, -0.18), tip), curve(at(0.32, 0.11), at(0.55, 0.34), at(0.9, 0.48))] };
     const d = `${strokeData(head)}L${coords(at(0.75, 0.01))}Z`;
-    return `<path d="${d}" fill="${color}" stroke="${color}" stroke-width="0.9" stroke-linejoin="round"/>`;
+    return `<path d="${d}" fill="${escapeHtml(color)}" stroke="${escapeHtml(color)}" stroke-width="0.9" stroke-linejoin="round"/>`;
   }
 
   openArrow(tip: Point, tangent: Point, color = INK): string {
