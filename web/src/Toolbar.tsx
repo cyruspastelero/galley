@@ -101,6 +101,7 @@ interface Props {
   copyHere?: () => void;
   /** Only for a doc that has a page. */
   replace?: () => void;
+  copyLink?: () => void;
   path: string;
   show?: () => void;
   count: number;
@@ -203,6 +204,12 @@ export function Toolbar(p: Props) {
               <Link2 />
               Copy file path
             </button>
+            {p.copyLink && (
+              <button onClick={p.copyLink}>
+                <Link2 />
+                Copy local link
+              </button>
+            )}
             <button onClick={p.history}>
               <History />
               History

@@ -93,6 +93,7 @@ function Changes({ path, shown: { doc, before } }: { path: string; shown: Shown 
                 </span>
               )}
               <Content html={block.html} doc={path} isFixed />
+              {kind !== "same" && block.targets && <small>{block.targets.join(" · ")}</small>}
             </section>
           ))}
           {!rows.length && <p>This version is empty.</p>}

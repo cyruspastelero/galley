@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ExternalLink } from "lucide-react";
+import type { SyncProgress } from "../../src/core/progress";
 import { api, RequestError } from "./api";
+import { BulkScope } from "./BulkScope";
 import { confluence, type ImportedPage, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
 import { message } from "./model";
+import { saveEverything } from "./proof";
 import { SiteField, useSites } from "./Sites";
+import { Progress } from "./SyncProgress";
+import type { useWorkspace } from "./workspace";
 
 const labels: Record<PushStep["action"], string> = {
   create: "New pages",
@@ -18,7 +23,7 @@ const order = Object.keys(labels) as PushStep["action"][];
 
 const countOf = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
-function Steps({ steps }: { steps: PushStep[] }) {
+function Steps({ steps, paths = false }: { steps: PushStep[]; paths?: boolean }) {
   return (
     <div className="steps">
       {order.map((action) => {
@@ -37,6 +42,7 @@ function Steps({ steps }: { steps: PushStep[] }) {
                   ) : (
                     <span>{step.title}</span>
                   )}
+                  {paths && <small translate="no">{step.path}</small>}
                   {step.detail && <small>{action === "blocked" ? step.detail : "Under " + step.detail}</small>}
                   {step.notes.map((note) => (
                     <small key={note}>{note}</small>
@@ -75,21 +81,38 @@ function LeftOutDocs({ docs }: { docs: LeftOut[] }) {
 }
 
 interface PushProps {
+  workspace: ReturnType<typeof useWorkspace>;
+  mode: "push" | "bulk" | "added";
+  initialFolder: string;
   close: () => void;
   /** `isAnother` when the site that is missing is not the only one. */
   connect: (isAnother: boolean) => void;
 }
 /** Shows the exact changes, and applies those and nothing else. */
-export function PushDialog({ close, connect }: PushProps) {
+export function PushDialog({ workspace, mode, initialFolder, close, connect }: PushProps) {
+  const bulk = mode === "bulk";
+  const scoped = mode !== "push";
   const sites = useSites();
+  const { mirror, docs, state } = workspace;
+  const [folder, setFolder] = useState(scoped ? initialFolder : "");
   const [plan, setPlan] = useState<PushPlan>();
   const [result, setResult] = useState<PushResult>();
-  const [progress, setProgress] = useState("Comparing with Confluence…");
+  const [progress, setProgress] = useState(bulk ? "" : "Comparing with Confluence…");
+  const [preparing, setPreparing] = useState<SyncProgress>();
+  const [sending, setSending] = useState(false);
+  const dismissed = useRef(false);
   const [error, setError] = useState<{ text: string; code?: string }>();
   const [spaces, setSpaces] = useState<{ id: string; name: string }[]>();
   const [spaceId, setSpaceId] = useState("");
 
   const { site } = sites;
+  const dismiss = () => {
+    dismissed.current = true;
+    close();
+  };
+  const scope = folder || mirror?.folder;
+  const save = () => saveEverything(state?.root ?? "", (path) =>
+    !scope || path.startsWith(scope + "/") || (!!folder && path === folder + ".md"));
   async function attempt(work: () => Promise<void>, label: string) {
     setProgress(label);
     setError(undefined);
@@ -102,16 +125,21 @@ export function PushDialog({ close, connect }: PushProps) {
       if (code === "needs-site") sites.reload();
     } finally {
       setProgress("");
+      setPreparing(undefined);
+      setSending(false);
     }
   }
   const load = (space = spaceId) =>
     attempt(async () => {
       setPlan(undefined);
-      setPlan(await confluence.pushPlan(space, site));
+      if (mode === "added" && !folder) throw new Error("The document moved. Open it again to review its changes.");
+      await save();
+      if (dismissed.current) return;
+      setPlan(scoped ? await confluence.bulkPlan(folder || null) : await confluence.pushPlan(space, site));
     }, "Comparing with Confluence…");
   // Another site means another plan, and its spaces have nothing to do with those of the first.
   useEffect(() => {
-    if (!sites.isLoaded) return;
+    if (bulk || !sites.isLoaded) return;
     setPlan(undefined);
     setSpaces(undefined);
     setSpaceId("");
@@ -119,28 +147,44 @@ export function PushDialog({ close, connect }: PushProps) {
     else void load("");
   }, [sites.isLoaded, sites.isOpen, site]);
   useEffect(() => {
-    if (!sites.error) return;
+    if (bulk || !sites.error) return;
     setProgress("");
     setError({ text: sites.error });
   }, [sites.error]);
 
   function push(plan: PushPlan) {
     return attempt(async () => {
+      await save();
+      if (dismissed.current) return;
       const pictures: Record<string, Record<number, string>> = {};
-      for (const { action, path } of plan.steps) {
-        if (action !== "create" && action !== "update") continue;
-        pictures[path] = (await preparePictures((await api.doc(path)).assets, path)).pictures;
+      const pages = plan.steps.filter(({ action }) => action === "create" || action === "update");
+      for (const [completed, { path }] of pages.entries()) {
+        setPreparing({ phase: "pictures", completed, total: pages.length, path });
+        const { assets } = await api.doc(path);
+        if (dismissed.current) return;
+        pictures[path] = (await preparePictures(assets, path)).pictures;
+        if (dismissed.current) return;
       }
+      setSending(true);
+      setPreparing(undefined);
       setProgress("Updating Confluence…");
-      setResult(await confluence.push(plan, pictures, spaceId));
+      setResult(scoped ? await confluence.bulkSync(folder || null, plan.approval, pictures) : await confluence.push(plan, pictures, spaceId));
     }, "Preparing pictures…");
   }
 
   const ready = plan?.steps.filter((step) => step.action !== "blocked") ?? [];
+  const blocked = plan?.steps.filter((step) => step.action === "blocked") ?? [];
   const deletes = ready.filter((step) => step.action === "delete").length;
+  const current = preparing ?? workspace.progress;
+  const pick = (path: string) => {
+    setFolder(path);
+    setPlan(undefined);
+    setError(undefined);
+  };
   return (
-    <Dialog title="Push to Confluence" close={() => progress !== "Updating Confluence…" && close()}>
-      {sites.several && !sites.isFixed && !result && <SiteField sites={sites.sites} site={site} pick={sites.pick} disabled={!!progress} />}
+    <Dialog title={bulk ? "Bulk sync" : mode === "added" ? "Review added documents" : "Push to Confluence"} locked={sending || (scoped && !plan && !!progress)} close={dismiss}>
+      {bulk && mirror && !result && <BulkScope mirror={mirror} docs={docs} folder={folder} pick={pick} busy={!!progress} />}
+      {!bulk && sites.several && !sites.isFixed && !result && <SiteField sites={sites.sites} site={site} pick={sites.pick} disabled={!!progress} />}
       {result ? (
         <>
           <p role="status">
@@ -163,6 +207,7 @@ export function PushDialog({ close, connect }: PushProps) {
               </ul>
             </div>
           )}
+          {blocked.length > 0 && <Steps steps={blocked} paths={scoped} />}
           {result.failed && (
             <p role="alert">
               Stopped at “{result.failed.title}”: {result.failed.reason} Nothing after it was changed.
@@ -172,7 +217,7 @@ export function PushDialog({ close, connect }: PushProps) {
       ) : (
         plan && (
           <>
-            {plan.steps.length ? <Steps steps={plan.steps} /> : <p>Confluence already matches this folder.</p>}
+            {plan.steps.length ? <Steps steps={plan.steps} paths={scoped} /> : <p role="status">{scoped ? "Up to date. Nothing to send." : "Confluence already matches this folder."}</p>}
             <LeftOutDocs docs={plan.leftOut} />
           </>
         )
@@ -196,7 +241,7 @@ export function PushDialog({ close, connect }: PushProps) {
           </select>
         </label>
       )}
-      {progress && <p role="status">{progress}</p>}
+      {progress && (current ? <Progress value={current} /> : <p role="status">{progress}</p>)}
       {error && <p role="alert">{error.text}</p>}
       {sites.several && plan && !result && ready.length > 0 && (
         <p className="on-site">
@@ -209,17 +254,20 @@ export function PushDialog({ close, connect }: PushProps) {
           <button
             onClick={() => {
               setResult(undefined);
-              if (sites.error) sites.reload();
+              if (!bulk && sites.error) sites.reload();
               else void load();
             }}
           >
             Check again
           </button>
         )}
-        <button disabled={!!progress} onClick={close}>
-          {result ? "Done" : "Cancel"}
+        <button disabled={sending || (!!progress && !plan)} onClick={dismiss}>
+          {result || (bulk && plan && !ready.length) ? "Done" : "Cancel"}
         </button>
-        {plan && !result && ready.length > 0 && (
+        {bulk && !plan && !error && !result && (
+          <button className="primary" disabled={!!progress || !mirror?.isSynced} onClick={() => load()}>Check for changes</button>
+        )}
+        {plan && !result && !error && ready.length > 0 && (
           <button className={deletes ? "danger" : "primary"} disabled={!!progress} onClick={() => push(plan)}>
             {deletes ? `Make ${countOf(ready.length, "change")}, delete ${deletes}` : `Make ${countOf(ready.length, "change")}`}
           </button>

@@ -109,6 +109,8 @@ const stepFields = {
   notes: array(string),
 };
 const steps = array(shape<PushStep>(stepFields));
+const pushPlan = shape<PushPlan>({ approval: string, site: string, steps, leftOut: array(shape<LeftOut>({ path: string, title: string, site: string })) });
+const pushResult = shape<PushResult>({ done: steps, failed: nullable(shape<PushStep & { reason: string }>({ ...stepFields, reason: string })) });
 const importedPage = shape<ImportedPage>({
   path: string,
   title: string,
@@ -151,14 +153,13 @@ export const confluence = {
   /** Null copies the connected person's own space. */
   import: (page: string | null, site?: string) => request("confluence/import", shape({ pages: array(importedPage) }), { page, site }),
   pushPlan: (spaceId: string, site?: string) =>
-    request("confluence/push" + query({ space: spaceId, site }), shape<PushPlan>({ approval: string, site: string, steps, leftOut: array(shape<LeftOut>({ path: string, title: string, site: string })) })),
+    request("confluence/push" + query({ space: spaceId, site }), pushPlan),
+  bulkPlan: (folder: string | null) => request("mirror/bulk/plan", pushPlan, { folder }),
+  bulkSync: (folder: string | null, approval: string, pictures: Record<string, Record<number, string>>) =>
+    request("mirror/bulk", pushResult, { folder, approval, pictures }),
   /** `approval` is the plan on screen. The server refuses to do anything else. */
   push: ({ approval, site }: PushPlan, pictures: Record<string, Record<number, string>>, spaceId: string) =>
-    request(
-      "confluence/push",
-      shape<PushResult>({ done: steps, failed: nullable(shape<PushStep & { reason: string }>({ ...stepFields, reason: string })) }),
-      { approval, pictures, spaceId, site },
-    ),
+    request("confluence/push", pushResult, { approval, pictures, spaceId, site }),
   /** `baseHash` is the version on screen, and `site` the one shown. The server refuses to publish anything else, or elsewhere. */
   publish: (
     { path, hash }: Pick<Doc, "path" | "hash">,

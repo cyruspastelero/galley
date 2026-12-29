@@ -181,6 +181,9 @@ main > [role="alert"] button {
   }
 }
 @container workspace (width < 640px) {
+  .replace-page {
+    display: none;
+  }
   header {
     flex-wrap: wrap;
     min-height: 60px;

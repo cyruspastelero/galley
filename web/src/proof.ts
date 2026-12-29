@@ -42,8 +42,9 @@ export class Proof {
   private revision = 0;
   private refreshPending = false;
   constructor(
-    private path: string,
-    private key: string,
+    readonly path: string,
+    private readonly key: string,
+    readonly root?: string,
   ) {
     try {
       this.baseline = readKeys(JSON.parse(localStorage.getItem(key) ?? "null"));
@@ -196,6 +197,7 @@ export class Proof {
     this.patch({ saving: true, failure: undefined });
     try {
       const doc = await api.save(this.path, draft.text, draft.base);
+      if (doc.markdown !== draft.text) throw new Conflict(doc);
       const next = reconcile(this.state.draft ?? draft, draft.text, doc.hash);
       this.persist(next ?? undefined);
       this.show(doc, true);
@@ -229,8 +231,10 @@ export class Proof {
 
 const sessions = new Map<string, Proof>();
 /** Before docs move or are replaced. Typed text belongs to a path, so it must be in the file by then. */
-export async function saveEverything() {
+export async function saveEverything(root: string, included?: (path: string) => boolean) {
+  if (!root) throw new Error("Wait for the folder to open, then try again.");
   for (const session of sessions.values()) {
+    if (session.root !== root || (included && !included(session.path))) continue;
     const { draft, saving } = session.snapshot();
     if (!draft && !saving) continue;
     try {
@@ -242,7 +246,7 @@ export async function saveEverything() {
 }
 export function sessionFor(root: string, path: string) {
   const key = keyFor(root, path);
-  const session = sessions.get(key) ?? new Proof(path, key);
+  const session = sessions.get(key) ?? new Proof(path, key, root);
   sessions.set(key, session);
   return session;
 }
@@ -266,7 +270,7 @@ export function carry(root: string, moves: [from: string, to: string][]) {
     const isOpen = sessions.has(target) && !leaving.has(target);
     if (!isOpen) for (const [part, value] of memory) if (value !== null) store(target + part, value);
     if (!draft) continue;
-    const session = sessions.get(target) ?? new Proof(to, target);
+    const session = sessions.get(target) ?? new Proof(to, target, root);
     sessions.set(target, session);
     if (!session.snapshot().draft) session.adopt(draft);
   }

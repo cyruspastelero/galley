@@ -32,6 +32,7 @@ export interface Mirror {
   order: string[];
   /** Folder path to its title in Confluence. */
   folders: Record<string, string>;
+  folderIds?: Record<string, string>;
   /** Which page each doc is. */
   pageIds: Record<string, string>;
   changes: MirrorChange[];
@@ -54,6 +55,7 @@ const mirror = shape<Mirror>({
   errorCode: nullable(string),
   order: array(string),
   folders: titles,
+  folderIds: (value): value is Mirror["folderIds"] => value === undefined || titles(value),
   pageIds: titles,
   changes: array(shape<MirrorChange>({ path: string, title: string, kind: oneOf("new", "edited", "moved", "deleted") })),
   conflicts: array(shape<MirrorConflict>({ path: string, title: string, reason: string, isMoved: boolean })),
@@ -68,7 +70,7 @@ export const mirrorApi = {
   sync: () => request("mirror/sync", answer, {}),
   setSynced: (isSynced: boolean) => request("mirror/synced", answer, { isSynced }),
   /** Moves a doc from My docs into the mirror. Without `under` it goes to the top of the space. */
-  add: (path: string, under: string | null) => request("mirror/add", moved, { path, under }),
+  add: (path: string, under: string | null, underId?: string) => request("mirror/add", moved, { path, under, underId }),
   copy: (path: string) => request("mirror/copy", shape({ path: string, leftOut: number }), { path }),
   resolve: (path: string) => request("mirror/resolve", answer, { path }),
 };

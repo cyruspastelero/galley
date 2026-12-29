@@ -72,7 +72,8 @@ export default function Editor({ value, onChange, cursor }: Props) {
     if (value !== view.state.doc.toString()) {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
-        annotations: Transaction.remote.of(true),
+        // Undo must never turn another writer's update into a local edit and autosave over it.
+        annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
       });
     }
   }, [value]);

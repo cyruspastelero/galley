@@ -28,7 +28,7 @@ export function findOpen(opened: string, before: Known, docs: DocSummary[], mirr
 
   let path = moved.find(([from]) => from === opened)?.[1] ?? opened;
   let state: Whereabouts["state"] = "here";
-  if (path === opened && opened && !exists(opened)) {
+  if (path === opened && opened && !opened.endsWith("/") && !exists(opened)) {
     if (isRunning) state = "waiting";
     else if (mirror && isCopied && !before.isCopied) {
       // The first copy takes in docs that were pages already.

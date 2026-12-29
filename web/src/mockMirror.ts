@@ -61,6 +61,7 @@ function start({ write }: Desk) {
     errorCode: null,
     order: pages.map(([path]) => path),
     folders: { [top + "/Projects"]: "Projects 2026", [top + "/Archive"]: "Old plans" },
+    folderIds: { [top + "/Projects"]: "600", [top + "/Archive"]: "601" },
     conflicts: [],
   };
 }
@@ -126,9 +127,10 @@ export function mirrorPage(path: string, files: Map<string, Doc>) {
   return { page: index >= 0 ? page : null, suggestedParent: null };
 }
 
-export function mirrorPlan(files: Map<string, Doc>) {
+export function mirrorPlan(files: Map<string, Doc>, folder?: string | null) {
   const actions = { new: "create", edited: "update", moved: "move", deleted: "delete" } as const;
-  const steps = changes(files).map(({ path, title, kind }) => ({
+  const selected = changes(files).filter(({ path }) => !folder || path === folder + ".md" || path.startsWith(folder + "/"));
+  const steps = selected.map(({ path, title, kind }) => ({
     action: actions[kind],
     path,
     title,
@@ -136,11 +138,11 @@ export function mirrorPlan(files: Map<string, Doc>) {
     detail: "",
     notes: [],
   }));
-  return { approval: "mirror-" + steps.map(({ path }) => path).join(), steps };
+  return { approval: "mirror-" + (folder ?? "") + steps.map(({ path }) => path).join(), steps };
 }
 
-export function mirrorPush(approval: unknown, desk: Desk, response: ServerResponse) {
-  const plan = mirrorPlan(desk.files);
+export function mirrorPush(approval: unknown, desk: Desk, response: ServerResponse, folder?: string | null) {
+  const plan = mirrorPlan(desk.files, folder);
   if (approval !== plan.approval) {
     response.statusCode = 409;
     return { code: "plan-changed", error: "Something changed. Check the changes again." };
@@ -153,6 +155,7 @@ export function mirrorPush(approval: unknown, desk: Desk, response: ServerRespon
     }
     synced.set(path, file.hash);
     if (!mirror!.order.includes(path)) mirror!.order.push(path);
+    if (!ids.has(path)) ids.set(path, String(500 + mirror!.order.indexOf(path)));
   }
   desk.changed();
   return { done: plan.steps, failed: null };
@@ -185,6 +188,12 @@ export function mockMirror(
     mirror.lastSyncedAt = new Date().toISOString();
     mirror.error = null;
     mirror.errorCode = null;
+  }
+  if (action === "mirror/bulk" || action === "mirror/bulk/plan") {
+    const { folder } = data;
+    if (folder !== null && (typeof folder !== "string" || !isMirrored(folder))) return refuse(400, "invalid", "Choose a folder in your personal space.");
+    if (action === "mirror/bulk") return mirrorPush(data.approval, desk, response, folder);
+    return { ...mirrorPlan(desk.files, folder), site, leftOut: [] };
   }
   if (action === "mirror/copy" || action === "mirror/add") {
     if (!file) return;

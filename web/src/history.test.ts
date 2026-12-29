@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://localhost/?mock"}
 import { afterEach, expect, vi } from "vitest";
+import { buildDoc } from "../../src/core/document";
 import { edit } from "./mock";
 import { sessionFor } from "./proof";
 import { button, Events, path, test, transport, waitFor } from "./testDesk";
@@ -111,6 +112,24 @@ test("an edited block shows its old text right above the new one", () => {
   expect(told("abc", "axc")).toBe("a -b +x c");
   expect(told("abc", "bc")).toBe("-a b c");
   expect(told("aab", "ab")).toBe("a -a b");
+  expect(told("abcde", "acdbe")).toBe("a -b c d +b e");
   expect(told("abc", "")).toBe("-a -b -c");
   expect(compare(null, blocks("ab")).map(({ kind }) => kind)).toEqual(["same", "same"]);
+});
+
+test("marks both ends of a changed reference without marking unrelated text or unused definitions", () => {
+  const doc = (url: string, unused: string) => buildDoc("plan.md", `Keep.\n\n[Docs][d]\n\n[d]: ${url}\n[u]: ${unused}`, "").blocks;
+  const old = doc("https://example.org/old", "old.md");
+  const current = doc("https://example.org/new", "new.md");
+  expect(compare(old, current).map(({ kind }) => kind)).toEqual(["same", "removed", "new"]);
+  expect(compare(old, doc("https://example.org/old", "new.md")).every(({ kind }) => kind === "same")).toBe(true);
+});
+
+test("shows the previous and current destinations when a reference changes", async () => {
+  await write(() => "# Review\n\n[Docs][d]\n\n[d]: https://example.org/old");
+  await write((text) => text.replace("/old", "/new"));
+  await open();
+  expect(rows(".removed")).toHaveLength(1);
+  expect(rows(".removed")[0]).toContain("https://example.org/old");
+  expect(rows(".block:has(.marked)")[0]).toContain("https://example.org/new");
 });

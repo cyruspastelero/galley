@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { CloudDownload, ExternalLink, Plus, RefreshCw } from "lucide-react";
+import { CloudDownload, ExternalLink, FolderSync, Plus, RefreshCw } from "lucide-react";
 import { ago, viewNames, type Mirror, type View } from "./mirror";
 import { link } from "./model";
 import { SiteField, useSites } from "./Sites";
+import { Progress } from "./SyncProgress";
 import type { Views } from "./useViews";
 
 const order: View[] = ["confluence", "mine"];
@@ -148,11 +149,18 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
         />
         <Status mirror={mirror} running={views.running} />
         {mirror.isSynced && (
-          <button aria-label="Sync now" title="Sync now" aria-disabled={views.running} onClick={views.sync}>
+          <button aria-label="Sync now" title="Sync now" aria-disabled={views.running} disabled={views.running} onClick={views.sync}>
             <RefreshCw />
           </button>
         )}
       </div>
+      {views.progress && <Progress value={views.progress} />}
+      {mirror.isSynced && (
+        <button className="secondary bulk-sync" disabled={views.running} onClick={() => views.bulk()}>
+          <FolderSync />
+          Bulk sync
+        </button>
+      )}
       <Failure views={views} mirror={mirror} />
       {count > 0 && (
         <div className="row pending">
@@ -183,7 +191,7 @@ export function SpaceSetup({ views }: { views: Views }) {
         <CloudDownload />
         Copy my personal space
       </button>
-      <p role="status">{views.starting && "Copying your pages…"}</p>
+      {views.progress ? <Progress value={views.progress} /> : <p role="status">{views.starting && "Copying your pages…"}</p>}
     </div>
   );
 }

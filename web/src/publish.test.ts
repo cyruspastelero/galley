@@ -89,7 +89,7 @@ test("an edited page requires a second explicit click before overwrite", async (
   button("Update page").click();
   const update = await waitFor(() => panelButton("Update page"));
   update.click();
-  const replace = await waitFor(() => panelButton("Replace it with this version"));
+  const replace = await waitFor(() => panelButton("Update with this version"));
   expect(attempts).toEqual([undefined]);
   expect(document.querySelector(".publish a")?.textContent).toContain("Open the page");
   replace.click();
@@ -115,11 +115,11 @@ test("a page that already exists is updated only after a second click, in the sp
   await waitFor(() => panelButton("Create page"));
   await waitFor(() => expect(panelButton("Create page").disabled).toBe(false));
   panelButton("Create page").click();
-  await waitFor(() => panelButton("Replace it with this version"));
+  await waitFor(() => panelButton("Update with this version"));
   panelButton("Go back").click();
   await waitFor(() => expect(document.querySelector(".publish [role=alert]")).toBeNull());
   panelButton("Create page").click();
-  (await waitFor(() => panelButton("Replace it with this version"))).click();
+  (await waitFor(() => panelButton("Update with this version"))).click();
   await waitFor(() => expect(document.querySelector(".publish [role=status]")?.textContent).toMatch(/Page (created|updated)/));
   expect(sent.map((data) => data.overwrite)).toEqual([undefined, undefined, "9@3"]);
   expect(sent[2]?.spaceId).toBe(sent[0]?.spaceId);

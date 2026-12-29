@@ -1,0 +1,85 @@
+dialog.add-to-space {
+  width: min(560px, 94vw);
+  max-height: 94dvh;
+}
+.add-to-space p {
+  margin: 0;
+}
+.choose-parent {
+  min-width: 0;
+  padding: 0;
+  margin: 16px 0 12px;
+  border: none;
+}
+.choose-parent legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.choose-parent .search {
+  padding-right: 4px;
+}
+.choose-parent [role="group"] {
+  display: flex;
+  gap: 4px;
+  margin-block: 8px;
+}
+.choose-parent [aria-pressed="true"] {
+  background: var(--selected);
+}
+.choose-parent [role="listbox"] {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  height: clamp(112px, 32dvh, 300px);
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.choose-parent [role="option"] {
+  display: flex;
+  width: 100%;
+  padding: 8px 12px;
+  justify-content: start;
+  text-align: left;
+  gap: 12px;
+}
+.choose-parent [role="option"] span {
+  min-width: 0;
+  flex: 1;
+}
+.choose-parent [role="option"] small {
+  display: block;
+  font-weight: 400;
+}
+.choose-parent [role="listbox"] p {
+  padding: 12px;
+  color: var(--muted);
+}
+.choose-parent:has(input:focus-visible) [data-active="true"] {
+  background: var(--hover);
+}
+.choose-parent [role="option"][aria-selected="true"] {
+  background: var(--selected);
+}
+.add-to-space output {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.add-to-space output strong {
+  color: var(--ink);
+}
+.add-to-space .actions {
+  margin-top: 16px;
+}
+@media (max-width: 520px), (max-height: 640px) {
+  .add-to-space > div {
+    padding: 12px 16px 16px;
+  }
+  .choose-parent {
+    margin-block: 12px;
+  }
+  .choose-parent [role="listbox"] {
+    height: clamp(112px, 28dvh, 220px);
+  }
+}

@@ -124,7 +124,8 @@ test("adding a doc asks for the page above it, moves it and shows the plan befor
   await waitFor(() => expect(location.hash).toBe("#/confluence/Overview/Weekly%20notes/search.md"));
   await waitFor(() => button("Make 1 change"));
   expect(sent.mock.calls).toEqual([
-    ["/__mock/mirror/add", { path: "Plans/search.md", under: "confluence/Overview/Weekly notes.md" }],
+    ["/__mock/mirror/add", { path: "Plans/search.md", under: "confluence/Overview/Weekly notes.md", underId: "501" }],
+    ["/__mock/mirror/bulk/plan", { folder: "confluence/Overview/Weekly notes/search" }],
   ]);
   expect(selected()).toBe("Confluence");
   vi.stubGlobal("fetch", transport);
@@ -237,6 +238,8 @@ test("text that is still being typed is saved before the doc moves", async () =>
   button("Add to Confluence").click();
   await waitFor(() => button("Add and review"));
   editor.dispatch({ changes: { from: editor.state.doc.length, insert: "\n\nTyped just now." } });
+  document.querySelector<HTMLElement>('dialog [role="option"]')!.click();
+  await waitFor(() => expect(button("Add and review").disabled).toBe(false));
   button("Add and review").click();
   await waitFor(() => expect(location.hash).toBe("#/confluence/migration.md"));
   await waitFor(() => expect(text("article")).toContain("Typed just now."));

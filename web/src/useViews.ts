@@ -5,7 +5,7 @@ import { message } from "./model";
 import { saveEverything } from "./proof";
 import type { useWorkspace } from "./workspace";
 
-export type MirrorModal = "add" | "connect" | "resolve";
+export type MirrorModal = "add" | "connect" | "resolve" | "bulk";
 interface Tools {
   notify: (text: string) => void;
   show: (modal: MirrorModal | undefined) => void;
@@ -43,6 +43,7 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
   const [progress, setProgress] = useState<"" | "start" | "sync" | "off" | "copy">("");
   const [failure, setFailure] = useState<Failure>();
   const [target, setTarget] = useState<MirrorConflict>();
+  const [bulkFolder, selectFolder] = useState("");
   const connected = useRef<{ next: () => void; isAnother: boolean }>(undefined);
   const lastSyncedAt = mirror?.lastSyncedAt ?? null;
 
@@ -57,7 +58,7 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     setProgress(kind);
     setFailure(undefined);
     try {
-      if (kind !== "off") await saveEverything();
+      if (kind !== "off") await saveEverything(workspace.state?.root ?? "");
       await work();
     } catch (reason) {
       const code = reason instanceof RequestError ? reason.code : undefined;
@@ -83,7 +84,8 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     place: viewOf(path, mirror),
     docs,
     starting: progress === "start",
-    running: progress === "start" || progress === "sync" || !!mirror?.isRunning,
+    progress: workspace.progress,
+    running: progress === "start" || progress === "sync" || !!mirror?.isRunning || !!workspace.progress,
     busy: !!progress,
     failure: failure?.after === lastSyncedAt ? failure : undefined,
     target,
@@ -94,6 +96,11 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     },
     start,
     sync,
+    bulkFolder,
+    bulk: (folder = "") => {
+      selectFolder(folder);
+      show("bulk");
+    },
     toggle: () => {
       if (!mirror) return;
       const next = !mirror.isSynced;
@@ -112,14 +119,17 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
       show("resolve");
     },
     resolve: async (conflict: MirrorConflict) => {
-      await saveEverything();
+      await saveEverything(workspace.state?.root ?? "");
       await mirrorApi.resolve(conflict.path);
       await workspace.refresh();
     },
-    add: async (under: string | null) => {
-      await saveEverything();
-      const added = await mirrorApi.add(path, under);
-      if (mirror?.isSynced) review();
+    add: async (under: string | null, underId?: string) => {
+      await saveEverything(workspace.state?.root ?? "");
+      const added = await mirrorApi.add(path, under, underId);
+      if (mirror?.isSynced) {
+        selectFolder(added.path.replace(/\.md$/i, ""));
+        review();
+      }
       workspace.complete(added.path);
     },
     copy: () =>

@@ -4,15 +4,16 @@ import { CloudDownload, Copy, Plus } from "lucide-react";
 import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
 import { rememberKey } from "./access";
 import type { State } from "./api";
-import { Library } from "./Library";
+import { DesktopLibrary, Library } from "./Library";
 import { placeOf, trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
 import { useOutput } from "./output";
 import { Reader } from "./Reader";
+import { FolderView } from "./References";
 import { ImportDialog, PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
-import { folderOf, link } from "./model";
+import { folderOf, link, localLink } from "./model";
 import { carry, sessionFor, useProof } from "./proof";
 import { HistoryDialog } from "./HistoryDialog";
 import { ReplaceDialog, ReplaceNotices } from "./ReplaceDialog";
@@ -34,7 +35,8 @@ import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type Modal = Operation | MirrorModal | "import" | "push" | "replace" | "history" | "commands" | "help" | "drawer";
+type SyncModal = "import" | "push" | "bulk" | "added";
+type Modal = Operation | MirrorModal | SyncModal | "replace" | "history" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
 
@@ -64,7 +66,7 @@ function useDesk() {
   const workspace = useWorkspace();
   const { state, path, revision } = workspace;
   const root = state?.root ?? "";
-  const session = useProof(root, path, revision);
+  const session = useProof(root, path.endsWith("/") ? "" : path, revision);
   const review = useReview(session);
   const output = useOutput(session, root, path);
   const [modal, show] = useState<Modal>();
@@ -80,7 +82,7 @@ function useDesk() {
     reveal,
     isLibraryOpen: visible || modal === "drawer",
     review: () => {
-      next.current = "push";
+      next.current = "added";
     },
   });
 
@@ -89,7 +91,7 @@ function useDesk() {
   // what happened. A layout effect, so it cannot close a dialog that was opened right after.
   useLayoutEffect(() => {
     const planned = next.current;
-    show((open) => planned ?? (open === "new" || open === "import" || open === "push" ? open : undefined));
+    show((open) => planned ?? (open === "new" || open === "import" || open === "push" || open === "bulk" || open === "added" ? open : undefined));
     next.current = undefined;
   }, [session.proof]);
   useLayoutEffect(() => {
@@ -119,6 +121,7 @@ function useDesk() {
     create: () => show("new"),
     bring: () => show("import"),
     push: () => show("push"),
+    copyLink: state?.workspace ? () => output.copyPlain(localLink(state.workspace!, path), "Local link copied") : undefined,
     help: () => show("help"),
     commands: () => show("commands"),
   };
@@ -152,6 +155,7 @@ function paletteActions(desk: Desk) {
       { label: cursor ? "Read" : "Edit", run: toggleEdit },
       { label: "Copy for Confluence", run: copyPrimary },
       { label: "Copy file path", run: file },
+      ...(desk.copyLink ? [{ label: "Copy local link", run: desk.copyLink }] : []),
       { label: "History", run: () => show("history") },
     );
   if (doc && !dirty)
@@ -215,6 +219,7 @@ function Surface({ desk }: { desk: Desk }) {
     carry(state.root, [[path, movedTo]]);
     return sessionFor(state.root, movedTo);
   }
+  if (path.endsWith("/") && state) return <FolderView path={path} views={desk.views} />;
   const sentence = "Write the document as a Markdown file in " + state?.root + " so I can review it in Galley.";
   return (
     <>
@@ -264,7 +269,7 @@ function SaveAlerts({ desk }: { desk: Desk }) {
   return (
     <>
       {" "}
-      {offline && <div role="alert">Can’t reach your docs. Start Galley if it stopped, or open the link it shows in the terminal. Reconnecting…</div>}
+      {offline && <div role="alert">Can’t reach your docs. If Galley stopped, start it again. In a new browser, open the private file shown in Galley’s terminal. Reconnecting…</div>}
       {problem && (
         <div role="alert">
           {problem} <button onClick={dismiss}>Dismiss</button>
@@ -319,6 +324,7 @@ function Header({ desk }: { desk: Desk }) {
       copyHere={desk.views.place === "confluence" ? desk.views.copy : undefined}
       page={desk.page.info?.page}
       replace={desk.replacing.start}
+      copyLink={desk.copyLink}
       path={doc ? path : ""}
       show={visible ? undefined : toggleLibrary}
       count={marks.length}
@@ -339,7 +345,7 @@ function Header({ desk }: { desk: Desk }) {
   );
 }
 
-function SyncDialog({ desk, modal }: { desk: Desk; modal: "import" | "push" }) {
+function SyncDialog({ desk, modal }: { desk: Desk; modal: SyncModal }) {
   const { views, workspace } = desk;
   const close = () => {
     desk.close();
@@ -348,7 +354,7 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: "import" | "push" }) {
   };
   const connect = (isAnother: boolean) => views.connectThen(() => desk.show(modal), isAnother);
   if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} />;
-  return <PushDialog close={close} connect={connect} />;
+  return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close} connect={connect} />;
 }
 
 function NewDialog({ desk, state, complete }: { desk: Desk; state: State; complete: (path: string) => void }) {
@@ -400,7 +406,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
           }}
         />
       )}
-      {(modal === "import" || modal === "push") && <SyncDialog desk={desk} modal={modal} />}
+      {(modal === "import" || modal === "push" || modal === "bulk" || modal === "added") && <SyncDialog desk={desk} modal={modal} />}
       {modal === "replace" && desk.replacing.job && (
         <ReplaceDialog job={desk.replacing.job} connect={desk.replacing.connect} titleOf={desk.replacing.titleOf} close={close} />
       )}
@@ -438,7 +444,7 @@ function App() {
   );
   return (
     <div className="app">
-      {visible && library}
+      {visible && <DesktopLibrary>{library}</DesktopLibrary>}
       <main>
         <Header desk={desk} />
         <SaveAlerts desk={desk} />

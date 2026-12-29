@@ -47,6 +47,7 @@ export function mirrorActions(desk: Desk): Action[] {
   if (session.doc && place === "confluence" && !desk.dirty) actions.push({ label: "Copy to My docs", run: views.copy });
   if (!mirror.isSynced) return [...actions, { label: "Turn syncing on", run: views.toggle }, connect];
   actions.push({ label: "Sync now", run: views.sync });
+  if (view === "confluence") actions.push({ label: "Bulk sync", run: views.bulk });
   if (view === "confluence" && send.run !== push) actions.push({ label: "Review changes for Confluence", run: push });
   return [...actions, { label: "Turn syncing off", run: views.toggle }, connect];
 }

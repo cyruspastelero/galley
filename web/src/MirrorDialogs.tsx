@@ -1,36 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DocSummary } from "../../src/core/types";
+import { ChooseParent, parents } from "./ChooseParent";
 import { Picker, type Option } from "./Destination";
 import { Dialog } from "./Dialogs";
-import { childFolder, docsIn, inOrder, trashFor, type Mirror } from "./mirror";
+import { childFolder, trashFor, type Mirror } from "./mirror";
 import { message } from "./model";
 import { ConnectForm, useAccount, WantedSite } from "./Publish";
 import type { Views } from "./useViews";
 
-const top: Option = { id: "", label: "Top of the space" };
-
-/** Pages, then Confluence's folders, each with the names of what it is under. */
-function parents(mirror: Mirror, docs: DocSummary[]): Option[] {
-  const pages = inOrder(docsIn("confluence", docs, mirror), mirror.order);
-  const names = new Map(Object.entries(mirror.folders));
-  for (const page of pages) names.set(childFolder(page.path), page.title);
-  const above = (path: string) => {
-    const parts = childFolder(path).split("/");
-    const found = parts.slice(0, -1).map((_, index) => names.get(parts.slice(0, index + 1).join("/")));
-    return found.filter(Boolean).join(" / ");
-  };
-  const folder = (path: string) => ["Folder", above(path)].filter(Boolean).join(" · ");
-  return [
-    top,
-    ...pages.map(({ path, title }) => ({ id: path, label: title, detail: above(path) })),
-    ...Object.entries(mirror.folders).map(([path, title]) => ({ id: path, label: title, detail: folder(path) })),
-  ];
-}
-
 /** Takes the place of the folder field, because in Confluence pages go under pages. */
 export function ParentField({ mirror, docs, path }: { mirror: Mirror; docs: DocSummary[]; path: string }) {
   const options = parents(mirror, docs);
-  const [parent, setParent] = useState(options.find((option) => option.id === path) ?? top);
+  const [parent, setParent] = useState<Option>(options.find((option) => option.id === path.replace(/\/$/, "")) ?? options[0]!);
   return (
     <>
       <Picker name="parent" label="Under" options={options} selected={parent} select={setParent} />
@@ -41,23 +22,26 @@ export function ParentField({ mirror, docs, path }: { mirror: Mirror; docs: DocS
 
 function AddDialog({ views, doc, close }: { views: Views; doc: DocSummary; close: () => void }) {
   const mirror = views.mirror!;
-  const [parent, setParent] = useState(top);
+  const options = useMemo(() => parents(mirror, views.docs), [mirror, views.docs]);
+  const [choice, choose] = useState<typeof options[number]>();
+  const parent = options.find((item) => item.id === choice?.id && item.remoteId === choice.remoteId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const isIndex = /(^|\/)index\.md$/i.test(doc.path);
   const under = isIndex ? 0 : views.docs.filter((item) => item.path.startsWith(childFolder(doc.path) + "/")).length;
   async function submit() {
+    if (!parent || busy) return;
     setBusy(true);
     setError("");
     try {
-      await views.add(parent.id || null);
+      await views.add(parent.id || null, parent.remoteId);
     } catch (reason) {
       setError(message(reason));
       setBusy(false);
     }
   }
   return (
-    <Dialog title="Add to Confluence" close={() => !busy && close()}>
+    <Dialog title="Add to Confluence" kind="add-to-space" locked={busy} close={close}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -65,26 +49,25 @@ function AddDialog({ views, doc, close }: { views: Views; doc: DocSummary; close
         }}
       >
         <p>
-          <strong>{doc.title}</strong> moves from My docs to the Confluence view
-          {under > 0 && `, with the ${under === 1 ? "doc" : under + " docs"} under it`}.{" "}
-          {mirror.isSynced
-            ? "You see the changes first. Nothing is sent until you approve them."
-            : "Syncing is off, so nothing is sent for now."}
+          Move <strong>{doc.title}</strong> from My docs to <strong>{mirror.spaceName}</strong>
+          {under > 0 && `, including ${under === 1 ? "the doc" : under + " docs"} under it`}.
         </p>
-        <Picker
-          name="parent"
-          label="Under"
-          options={parents(mirror, views.docs)}
-          selected={parent}
-          select={setParent}
-        />
+        <ChooseParent options={options} selected={parent} select={choose} busy={busy} />
+        <output>
+          {parent ? (
+            <><span>{[mirror.spaceName, ...parent.above, parent.label].join(" / ")} / </span><strong>{doc.title}</strong></>
+          ) : choice ? "That location changed. Choose another folder or page." : "Select a location to see the full path."}
+        </output>
+        <small>
+          {mirror.isSynced ? "Review only what you move before sending it to Confluence." : "Syncing is off. This move stays on your computer for now."}
+        </small>
         {error && <p role="alert">{error}</p>}
         <div className="actions">
           <button type="button" disabled={busy} onClick={close}>
             Cancel
           </button>
-          <button className="primary" disabled={busy}>
-            {mirror.isSynced ? "Add and review" : "Add"}
+          <button className="primary" disabled={busy || !parent}>
+            {busy ? "Moving…" : mirror.isSynced ? "Add and review" : "Add"}
           </button>
         </div>
       </form>

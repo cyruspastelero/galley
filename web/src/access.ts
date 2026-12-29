@@ -2,7 +2,7 @@ import type { Asset, Doc } from "../../src/core/types";
 
 const STORED = "galley-key";
 
-// The link Galley prints ends in #key=…. Browsers keep that part to themselves, and this storage belongs to one port.
+// The private launcher ends in #key=…. Browsers keep that part to themselves, and this storage belongs to one port.
 export function rememberKey() {
   const key = /^#key=([\w-]+)$/.exec(location.hash)?.[1];
   if (!key) return;

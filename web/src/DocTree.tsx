@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, FileText, Folder, FolderOpen, PencilLine, TriangleAlert } from "lucide-react";
+import { ChevronRight, FileText, Folder, FolderOpen, Link2, PencilLine, TriangleAlert } from "lucide-react";
 import type { DocSummary } from "../../src/core/types";
 import { link } from "./model";
 import { unread } from "./proof";
@@ -10,6 +10,7 @@ interface TreeProps {
   root: string;
   path: string;
   select: (path: string) => void;
+  reference: (item: TreeItem) => void;
   marks?: Map<string, Mark>;
   /** While a space is being copied, nothing in it is news. */
   isQuiet?: boolean;
@@ -42,6 +43,14 @@ function PageLink({ doc, props }: { doc: DocSummary; props: TreeProps }) {
   );
 }
 
+function CopyButton({ item, props }: { item: TreeItem; props: TreeProps }) {
+  return (
+    <button className="copy-reference" title="Copy link or path" aria-label={"Copy link or path for " + item.title} onClick={() => props.reference(item)}>
+      <Link2 />
+    </button>
+  );
+}
+
 function Branch({ item, props }: { item: TreeItem; props: TreeProps }) {
   const [open, setOpen] = useState(true);
   const { page, folder, title, children } = item;
@@ -51,20 +60,23 @@ function Branch({ item, props }: { item: TreeItem; props: TreeProps }) {
   const toggle = () => setOpen(!open);
   return (
     <div>
-      {page ? (
-        <div className="folder-page">
-          <button onClick={toggle} aria-expanded={open} aria-label={(open ? "Collapse " : "Expand ") + title}>
+      <div className="tree-row" data-selected={props.path === folder || undefined}>
+        {page ? (
+          <div className="folder-page">
+            <button onClick={toggle} aria-expanded={open} aria-label={(open ? "Collapse " : "Expand ") + title}>
+              <ChevronRight />
+            </button>
+            <PageLink props={props} doc={page} />
+          </div>
+        ) : (
+          <button aria-expanded={open} onClick={toggle} title={title}>
             <ChevronRight />
+            {open ? <FolderOpen /> : <Folder />}
+            <span translate="no">{title}</span>
           </button>
-          <PageLink props={props} doc={page} />
-        </div>
-      ) : (
-        <button aria-expanded={open} onClick={toggle}>
-          <ChevronRight />
-          {open ? <FolderOpen /> : <Folder />}
-          <span translate="no">{title}</span>
-        </button>
-      )}
+        )}
+        <CopyButton item={item} props={props} />
+      </div>
       {open && (
         <div className="branch">
           <DocTree items={children} {...props} />
@@ -79,13 +91,17 @@ export function DocTree({ items, ...props }: TreeProps & { items: TreeItem[] }) 
     <>
       {items.map((item) => {
         if (item.children.length) return <Branch key={item.folder} item={item} props={props} />;
-        if (item.page) return <PageLink key={item.path} props={props} doc={item.page} />;
         return (
-          <p className="empty-folder" key={item.folder}>
-            <Folder />
-            <span>{item.title}</span>
-            <small>Empty</small>
-          </p>
+          <div className="tree-row" key={item.path} data-selected={props.path === item.folder || undefined}>
+            {item.page ? <PageLink props={props} doc={item.page} /> : (
+              <p className="empty-folder">
+                <Folder />
+                <span>{item.title}</span>
+                <small>Empty</small>
+              </p>
+            )}
+            <CopyButton item={item} props={props} />
+          </div>
         );
       })}
     </>

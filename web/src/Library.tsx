@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CloudDownload,
   CloudUpload,
@@ -16,8 +16,93 @@ import { docsIn, placeOf } from "./mirror";
 import { link, message } from "./model";
 import { isCopyNoted } from "./proof";
 import { SpaceHeader, SpaceSetup, ViewTabs } from "./Space";
-import { tree } from "./tree";
+import { tree, type TreeItem } from "./tree";
+import { ReferenceDialog } from "./References";
 import type { Views } from "./useViews";
+
+const WIDTH_KEY = "galley-library-width";
+const DEFAULT_WIDTH = 264;
+const NARROWEST = 240;
+const WIDEST = 640;
+const available = () => Math.max(NARROWEST, Math.min(WIDEST, Math.floor(window.innerWidth / 2)));
+
+function savedWidth() {
+  try {
+    const width = Number(localStorage.getItem(WIDTH_KEY));
+    if (Number.isInteger(width) && width >= NARROWEST && width <= WIDEST) return width;
+  } catch {
+    // A browser with storage disabled can still resize the library.
+  }
+  return DEFAULT_WIDTH;
+}
+
+/** Only the desktop library takes space from the reader. The drawer keeps its own size. */
+export function DesktopLibrary({ children }: { children: ReactNode }) {
+  const [preferred, remember] = useState(savedWidth);
+  const [maximum, setMaximum] = useState(available);
+  const [dragged, drag] = useState<number>();
+  const pointer = useRef<{ id: number; offset: number }>(undefined);
+  const clamp = (size: number) => Math.max(NARROWEST, Math.min(maximum, Math.round(size)));
+  const width = clamp(dragged ?? preferred);
+  useEffect(() => {
+    const measure = () => setMaximum(available());
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  function choose(size: number) {
+    const next = clamp(size);
+    remember(next);
+    try {
+      localStorage.setItem(WIDTH_KEY, String(next));
+    } catch {
+      // Keep the chosen width while this library is open.
+    }
+  }
+  function stop() {
+    pointer.current = undefined;
+    drag(undefined);
+  }
+  return (
+    <div className="desktop-library" style={{ width }}>
+      {children}
+      <div
+        className="library-divider"
+        role="separator"
+        aria-label="Resize library"
+        aria-orientation="vertical"
+        aria-controls="library-view"
+        aria-valuemin={NARROWEST}
+        aria-valuemax={maximum}
+        aria-valuenow={width}
+        aria-valuetext={width + " pixels"}
+        title="Drag or use the arrow keys to resize. Double-click to reset."
+        tabIndex={0}
+        onDoubleClick={() => choose(DEFAULT_WIDTH)}
+        onKeyDown={(event) => {
+          const keys: Record<string, number> = { ArrowLeft: width - 16, ArrowRight: width + 16, Home: NARROWEST, End: maximum };
+          if (!Object.hasOwn(keys, event.key)) return;
+          event.preventDefault();
+          choose(keys[event.key]!);
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || pointer.current) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          pointer.current = { id: event.pointerId, offset: event.clientX - width };
+        }}
+        onPointerMove={(event) => {
+          if (pointer.current?.id === event.pointerId) drag(event.clientX - pointer.current.offset);
+        }}
+        onPointerUp={(event) => {
+          if (pointer.current?.id !== event.pointerId) return;
+          choose(event.clientX - pointer.current.offset);
+          stop();
+        }}
+        onLostPointerCapture={stop}
+        onPointerCancel={stop}
+      />
+    </div>
+  );
+}
 
 interface Props {
   state?: State;
@@ -72,7 +157,12 @@ function Results({ query, select, views }: Pick<Props, "select" | "views"> & { q
   );
 }
 
-function SpaceView({ props }: { props: Props }) {
+interface TreeView {
+  props: Props;
+  reference: (item: TreeItem) => void;
+}
+
+function SpaceView({ props, reference }: TreeView) {
   const { views, path, select, state } = props;
   const { mirror, docs } = views;
   if (!mirror) return <SpaceSetup views={views} />;
@@ -83,13 +173,13 @@ function SpaceView({ props }: { props: Props }) {
     <>
       <SpaceHeader views={views} review={props.push} create={props.create} />
       <nav aria-label="Documents">
-        <DocTree items={items} root={state?.root ?? ""} path={path} select={select} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
+        <DocTree items={items} root={state?.root ?? ""} path={path} select={select} reference={reference} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
       </nav>
     </>
   );
 }
 
-function OwnView({ props }: { props: Props }) {
+function OwnView({ props, reference }: TreeView) {
   const { views, path, select, state } = props;
   const { mirror } = views;
   const docs = docsIn("mine", views.docs, mirror);
@@ -113,7 +203,7 @@ function OwnView({ props }: { props: Props }) {
       </div>
       <nav aria-label="Documents">
         {mirror && !docs.length && <p>Docs you make here stay on this computer.</p>}
-        <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} select={select} />
+        <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} select={select} reference={reference} />
       </nav>
     </>
   );
@@ -121,6 +211,7 @@ function OwnView({ props }: { props: Props }) {
 
 export function Library(props: Props) {
   const [query, setQuery] = useState("");
+  const [target, reference] = useState<TreeItem>();
   return (
     <aside className="library">
       <div className="brand row">
@@ -155,11 +246,12 @@ export function Library(props: Props) {
             <Results key={query} query={query.trim()} views={props.views} select={props.select} />
           </nav>
         ) : props.views.view === "confluence" ? (
-          <SpaceView props={props} />
+          <SpaceView props={props} reference={reference} />
         ) : (
-          <OwnView props={props} />
+          <OwnView props={props} reference={reference} />
         )}
       </div>
+      {props.state && target && <ReferenceDialog state={props.state} item={target} views={props.views} close={() => reference(undefined)} />}
       <footer className="row">
         <button onClick={props.help}>
           <Keyboard />

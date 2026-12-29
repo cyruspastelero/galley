@@ -9,11 +9,13 @@ export function Dialog({
   children,
   close,
   kind = "",
+  locked = false,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   kind?: string;
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -29,17 +31,17 @@ export function Dialog({
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        if (!locked) close();
       }}
       onClick={(event) => {
-        if (event.target === ref.current) close();
+        if (!locked && event.target === ref.current) close();
       }}
     >
       <div>
         {kind !== "drawer" && (
           <div className="row">
             <h2>{title}</h2>
-            <button onClick={close} aria-label="Close">
+            <button disabled={locked} onClick={close} aria-label="Close">
               <X />
             </button>
           </div>

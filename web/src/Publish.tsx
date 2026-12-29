@@ -311,7 +311,7 @@ function PublishActions(props: ActionsProps) {
                 Go back
               </button>
               <button className="quiet-danger" onClick={() => publish(edited.destination, edited.approval)}>
-                {edited.losesContent ? "Publish without these parts" : "Replace it with this version"}
+                {edited.losesContent ? "Publish without these parts" : "Update with this version"}
               </button>
             </section>
           )}

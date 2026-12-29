@@ -47,6 +47,7 @@ export function useWorkspace() {
   const [docs, setDocs] = useState<DocSummary[]>([]);
   const [mirror, setMirror] = useState<Mirror | null>(null);
   const [offline, setOffline] = useState(false);
+  const [progress, setProgress] = useState<DocEvent["progress"]>(null);
   const [revision, setRevision] = useState(0);
   const [path, setPath] = useState(() => route(location.hash));
   /** The open doc, when its page is not in Confluence any more. */
@@ -62,6 +63,10 @@ export function useWorkspace() {
   const looksAgain = useRef(false);
   const last = useRef<Known>({ pageIds: {}, isCopied: true, waiting: "" });
   const sync = useCallback((event?: DocEvent): Promise<void> => {
+    if (event?.type === "progress") {
+      setProgress(event.progress);
+      return Promise.resolve();
+    }
     if (event?.type === "history") {
       if (!isTold.current) setProblem(event.message ?? "");
       isTold.current = true;
@@ -151,7 +156,10 @@ export function useWorkspace() {
   }, [docs, path]);
   useEffect(() => {
     void sync().catch(() => setOffline(true));
-    return connect(sync, setOffline);
+    return connect(sync, (lost) => {
+      if (lost) setProgress(null);
+      setOffline(lost);
+    });
   }, [sync]);
   function complete(next: string) {
     onceFree(() => {
@@ -161,5 +169,5 @@ export function useWorkspace() {
     });
   }
   const refresh = () => sync().catch(() => setOffline(true));
-  return { state, docs, mirror, path, revision, offline, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
+  return { state, docs, mirror, path, revision, offline, progress, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
 }

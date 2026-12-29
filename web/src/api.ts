@@ -11,12 +11,14 @@ import type {
   SearchResult,
   Template,
 } from "../../src/core/types";
+import { stages, type SyncProgress } from "../../src/core/progress";
 import type { IconFile } from "../../src/sketch/own-icons";
 import { accessKey, unlockAssets, unlockFiles, withKey } from "./access";
 
 export interface State {
   name: string;
   root: string;
+  workspace?: string;
   version: string;
   templates: Template[];
 }
@@ -58,19 +60,32 @@ export const extras = {
     }),
   ),
 };
+export const blockCheck = shape<Block>({
+  key: string, html: string, line: number,
+  targets: (v): v is string[] | undefined => v === undefined || array(string)(v),
+});
 export const documentCheck = shape<Doc>({
   ...summary,
   ...extras,
   markdown: string,
   hash: string,
   words: number,
-  blocks: array(shape<Block>({ key: string, html: string, line: number })),
+  blocks: array(blockCheck),
   headings: array(shape<Heading>({ level: number, text: string, slug: string })),
 });
+const count = (value: unknown): value is number => number(value) && Number.isSafeInteger(value) && value >= 0;
+const progressCheck = shape<SyncProgress>({
+  phase: (value): value is SyncProgress["phase"] => string(value) && Object.hasOwn(stages, value),
+  completed: count,
+  total: count,
+  path: string,
+});
 const eventCheck = shape<DocEvent>({
-  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" || v === "mirror" || v === "history",
+  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" || v === "mirror" || v === "history" || v === "progress",
   path: string,
   message: (v): v is string | undefined => v === undefined || string(v),
+  progress: (v): v is DocEvent["progress"] => v === undefined || v === null || (progressCheck(v) &&
+    (v.completed <= v.total || (v.total === 0 && (v.phase === "listing" || v.phase === "checking")))),
 });
 
 export class Conflict extends Error {
@@ -90,16 +105,21 @@ export class RequestError extends Error {
   }
 }
 
+// The key can change when Galley restarts. A tab's folder stays the same until the tab reloads.
+let openedRoot: string | undefined;
+
 export async function request<T>(url: string, check: Check<T>, body?: object, method = "POST") {
+  const headers: Record<string, string> = { "x-galley": accessKey() };
+  if (openedRoot !== undefined) headers["x-galley-root"] = encodeURIComponent(openedRoot);
   const response = await fetch(
     endpoint + url,
     body
       ? {
           method,
-          headers: { "x-galley": accessKey(), "Content-Type": "application/json" },
+          headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
-      : { cache: "no-store", headers: { "x-galley": accessKey() } },
+      : { cache: "no-store", headers },
   );
   const data: unknown = await response.json();
   if (response.status === 409 && shape({ current: documentCheck })(data)) throw new Conflict(unlockFiles(data.current));
@@ -120,16 +140,23 @@ export async function requestDoc(url: string, body?: object, method?: string) {
 }
 
 export const api = {
-  state: () =>
-    request(
+  state: async () => {
+    const info = await request(
       "state",
       shape<State>({
         name: string,
         root: string,
+        workspace: (v): v is string | undefined => v === undefined || (string(v) && /^[0-9a-f]{24}$/.test(v)),
         version: string,
         templates: array(shape<Template>({ id: string, name: string, description: string, pages: number })),
       }),
-    ),
+    );
+    const workspace = new URLSearchParams(location.search).get("workspace");
+    if (workspace !== null && workspace !== info.workspace) throw new RequestError("This link belongs to a different folder.", "wrong-root");
+    openedRoot ??= info.root;
+    if (info.root !== openedRoot) throw new RequestError("This address now opens another folder.", "wrong-root");
+    return info;
+  },
   icons: (doc: string) =>
     request("icons?doc=" + encodeURIComponent(doc), shape({ icons: array(shape<IconFile>({ name: string, source: string })) })),
   tree: () => request("tree", shape({ docs: array(shape<DocSummary>(summary)) })),
