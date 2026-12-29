@@ -131,7 +131,8 @@ nothing left to check. Only words like "the" may be dropped (`words.ts`). Hidden
 the file leaves unclear give "not fully compared" with the reason, never "the same". `test/drawio-compare.test.ts` changes
 random diagrams in one place and expects a difference each time.
 
-`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync. With `--authors`
+`src/confluence/survey.ts` only uses what is on this computer. `diagram-tools.ts` has the names of the other diagram apps it counts;
+a macro it does not know stays under `kept-parts`. It lists the pictures of each page without guessing which are diagrams. The date a page changed is known after a sync. With `--authors`
 it also asks who is listed on each page, through `authors.ts`: only reads, six pages at a time, with the account of each page's
 own site. `pace.ts` makes all of them wait together when Confluence answers 429, as long as `Retry-After` says. It gives up when
 that is over ten minutes or after six refusals in a row, and the pages it did not reach are reported.

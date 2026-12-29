@@ -139,7 +139,7 @@ const MACRO_NAMES: Record<string, string> = {
 };
 
 /** Apps give their macros a title. Their keys are long codes that end in a name. */
-function macroName(attrs: Record<string, unknown>): string {
+export function macroName(attrs: Record<string, unknown>): string {
   const { extensionTitle } = (attrs["parameters"] ?? {}) as { extensionTitle?: unknown };
   const key = String(attrs["extensionKey"] ?? "unnamed");
   const name = typeof extensionTitle === "string" && extensionTitle.trim() ? extensionTitle : (MACRO_NAMES[key] ?? key.split("/").at(-1) ?? "");

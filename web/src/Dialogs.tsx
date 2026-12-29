@@ -269,7 +269,7 @@ function FileFields({
             {!state.templates.some((t) => t.id === "blank") && <option value="">Blank document</option>}
             {state.templates.map((t) => (
               <option value={t.id} key={t.id}>
-                {t.name}
+                {t.pages > 1 ? `${t.name} (${t.pages} pages)` : t.name}
               </option>
             ))}
           </select>

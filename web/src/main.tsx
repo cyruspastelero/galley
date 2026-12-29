@@ -13,7 +13,7 @@ import { Reader } from "./Reader";
 import { ImportDialog, PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
 import { folderOf, link } from "./model";
-import { useProof } from "./proof";
+import { carry, sessionFor, useProof } from "./proof";
 import { ReplaceDialog, ReplaceNotices } from "./ReplaceDialog";
 import { useReplace } from "./useReplace";
 import { useViews, type MirrorModal } from "./useViews";
@@ -198,7 +198,7 @@ function useKeys(desk: Desk) {
 }
 function Surface({ desk }: { desk: Desk }) {
   const {
-    workspace: { state, path, offline },
+    workspace: { state, path, offline, movedTo },
     session: { doc, draft, proof, marks, loadError },
     cursor,
     step,
@@ -207,6 +207,11 @@ function Surface({ desk }: { desk: Desk }) {
     create,
     kit,
   } = desk;
+  function proofNow() {
+    if (!state || !movedTo) return proof;
+    carry(state.root, [[path, movedTo]]);
+    return sessionFor(state.root, movedTo);
+  }
   const sentence = "Write the document as a Markdown file in " + state?.root + " so I can review it in Galley.";
   return (
     <>
@@ -217,7 +222,7 @@ function Surface({ desk }: { desk: Desk }) {
               <Editor value={draft?.text ?? doc.markdown} onChange={proof.type} cursor={cursor} />
             </Suspense>
           )}
-          <Reader proof={proof} doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
+          <Reader proof={proof} proofNow={proofNow} doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
           {kit}
         </div>
       ) : !path && state ? (
@@ -252,18 +257,19 @@ function SaveAlerts({ desk }: { desk: Desk }) {
     session,
   } = desk;
   const { proof, storageError, loadError, failure, conflict } = session;
+  const isGone = gone !== "" && gone === path;
   return (
     <>
       {" "}
       {offline && <div role="alert">Can’t reach your docs. Start Galley if it stopped, or open the link it shows in the terminal. Reconnecting…</div>}
       {storageError && <div role="alert">{storageError}</div>}
-      {gone && gone === path && (
+      {isGone && (
         <div role="alert">
           This page is not in Confluence any more. Its doc went to{" "}
           <code translate="no">{trashFor(path, mirror)}</code>. <button onClick={toggleLibrary}>Library</button>
         </div>
       )}
-      {loadError && (
+      {loadError && !isGone && (
         <div role="alert">
           {loadError} <button onClick={proof.refresh}>Retry</button>
           <button onClick={toggleLibrary}>Library</button>
@@ -331,7 +337,7 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: "import" | "push" }) {
     desk.page.reload();
     void workspace.refresh();
   };
-  const connect = () => views.connectThen(() => desk.show(modal));
+  const connect = (isAnother: boolean) => views.connectThen(() => desk.show(modal), isAnother);
   if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} />;
   return <PushDialog close={close} connect={connect} />;
 }

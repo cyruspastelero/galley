@@ -78,13 +78,14 @@ export function Picker({ name, label, options, selected, select }: PickerProps) 
   );
 }
 
-export function spaceKey(root: string) {
-  return JSON.stringify(["galley-space", root]);
+/** One for each site: a space of one can have the same number as a space of another. */
+export function spaceKey(root: string, site: string) {
+  return JSON.stringify(["galley-space", root, site]);
 }
 
-function lastSpace(root: string) {
+function lastSpace(root: string, site: string) {
   try {
-    return localStorage.getItem(spaceKey(root));
+    return localStorage.getItem(spaceKey(root, site));
   } catch {
     return null;
   }
@@ -97,9 +98,11 @@ interface Props {
   root: string;
   suggestion: PageInfo["suggestedParent"];
   create: (destination: Destination) => void;
+  /** Says beside the button where the page goes. */
+  isSiteShown: boolean;
 }
 
-function ParentPicker({ site, space, suggestion, create }: Omit<Props, "root"> & { space: Option }) {
+function ParentPicker({ site, space, suggestion, create, isSiteShown }: Omit<Props, "root"> & { space: Option }) {
   const [pages, setPages] = useState<Option[]>();
   const [parent, setParent] = useState<Option>(home);
   const [error, setError] = useState("");
@@ -138,6 +141,7 @@ function ParentPicker({ site, space, suggestion, create }: Omit<Props, "root"> &
     <>
       <Picker label="Parent page" name="parent" options={pages} selected={parent} select={setParent} />
       {parent.id === suggestion?.pageId && <small>From {suggestion.path}</small>}
+      {isSiteShown && <OnSite site={site} />}
       <button className="primary" onClick={() => create({ site, spaceId: space.id, parentId: parent.id })}>
         Create page
       </button>
@@ -145,7 +149,15 @@ function ParentPicker({ site, space, suggestion, create }: Omit<Props, "root"> &
   );
 }
 
-export function DestinationPicker({ site, root, suggestion, create }: Props) {
+export function OnSite({ site }: { site: string }) {
+  return (
+    <p className="on-site">
+      On <span translate="no">{site}</span>
+    </p>
+  );
+}
+
+export function DestinationPicker({ site, root, suggestion, create, isSiteShown }: Props) {
   const [spaces, setSpaces] = useState<Option[]>();
   const [space, setSpace] = useState<Option>();
   const [error, setError] = useState("");
@@ -157,7 +169,7 @@ export function DestinationPicker({ site, root, suggestion, create }: Props) {
       ({ spaces }) => {
         if (!active) return;
         const options = spaces.map((item) => ({ id: item.id, label: item.name, detail: item.key }));
-        const remembered = lastSpace(root);
+        const remembered = lastSpace(root, site);
         setSpaces(options);
         setSpace(
           options.find((item) => item.id === suggestion?.spaceId) ??
@@ -184,7 +196,7 @@ export function DestinationPicker({ site, root, suggestion, create }: Props) {
   return (
     <>
       <Picker label="Space" name="space" options={spaces} selected={space} select={setSpace} />
-      {space && <ParentPicker key={space.id} site={site} space={space} suggestion={suggestion} create={create} />}
+      {space && <ParentPicker key={space.id} site={site} space={space} suggestion={suggestion} create={create} isSiteShown={isSiteShown} />}
     </>
   );
 }

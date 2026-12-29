@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import { api, RequestError } from "./api";
-import { confluence, type ImportedPage, type PushPlan, type PushResult, type PushStep } from "./confluence";
+import { confluence, type ImportedPage, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
 import { message } from "./model";
+import { SiteField, useSites } from "./Sites";
 
 const labels: Record<PushStep["action"], string> = {
   create: "New pages",
@@ -50,8 +51,37 @@ function Steps({ steps }: { steps: PushStep[] }) {
   );
 }
 
+/** The docs of a mixed folder that this push does nothing to. */
+function LeftOutDocs({ docs }: { docs: LeftOut[] }) {
+  const sites = [...new Set(docs.map(({ site }) => site))];
+  return sites.map((site) => {
+    const items = docs.filter((doc) => doc.site === site);
+    return (
+      <details key={site} className="left-out">
+        <summary>
+          {countOf(items.length, "doc")} left out. {items.length === 1 ? "It belongs" : "They belong"} to {site}
+        </summary>
+        <ul>
+          {items.map(({ path, title }) => (
+            <li key={path}>
+              <span>{title}</span>
+              <small translate="no">{path}</small>
+            </li>
+          ))}
+        </ul>
+      </details>
+    );
+  });
+}
+
+interface PushProps {
+  close: () => void;
+  /** `isAnother` when the site that is missing is not the only one. */
+  connect: (isAnother: boolean) => void;
+}
 /** Shows the exact changes, and applies those and nothing else. */
-export function PushDialog({ close, connect }: { close: () => void; connect: () => void }) {
+export function PushDialog({ close, connect }: PushProps) {
+  const sites = useSites();
   const [plan, setPlan] = useState<PushPlan>();
   const [result, setResult] = useState<PushResult>();
   const [progress, setProgress] = useState("Comparing with Confluence…");
@@ -59,6 +89,7 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
   const [spaces, setSpaces] = useState<{ id: string; name: string }[]>();
   const [spaceId, setSpaceId] = useState("");
 
+  const { site } = sites;
   async function attempt(work: () => Promise<void>, label: string) {
     setProgress(label);
     setError(undefined);
@@ -67,7 +98,8 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
     } catch (reason) {
       const code = reason instanceof RequestError ? reason.code : undefined;
       setError({ text: message(reason), code });
-      if (code === "needs-space") setSpaces((await confluence.spaces()).spaces);
+      if (code === "needs-space") setSpaces((await confluence.spaces(site)).spaces);
+      if (code === "needs-site") sites.reload();
     } finally {
       setProgress("");
     }
@@ -75,21 +107,32 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
   const load = (space = spaceId) =>
     attempt(async () => {
       setPlan(undefined);
-      setPlan(await confluence.pushPlan(space));
+      setPlan(await confluence.pushPlan(space, site));
     }, "Comparing with Confluence…");
+  // Another site means another plan, and its spaces have nothing to do with those of the first.
   useEffect(() => {
-    void load();
-  }, []);
+    if (!sites.isLoaded) return;
+    setPlan(undefined);
+    setSpaces(undefined);
+    setSpaceId("");
+    if (sites.isOpen) setProgress("");
+    else void load("");
+  }, [sites.isLoaded, sites.isOpen, site]);
+  useEffect(() => {
+    if (!sites.error) return;
+    setProgress("");
+    setError({ text: sites.error });
+  }, [sites.error]);
 
-  function push({ approval, steps }: PushPlan) {
+  function push(plan: PushPlan) {
     return attempt(async () => {
       const pictures: Record<string, Record<number, string>> = {};
-      for (const { action, path } of steps) {
+      for (const { action, path } of plan.steps) {
         if (action !== "create" && action !== "update") continue;
         pictures[path] = (await preparePictures((await api.doc(path)).assets, path)).pictures;
       }
       setProgress("Updating Confluence…");
-      setResult(await confluence.push(approval, pictures, spaceId));
+      setResult(await confluence.push(plan, pictures, spaceId));
     }, "Preparing pictures…");
   }
 
@@ -97,6 +140,7 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
   const deletes = ready.filter((step) => step.action === "delete").length;
   return (
     <Dialog title="Push to Confluence" close={() => progress !== "Updating Confluence…" && close()}>
+      {sites.several && !sites.isFixed && !result && <SiteField sites={sites.sites} site={site} pick={sites.pick} disabled={!!progress} />}
       {result ? (
         <>
           <p role="status">
@@ -126,7 +170,12 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
           )}
         </>
       ) : (
-        plan && (plan.steps.length ? <Steps steps={plan.steps} /> : <p>Confluence already matches this folder.</p>)
+        plan && (
+          <>
+            {plan.steps.length ? <Steps steps={plan.steps} /> : <p>Confluence already matches this folder.</p>}
+            <LeftOutDocs docs={plan.leftOut} />
+          </>
+        )
       )}
       {spaces && !plan && (
         <label>
@@ -149,13 +198,19 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
       )}
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert">{error.text}</p>}
+      {sites.several && plan && !result && ready.length > 0 && (
+        <p className="on-site">
+          These changes go to <span translate="no">{plan.site}</span> only.
+        </p>
+      )}
       <div className="actions">
-        {error?.code === "not-connected" && <button onClick={connect}>Connect</button>}
+        {isMissingSite(error?.code) && <button onClick={() => connect(error?.code === "wrong-site")}>Connect</button>}
         {(error || result?.failed) && !spaces && (
           <button
             onClick={() => {
               setResult(undefined);
-              void load();
+              if (sites.error) sites.reload();
+              else void load();
             }}
           >
             Check again
@@ -181,14 +236,17 @@ const results: Record<ImportedPage["result"], string> = {
   skipped: "Skipped",
 };
 
+const isMissingSite = (code?: string) => code === "not-connected" || code === "wrong-site";
+
 interface ImportProps {
   close: () => void;
-  connect: () => void;
+  connect: (isAnother: boolean) => void;
   /** The personal space is already here, so only other pages can come in. */
   hasMirror: boolean;
 }
 export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
   const [source, setSource] = useState<"mine" | "link">(hasMirror ? "link" : "mine");
+  const sites = useSites();
   const [pages, setPages] = useState<ImportedPage[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; code?: string }>();
@@ -196,7 +254,7 @@ export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
     setBusy(true);
     setError(undefined);
     try {
-      setPages((await confluence.import(source === "mine" ? null : String(form.get("page")))).pages);
+      setPages((await (source === "mine" ? confluence.import(null, sites.site) : confluence.import(String(form.get("page"))))).pages);
     } catch (reason) {
       setError({ text: message(reason), code: reason instanceof RequestError ? reason.code : undefined });
     } finally {
@@ -246,6 +304,7 @@ export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
               </select>
             </label>
           )}
+          {source === "mine" && sites.several && <SiteField sites={sites.sites} site={sites.site} pick={sites.pick} disabled={busy} />}
           {source === "link" && (
             <label>
               Address
@@ -256,15 +315,15 @@ export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
           {busy && <p role="status">Copying pages…</p>}
           {error && <p role="alert">{error.text}</p>}
           <div className="actions">
-            {error?.code === "not-connected" && (
-              <button type="button" onClick={connect}>
+            {isMissingSite(error?.code) && (
+              <button type="button" onClick={() => connect(error?.code === "wrong-site")}>
                 Connect
               </button>
             )}
             <button type="button" disabled={busy} onClick={close}>
               Cancel
             </button>
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || (source === "mine" && sites.isOpen)}>
               Import
             </button>
           </div>

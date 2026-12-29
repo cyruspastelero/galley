@@ -1,9 +1,10 @@
 // Loaded by Vite's dev server only. Changes live in memory until Vite restarts.
-import { isConnected, mockConfluence } from "./mockConfluence";
+import { isConnected, isSitesScene, mockConfluence, setSitesScene } from "./mockConfluence";
 import { editThere, mockMirror, moveThere, setScene, type Desk, type Scene } from "./mockMirror";
 import { isReplaceScene, setReplaceScene } from "./mockReplace";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
+import { showDrawings } from "../../src/core/dialects/preview";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core/templates";
 import type { Doc, DocEvent } from "../../src/core/types";
 
@@ -83,6 +84,17 @@ for (const [path, title] of [
 ] as const)
   write(path, "# " + title + "\n\n## Next steps\n\n- [ ] Confirm the owner.\n- [ ] Schedule a review.");
 
+write("Plans/checkout-flow.md", "# Checkout flow\n\nWhat happens after a customer pays.\n\n{kept:drawio macro}\n\nThe older version has no picture.\n\n{kept:drawio macro 2}\n");
+/** Here the server finds the picture that an import saved. */
+const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="220" font-family="Helvetica" font-size="16" text-anchor="middle"><g fill="none" stroke="#333" stroke-width="2"><rect x="20" y="70" width="180" height="80"/><rect x="360" y="70" width="180" height="80" rx="16"/><rect x="700" y="70" width="180" height="80"/><path d="M200 110h150m-10-6 10 6-10 6M540 110h150m-10-6 10 6-10 6"/></g><text x="110" y="116">Payment taken</text><text x="450" y="116">Stock reserved</text><text x="790" y="116">Parcel booked</text></svg>`;
+const withDrawing = (doc: Doc): Doc => ({
+  ...doc,
+  blocks: doc.blocks.map((block) => ({
+    ...block,
+    html: showDrawings(block.html, (label) => (label === "Drawio macro" ? { name: "Checkout flow", src: "data:image/svg+xml," + encodeURIComponent(drawing) } : undefined)),
+  })),
+});
+
 const desk: Desk = {
   files,
   write,
@@ -127,8 +139,9 @@ async function mutation(request: IncomingMessage, response: ServerResponse, acti
   }
   if (action === "doc" && request.method === "POST" && typeof path === "string") {
     response.statusCode = 201;
-    const source = fillTemplate(String(template ?? "blank"), titleFromPath(path), todayIso());
-    if (source !== null) return write(path, source);
+    const [top, ...under] = fillTemplate(String(template ?? "blank"), path, titleFromPath(path), todayIso()) ?? [];
+    for (const page of under) write(page.path, page.markdown);
+    if (top) return write(top.path, top.markdown);
   }
   response.statusCode = 400;
   return { error: "Check the file path." };
@@ -156,13 +169,14 @@ function read(action: string, params: URLSearchParams) {
       target === "markdown" || target === "google" ? target : "confluence",
     );
   }
-  return doc;
+  return doc && withDrawing(doc);
 }
 
 async function answer(request: IncomingMessage, response: ServerResponse, url: URL, action: string) {
   if (action === "scene") {
     const name = url.searchParams.get("name");
     if (isReplaceScene(name)) setReplaceScene(name);
+    else if (isSitesScene(name)) setSitesScene(name);
     else scene(name as Scene);
     return {};
   }

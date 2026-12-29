@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Kit, openKit } from "./mirror-kit.js";
 
@@ -51,4 +52,33 @@ it("says when a conflict is about the place of a page, and a push settles it", a
   expect((await kit.push()).done).toMatchObject([{ action: "move", title: "Refunds" }]);
   expect(await kit.view()).toMatchObject({ conflicts: [], changes: [] });
   expect(kit.fake.pages.get("202")?.parentId).toBe("200");
+});
+
+it("names a macro that a push takes off its page, because the plan is where the reader says yes", async () => {
+  const macro = { type: "extension", attrs: { extensionType: "com.atlassian.confluence.macro.core", extensionKey: "drawio", parameters: {} } };
+  const p = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+  kit.addPage("205", "Orders", "", "200", [p("before"), macro, p("after")]);
+  await kit.sync();
+  const steps = async () => (await kit.ask<{ steps: { action: string; notes: string[] }[] }>("GET", "/api/confluence/push")).body.steps;
+  await kit.edit("confluence/overview/orders.md", "before", "Before it");
+  expect(await steps()).toMatchObject([{ action: "update", notes: [] }]);
+  await kit.push();
+  await kit.edit("confluence/overview/orders.md", "{kept:drawio macro}\n\n", "");
+  expect(await steps()).toMatchObject([{ action: "update", notes: ["Takes off the page: drawio macro."] }]);
+});
+
+it("tells an open app that the command line finished a sync", async () => {
+  const { url, link } = kit.server();
+  const response = await fetch(`${url}/api/events?key=${new URL(link).hash.slice("#key=".length)}`);
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    // The command line is another process, so all that this one sees is the file it writes.
+    const settings = await readFile(kit.settingsFile, "utf8");
+    await writeFile(kit.settingsFile, `${settings}\n`);
+    let heard = "";
+    const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Heard only: ${heard}`)), 4_000));
+    while (!heard.includes('"type":"mirror"')) heard += (await Promise.race([reader.read(), late])).value ?? "";
+  } finally {
+    await reader.cancel();
+  }
 });

@@ -63,7 +63,8 @@ const moved = shape({ path: string });
 
 export const mirrorApi = {
   read: () => request("mirror", shape({ mirror: nullable(mirror) })),
-  start: () => request("mirror/start", answer, {}),
+  /** `site` is the one the reader chose, when several are connected. */
+  start: (site?: string) => request("mirror/start", answer, { site }),
   sync: () => request("mirror/sync", answer, {}),
   setSynced: (isSynced: boolean) => request("mirror/synced", answer, { isSynced }),
   /** Moves a doc from My docs into the mirror. Without `under` it goes to the top of the space. */

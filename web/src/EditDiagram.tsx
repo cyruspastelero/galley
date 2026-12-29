@@ -19,7 +19,7 @@ export function addEditButtons(content: HTMLElement) {
 }
 
 /** Opens the editor from any of those buttons, and comes back to the same one. */
-export function useDiagramEditor(doc: Doc, proof: Proof) {
+export function useDiagramEditor(doc: Doc, proof: Proof, proofNow: () => Proof) {
   const [editing, edit] = useState<{ target: Target; index: string }>();
   const last = useRef<string>(undefined);
   function open(clicked: Element) {
@@ -37,7 +37,7 @@ export function useDiagramEditor(doc: Doc, proof: Proof) {
   }, [editing]);
   const dialog = editing && (
     <Suspense>
-      <DiagramEditor proof={proof} path={doc.path} opened={editing.target} close={() => edit(undefined)} />
+      <DiagramEditor proof={proof} proofNow={proofNow} path={doc.path} opened={editing.target} close={() => edit(undefined)} />
     </Suspense>
   );
   return { open, dialog };

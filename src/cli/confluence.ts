@@ -169,7 +169,8 @@ export async function push(folder: string, flags: PushFlags): Promise<void> {
   }
   const plan = await pusher.plan(options);
   if (flags.isJson) return printJson(plan);
-  if (plan.steps.length === 0) return print("Confluence already matches this folder.");
+  for (const { title, path, site } of plan.leftOut) print(`left out ${title}  (${path}): it belongs to ${site}`);
+  if (plan.steps.length === 0) return print(`${plan.leftOut.length ? plan.site : "Confluence"} already matches this folder.`);
   for (const step of plan.steps) printStep(step);
   if (plan.steps.every(({ action }) => action === "blocked")) return;
   print(`\nNothing has changed yet. Deleted pages go to Confluence's trash.\nTo make these changes: galley push ${quote(folder)}${flags.space === undefined ? "" : ` --space ${quote(flags.space)}`}${flags.site === undefined ? "" : ` --site ${quote(flags.site)}`} --apply ${plan.approval}`);

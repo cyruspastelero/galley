@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { join, posix } from "node:path";
 import { ConfluenceClient, ConfluenceError, type Person } from "../confluence/client.js";
+import { withDrawings } from "../confluence/drawings.js";
 import { findParent, PageLinks } from "../confluence/links.js";
 import { personalSpaceLink } from "../confluence/import.js";
 import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
@@ -40,14 +41,25 @@ export class ConfluenceRoutes {
     this.links = new PageLinks(store.root);
   }
 
-  /** The account for this doc, or for the open folder. */
-  async status(path: string | null, response: ServerResponse): Promise<void> {
-    const connection = await this.current(await this.siteFor(path)).catch((error: unknown) => {
+  /** The account for this doc, or for the open folder. `asked` is the site the reader chose, if any. */
+  async status(path: string | null, asked: string | null, response: ServerResponse): Promise<void> {
+    const sites = await connectedSites();
+    const wanted = asked ?? (await this.siteFor(path));
+    if (!wanted && sites.length > 1) return sendJson(response, 200, { connected: false, needsSite: true, sites });
+    const connection = await this.current(wanted ?? sites[0] ?? null).catch((error: unknown) => {
       if (error instanceof PublishError && error.code === "wrong-site") return null; // The reader can connect that site now.
       throw error;
     });
-    const sites = (await listAccounts()).map(({ site }) => site);
-    sendJson(response, 200, connection ? { connected: true, site: connection.site, personName: connection.person.displayName, sites } : { connected: false, sites });
+    if (connection) return sendJson(response, 200, { connected: true, site: connection.site, personName: connection.person.displayName, sites });
+    sendJson(response, 200, { connected: false, ...(wanted && !sites.includes(wanted) ? { wanted } : {}), sites });
+  }
+
+  /** Local knowledge only. `site` is null when the docs do not say, and `isFixed` means that no other one can be chosen. */
+  async sites(path: string | null, response: ServerResponse): Promise<void> {
+    const sites = await connectedSites();
+    const mirror = await mirrorAbove(path === null ? this.store.root : await this.store.locate(path)).catch(ignoreDamage);
+    const hasPage = path !== null && (await this.links.all())[path] !== undefined;
+    sendJson(response, 200, { sites, site: (await this.siteFor(path)) ?? (sites.length === 1 ? sites[0] : null), isFixed: !!mirror || hasPage });
   }
 
   async connect(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
@@ -55,8 +67,7 @@ export class ConfluenceRoutes {
     const { client, person } = await ConfluenceClient.connect(credentials);
     await saveCredentials(credentials);
     this.connections.set(credentials.site, Promise.resolve(this.build({ client, person, site: credentials.site })));
-    const sites = (await listAccounts()).map(({ site }) => site);
-    sendJson(response, 200, { connected: true, site: credentials.site, personName: person.displayName, sites });
+    sendJson(response, 200, { connected: true, site: credentials.site, personName: person.displayName, sites: await connectedSites() });
   }
 
   async disconnect(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
@@ -80,7 +91,7 @@ export class ConfluenceRoutes {
     const parent = findParent(path, links);
     sendJson(response, 200, {
       page: link ? { url: link.url, isCurrent: link.hash === doc.hash } : null,
-      suggestedParent: parent ? { path: parent.path, pageId: parent.link.pageId, spaceId: parent.link.spaceId } : null,
+      suggestedParent: parent ? { path: parent.path, pageId: parent.link.pageId, spaceId: parent.link.spaceId, site: parent.link.site } : null,
     });
   }
 
@@ -88,7 +99,7 @@ export class ConfluenceRoutes {
     const optional = (field: string): string | null => (body[field] === undefined || body[field] === null ? null : requireString(body, field));
     const path = requireString(body, "path");
     // `site` is the one whose spaces the reader chose from. A page that exists already stays on its own.
-    const session = await this.require(optional("site") ?? (await this.siteFor(path)));
+    const session = await this.require(optional("site"), path);
     const request: PublishRequest = {
       path,
       spaceId: optional("spaceId"),
@@ -105,7 +116,7 @@ export class ConfluenceRoutes {
   /** What a fresh page in place of this doc's page would mean. Changes nothing. */
   async replacePlan(path: string, response: ServerResponse): Promise<void> {
     const place = await this.placeInMirror(path);
-    const session = await this.require(await this.siteFor(path));
+    const session = await this.requirePageOf(path);
     const plan = place ? await place.mirror.replacePlan(place.path, { canDraw: true }, session) : await this.replacer(session).plan(path, { canDraw: true });
     sendJson(response, 200, { ...plan, path });
   }
@@ -114,7 +125,7 @@ export class ConfluenceRoutes {
     const [path, approval] = [requireString(body, "path"), requireString(body, "approval")];
     const options = { canDraw: true, isAnyway: body["anyway"] === true, pictures: parsePictures(body["pictures"]) };
     const place = await this.placeInMirror(path);
-    const session = await this.require(await this.siteFor(path));
+    const session = await this.requirePageOf(path);
     const result = place ? await place.mirror.replace(place.path, approval, options, session) : await this.replacer(session).apply(path, approval, options);
     sendJson(response, 200, { ...result, path });
   }
@@ -122,7 +133,7 @@ export class ConfluenceRoutes {
   /** What dropping a half-made new page would do. Changes nothing. */
   async cancelPlan(path: string, response: ServerResponse): Promise<void> {
     const place = await this.placeInMirror(path);
-    const session = await this.require(await this.siteFor(path));
+    const session = await this.requirePageOf(path);
     const plan = place ? await place.mirror.cancelPlan(place.path, session) : await this.canceller(session).plan(path);
     sendJson(response, 200, { ...plan, path });
   }
@@ -130,7 +141,7 @@ export class ConfluenceRoutes {
   async cancelReplace(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const [path, approval] = [requireString(body, "path"), requireString(body, "approval")];
     const place = await this.placeInMirror(path);
-    const session = await this.require(await this.siteFor(path));
+    const session = await this.requirePageOf(path);
     const result = place ? await place.mirror.cancelReplace(place.path, approval, session) : await this.canceller(session).apply(path, approval);
     sendJson(response, 200, { ...result, path });
   }
@@ -139,8 +150,28 @@ export class ConfluenceRoutes {
     return new ReplaceCanceller(client, person, site, this.links, publisher);
   }
 
+  /** For what needs a page. A doc that has none says so, because no choice of a site would help. */
+  private async requirePageOf(path: string): Promise<Session & Connection> {
+    try {
+      return await this.require(null, path);
+    } catch (error: unknown) {
+      if (!(error instanceof HttpError) || error.code !== "needs-site") throw error;
+      throw new PublishError("new-page", "This doc has no page in Confluence yet.");
+    }
+  }
+
   private replacer({ client, person, site, publisher }: Session & Connection): Replacer {
     return new Replacer(client, person, site, this.store, this.links, publisher);
+  }
+
+  /** Shows the saved pictures of draw.io diagrams. Reading and saving a doc must work without them. */
+  async withDrawings(doc: Doc): Promise<Doc> {
+    try {
+      return await withDrawings(doc, (await this.links.all())[doc.path], (link) => this.links.originals(link), this.store);
+    } catch (error: unknown) {
+      process.stderr.write(`galley: the draw.io pictures of ${doc.path} are not shown: ${String(error)}\n`);
+      return doc;
+    }
   }
 
   /** Moves a doc and the docs under it. */
@@ -179,9 +210,9 @@ export class ConfluenceRoutes {
     return above?.root === root;
   }
 
-  /** Copies pages here. Without a page, the connected person's own space. */
+  /** Copies pages here. Without a page, the connected person's own space. An address says itself which site it is on. */
   async import(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
-    const session = await this.require(siteOfAddress(typeof body["page"] === "string" ? body["page"] : ""));
+    const session = await this.require(siteOfAddress(typeof body["page"] === "string" ? body["page"] : "") ?? siteIn(body));
     if (body["page"] === null && (await mirrorAbove(this.store.root))) {
       throw new PublishError("mirrored", "Your personal space is already copied here. Sync it instead.");
     }
@@ -190,14 +221,14 @@ export class ConfluenceRoutes {
     sendJson(response, 200, { pages });
   }
 
-  async pushPlan(spaceId: string | null, response: ServerResponse): Promise<void> {
-    const session = await this.require();
+  async pushPlan(spaceId: string | null, site: string | null, response: ServerResponse): Promise<void> {
+    const session = await this.require(site);
     const options: PushOptions = { spaceId: spaceId || null, canDraw: true };
     sendJson(response, 200, (await this.hasMirror()) ? await this.mirror.plan(options, session) : await session.pusher.plan(options));
   }
 
   async push(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
-    const session = await this.require();
+    const session = await this.require(siteIn(body));
     const byPath = body["pictures"] ?? {};
     if (typeof byPath !== "object") throw new HttpError(400, '"pictures" must be an object.');
     const pictures = new Map(Object.entries(byPath).map(([path, drawn]) => [path, parsePictures(drawn)] as const));
@@ -216,22 +247,14 @@ export class ConfluenceRoutes {
   }
 
   /** Null when the docs do not say. While the settings are damaged, the folder still opens. */
-  private async siteFor(path: string | null): Promise<string | null> {
-    try {
-      return await (path === null ? siteOfFolder(this.store.root) : siteOfDoc(this.store, path));
-    } catch (error: unknown) {
-      if (error instanceof PublishError && error.code === "damaged") return null;
-      throw error;
-    }
+  private siteFor(path: string | null): Promise<string | null> {
+    return (path === null ? siteOfFolder(this.store.root) : siteOfDoc(this.store, path)).catch(ignoreDamage);
   }
 
-  /** Without a site, the one connected last. The app shows which one that is. */
-  private async current(wanted: string | null): Promise<Connection | null> {
-    const accounts = await listAccounts();
-    const site = wanted ?? accounts[0]?.site;
-    if (site === undefined) return null;
+  private async current(site: string | null): Promise<Connection | null> {
+    if (site === null) return null;
     const known = this.connections.get(site);
-    if (known && accounts.some((account) => account.site === site)) return known; // It may have been disconnected on the command line.
+    if (known && (await connectedSites()).includes(site)) return known; // It may have been disconnected on the command line.
     const opening = openSessionOn(site).then((session) => session && this.build(session));
     this.connections.set(site, opening);
     const forget = (): void => {
@@ -252,12 +275,29 @@ export class ConfluenceRoutes {
     if (error instanceof ConfluenceError && error.code === "not-connected") this.connections.clear();
   }
 
-  /** Without a site, the account the open folder belongs to. */
-  async require(site: string | null = null): Promise<Session & Connection> {
-    const connection = await this.current(site ?? (await this.siteFor(null)));
+  /**
+   * The account of the site that was asked for, or else of the one the doc or the open folder belongs to. When neither says
+   * and several are connected, the reader has to: a default could put a doc on the site of the wrong company.
+   */
+  async require(asked: string | null = null, path: string | null = null): Promise<Session & Connection> {
+    const sites = await connectedSites();
+    const site = asked ?? (await this.siteFor(path));
+    if (!site && sites.length > 1) throw new HttpError(409, `You are connected to ${sites.join(" and ")}. Choose which one this is for.`, "needs-site", sites);
+    const connection = await this.current(site ?? sites[0] ?? null);
     if (!connection) throw new HttpError(409, "Connect to Confluence first.", "not-connected");
     return connection;
   }
+}
+
+const connectedSites = async (): Promise<string[]> => (await listAccounts()).map(({ site }) => site);
+
+function siteIn(body: Record<string, unknown>): string | null {
+  return body["site"] === undefined || body["site"] === null ? null : requireString(body, "site");
+}
+
+function ignoreDamage(error: unknown): null {
+  if (error instanceof PublishError && error.code === "damaged") return null;
+  throw error;
 }
 
 function parsePictures(value: unknown): Map<number, Uint8Array<ArrayBuffer>> {

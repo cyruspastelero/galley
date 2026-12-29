@@ -1,19 +1,21 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCopy } from "../core/document.js";
-import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
+import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { Access } from "./access.js";
+import { configFolder } from "../confluence/config-folder.js";
 import { Mirror } from "../confluence/mirror.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
 import { MirrorRoutes } from "./mirror-routes.js";
+import { createFromTemplate } from "./new-doc.js";
 import { DocStore } from "./store.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));
 const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfies CopyTarget[];
 
@@ -38,7 +40,7 @@ const routes: Record<string, Handler> = {
   "GET /api/state": ({ store, response }) =>
     sendJson(response, 200, { name: basename(store.root), root: store.root, version: VERSION, templates }),
   "GET /api/tree": async ({ store, response }) => sendJson(response, 200, { docs: await store.list() }),
-  "GET /api/doc": async ({ store, response, url }) => sendJson(response, 200, await store.read(requireQuery(url, "path"))),
+  "GET /api/doc": async ({ store, confluence, response, url }) => sendJson(response, 200, await confluence.withDrawings(await store.read(requireQuery(url, "path")))),
   "GET /api/search": async ({ store, response, url }) =>
     sendJson(response, 200, { results: await store.search(requireQuery(url, "q")) }),
   "GET /api/events": ({ events, response }) => events.subscribe(response),
@@ -52,30 +54,31 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     const path = requireString(body, "path");
     const title = typeof body["title"] === "string" && body["title"].trim() ? body["title"] : titleFromPath(path);
-    const markdown = fillTemplate(body["template"] === undefined ? "blank" : requireString(body, "template"), title, todayIso());
-    if (markdown === null) throw new HttpError(400, "There is no template with that name.");
-    sendJson(response, 201, await store.create(path, markdown));
+    const made = await createFromTemplate(store, path, title, body["template"] === undefined ? "blank" : requireString(body, "template"));
+    if (!made) throw new HttpError(400, "There is no template with that name.");
+    sendJson(response, 201, made.doc);
   },
-  "PUT /api/doc": async ({ store, request, response }) => {
+  "PUT /api/doc": async ({ store, confluence, request, response }) => {
     const body = await readJson(request);
-    sendJson(response, 200, await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash")));
+    sendJson(response, 200, await confluence.withDrawings(await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash"))));
   },
   "POST /api/rename": async ({ confluence, request, response }) => {
     const body = await readJson(request);
     const [from, to] = [requireString(body, "from"), requireString(body, "to")];
-    sendJson(response, 200, await confluence.move(from, to));
+    sendJson(response, 200, await confluence.withDrawings(await confluence.move(from, to)));
   },
   "POST /api/trash": async ({ confluence, request, response }) =>
     sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
   "GET /api/mirror": ({ mirror, response }) => mirror.read(response),
-  "POST /api/mirror/start": ({ mirror, response }) => mirror.start(response),
+  "POST /api/mirror/start": async ({ mirror, request, response }) => mirror.start(await readJson(request), response),
   "POST /api/mirror/sync": ({ mirror, response }) => mirror.sync(response),
   "POST /api/mirror/synced": async ({ mirror, request, response }) => mirror.setSynced(await readJson(request), response),
   "POST /api/mirror/add": async ({ mirror, request, response }) => mirror.add(await readJson(request), response),
   "POST /api/mirror/copy": async ({ mirror, request, response }) => mirror.copy(await readJson(request), response),
   "POST /api/mirror/resolve": async ({ mirror, request, response }) => mirror.resolve(await readJson(request), response),
   "GET /api/icons": async ({ store, response, url }) => sendJson(response, 200, { icons: await store.iconFiles(url.searchParams.get("doc") ?? "") }),
-  "GET /api/confluence": ({ confluence, response, url }) => confluence.status(url.searchParams.get("path"), response),
+  "GET /api/confluence": ({ confluence, response, url }) => confluence.status(url.searchParams.get("path"), url.searchParams.get("site"), response),
+  "GET /api/confluence/sites": ({ confluence, response, url }) => confluence.sites(url.searchParams.get("path"), response),
   "POST /api/confluence/connect": async ({ confluence, request, response }) => confluence.connect(await readJson(request), response),
   "POST /api/confluence/disconnect": async ({ confluence, request, response }) => confluence.disconnect(await readJson(request), response),
   "GET /api/confluence/spaces": ({ confluence, response, url }) => confluence.spaces(url.searchParams.get("site"), response),
@@ -86,7 +89,7 @@ const routes: Record<string, Handler> = {
   "GET /api/confluence/replace/cancel": ({ confluence, response, url }) => confluence.cancelPlan(requireQuery(url, "path"), response),
   "POST /api/confluence/replace/cancel": async ({ confluence, request, response }) => confluence.cancelReplace(await readJson(request), response),
   "POST /api/confluence/replace": async ({ confluence, request, response }) => confluence.replace(await readJson(request, MAX_PUBLISH_BYTES), response),
-  "GET /api/confluence/push": ({ confluence, response, url }) => confluence.pushPlan(url.searchParams.get("space"), response),
+  "GET /api/confluence/push": ({ confluence, response, url }) => confluence.pushPlan(url.searchParams.get("space"), url.searchParams.get("site"), response),
   "POST /api/confluence/push": async ({ confluence, request, response }) => confluence.push(await readJson(request, MAX_PUBLISH_BYTES), response),
   "POST /api/confluence/publish": async ({ confluence, request, response }) =>
     confluence.publish(await readJson(request, MAX_PUBLISH_BYTES), response),
@@ -146,10 +149,10 @@ export interface ServerOptions {
 
 export async function startServer(folder: string, port: number, { syncEveryMs }: ServerOptions = {}): Promise<RunningServer> {
   const store = await DocStore.open(folder);
-  const events = await DocEvents.start(store.root);
+  const events = await DocEvents.start(store.root, ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name)));
   const copy = new Mirror(store, () => events.mirrorChanged());
   const confluence = new ConfluenceRoutes(store, copy);
-  const mirror = new MirrorRoutes(copy, () => confluence.require(), (error) => confluence.forgetRefused(error));
+  const mirror = new MirrorRoutes(copy, (site) => confluence.require(site), (error) => confluence.forgetRefused(error));
   const access = new Access();
   const server = createServer((request, response) => {
     handle({ store, events, confluence, mirror, request, response }, access).catch((error: unknown) => {

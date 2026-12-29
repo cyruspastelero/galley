@@ -12,7 +12,7 @@ export class MirrorRoutes {
 
   constructor(
     private readonly mirror: Mirror,
-    private readonly connect: () => Promise<Session>,
+    private readonly connect: (site?: string | null) => Promise<Session>,
     private readonly onError: (error: unknown) => void = () => undefined,
   ) {}
 
@@ -20,8 +20,10 @@ export class MirrorRoutes {
     sendJson(response, 200, { mirror: await this.mirror.view() });
   }
 
-  async start(response: ServerResponse): Promise<void> {
-    const session = await this.connect();
+  /** `site` is the one the reader chose. A copy that is there already stays with its own. */
+  async start(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const site = body["site"] === undefined || body["site"] === null ? null : requireString(body, "site");
+    const session = await this.connect(site);
     await this.mirror.start(session);
     await this.read(response);
   }

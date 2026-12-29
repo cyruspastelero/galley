@@ -344,8 +344,8 @@ export class Mirror {
 
   async plan(options: PushOptions, session: Session): Promise<PushPlan> {
     return this.sending(session, async (record, own) => {
-      const { approval, steps } = await this.pusher(session, own).plan({ ...options, spaceId: record.spaceId });
-      return { approval, steps: steps.map((step) => toRoot(step, record)) };
+      const { steps, ...plan } = await this.pusher(session, own).plan({ ...options, spaceId: record.spaceId });
+      return { ...plan, steps: steps.map((step) => toRoot(step, record)) };
     });
   }
 

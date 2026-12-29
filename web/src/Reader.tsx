@@ -147,9 +147,9 @@ function useActiveHeading(doc: Doc, ref: React.RefObject<HTMLDivElement | null>)
   return active;
 }
 
-export function Reader({ proof, ...props }: ReaderProps & { proof: Proof }) {
+export function Reader({ proof, proofNow, ...props }: ReaderProps & { proof: Proof; proofNow: () => Proof }) {
   const { doc, step } = props;
-  const diagramEditor = useDiagramEditor(doc, proof);
+  const diagramEditor = useDiagramEditor(doc, proof, proofNow);
   const ref = useRef<HTMLDivElement>(null);
   const active = useActiveHeading(doc, ref);
   const headings = doc.headings.filter((h) => h.level !== 1 || doc.headings[0] !== h);

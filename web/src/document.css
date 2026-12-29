@@ -257,6 +257,29 @@ article :is(th, td) + :is(th, td) {
   border-radius: 6px;
   color: var(--muted);
 }
+.drawing {
+  margin: 0;
+}
+/* Pictures of draw.io diagrams often have no background of their own, and dark lines. */
+.drawing img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  background: var(--diagram-paper);
+  border-radius: 6px;
+}
+.drawing figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 span.kept {
   padding: 1px 6px;
   border: 1px dashed var(--rule);

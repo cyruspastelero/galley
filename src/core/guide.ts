@@ -57,6 +57,14 @@ Galley draws every diagram in the same hand-drawn style. Write it as Mermaid and
 \`galley draw --example\`, give it an \`accTitle:\`, keep a box to 5 words, and mark the one that matters with \`:::key\`.
 \`galley draw --icons\` lists the icons, and the galley-diagram skill has the rest.
 
+## When other agents work here too
+
+- Write only the doc you were given. If another agent has it, put your part in a doc of your own and link the two.
+- Make a doc with \`galley new\`. If the name is taken, somebody else has it: choose another, and don't write over theirs.
+- Read a doc again right before you change it, and change only your part. Don't write back a whole doc you read earlier.
+- Move docs with \`galley move\`, never with \`mv\`. Moves take turns and keep every link.
+- Publish or push only docs you were asked to. A push can hold the work of others, so say whose docs it covers.
+
 ## Make it worth reading
 
 - Open with what changed, was decided or is needed. Use the real names, numbers and dates.
@@ -76,7 +84,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | Command | Use it to |
 |---|---|
 | \`galley list\` | See every doc and its state: \`not-published\`, \`published\` or \`changed\` |
-| \`galley survey\` | See what a cleanup has to deal with, page by page. Facts only. Changes nothing |
+| \`galley survey\` | See what a cleanup has to deal with, page by page. Facts only. Changes nothing. The top says how many old diagrams are left, by tool: \`diagrams\` with \`--json\`. Draw each again as a Mermaid block in place of its \`{kept:…}\` part, until \`left\` is 0. Look at every file in \`pictures\` yourself, because Galley does not know which ones are diagrams |
 | \`galley survey --authors\` | Also ask Confluence who else is listed on each page. Takes a few minutes in a large space. For a page that needs \`authors\`, \`galley replace\` is the way, one page at a time and last, once its text and diagrams are done |
 | \`galley import <page link>\` | Bring in a Confluence page and the pages under it. Run it again to refresh them |
 | \`galley publish path/to/doc.md --space KEY\` | Create the page, or update it. Finds a page with the same title |
@@ -89,7 +97,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | \`galley replace path/to/doc.md\` | Show what a new page in place of the doc's page would mean. Only a new page takes other names off the list of contributors |
 | \`galley replace path/to/doc.md --apply <approval>\` | Do exactly what that plan said. Only after the reader has seen it and agreed. Add \`--anyway\` when only they are listed and they still want it |
 | \`galley replace path/to/doc.md --cancel\` | Show what dropping a half-made new page would do. \`--apply <approval>\` does it. The old page stays as it is |
-| \`galley push\` | Show what differs from Confluence: new, moved, edited and deleted docs. Changes nothing. Only pages the reader created in their personal space can be deleted |
+| \`galley push\` | Show what differs from Confluence: new, moved, edited and deleted docs. Changes nothing. Only pages the reader created in their personal space can be deleted. When the folder has docs of two sites it covers one, and \`leftOut\` names the docs of the other |
 | \`galley push --apply <approval>\` | Make exactly the changes it showed. Only after the reader has seen them and agreed |
 
 With a synced copy, only docs in that folder can go to Confluence. \`galley list\` shows \`confluence\` or \`local\` for each doc.
