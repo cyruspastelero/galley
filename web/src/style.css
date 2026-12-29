@@ -9,6 +9,10 @@
   background: var(--page);
   color: var(--ink);
 }
+::selection {
+  background: var(--selection);
+  color: var(--ink);
+}
 * {
   box-sizing: border-box;
 }

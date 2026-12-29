@@ -158,6 +158,7 @@
   --rule-active: var(--gray-600);
   --muted: var(--gray-900);
   --ink: var(--gray-1000);
+  --selection: var(--blue-400);
   --change: var(--blue-700);
   --unread: var(--blue-700);
   --link: var(--blue-900);
@@ -177,6 +178,7 @@
 }
 
 :root[data-theme="dark"] {
+  --selection: var(--blue-500);
   --change: var(--blue-900);
   --on-danger: var(--gray-1000);
   --diagram-paper: hsl(0 0% 100%);
