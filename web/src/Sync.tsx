@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import type { SyncProgress } from "../../src/core/progress";
 import { api, RequestError } from "./api";
@@ -6,6 +6,7 @@ import { BulkScope, foldersIn } from "./BulkScope";
 import { confluence, type ImportedPage, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
+import type { MirrorConflict } from "./mirror";
 import { link, message } from "./model";
 import { saveEverything } from "./proof";
 import { SiteField, useSites } from "./Sites";
@@ -17,13 +18,13 @@ const labels: Record<PushStep["action"], string> = {
   move: "Move",
   update: "Update",
   delete: "Move to Confluence’s trash",
-  blocked: "Needs you first",
+  blocked: "Needs attention",
 };
 const order = Object.keys(labels) as PushStep["action"][];
 
 const countOf = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
-function Steps({ steps, paths = false }: { steps: PushStep[]; paths?: boolean }) {
+function Steps({ steps, paths, actions }: { steps: PushStep[]; paths: boolean; actions: (step: PushStep) => ReactNode }) {
   return (
     <div className="steps">
       {order.map((action) => {
@@ -34,19 +35,20 @@ function Steps({ steps, paths = false }: { steps: PushStep[]; paths?: boolean })
             <h3>{labels[action]}</h3>
             <ul>
               {items.map((step) => (
-                <li key={step.path}>
-                  {step.url ? (
+                <li key={step.path + ":" + step.detail}>
+                  {step.url && action !== "blocked" ? (
                     <a href={step.url} target="_blank" rel="noreferrer">
                       {step.title} <ExternalLink />
                     </a>
                   ) : (
                     <span>{step.title}</span>
                   )}
-                  {paths && <small translate="no">{step.path}</small>}
+                  {(paths || action === "blocked") && <small translate="no">{step.path}</small>}
                   {step.detail && <small>{action === "blocked" ? step.detail : "Under " + step.detail}</small>}
                   {step.notes.map((note) => (
                     <small key={note}>{note}</small>
                   ))}
+                  {action === "blocked" && actions(step)}
                 </li>
               ))}
             </ul>
@@ -85,11 +87,13 @@ interface PushProps {
   mode: "push" | "bulk" | "added";
   initialFolder: string;
   close: () => void;
+  open: (path: string, target?: { site: string; pageId: string }) => void;
+  resolve: (conflict: MirrorConflict) => void;
   /** `isAnother` when the site that is missing is not the only one. */
   connect: (isAnother: boolean, folder?: string) => void;
 }
 /** Shows the exact changes, and applies those and nothing else. */
-export function PushDialog({ workspace, mode, initialFolder, close, connect }: PushProps) {
+export function PushDialog({ workspace, mode, initialFolder, close, connect, open, resolve }: PushProps) {
   const bulk = mode === "bulk";
   const scoped = mode !== "push";
   const sites = useSites();
@@ -180,6 +184,28 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
 
   const ready = plan?.steps.filter((step) => step.action !== "blocked") ?? [];
   const blocked = plan?.steps.filter((step) => step.action === "blocked") ?? [];
+  const local = useMemo(() => new Set(docs.map(({ path }) => path)), [docs]);
+  const conflicts = useMemo(() => new Map(mirror?.conflicts.map((item) => [item.path, item])), [mirror]);
+  const actions = ({ title, path, url, reviewPageId }: PushStep) => {
+    const conflict = conflicts.get(path);
+    const target = reviewPageId && plan && !conflict?.isMoved ? { site: plan.site, pageId: reviewPageId } : undefined;
+    return (
+      <div className="step-actions">
+        {target && local.has(path) && (
+          <button className="secondary" disabled={!canReview} aria-label={"Review changes for " + title}
+            onClick={() => open(path, target)}>Review changes</button>
+        )}
+        {local.has(path) && (
+          <button disabled={!!progress} aria-label={"Open document " + title} onClick={() => open(path)}>Open document</button>
+        )}
+        {conflict && mirror?.isSynced && (
+          <button disabled={!canReview || mirror.isRunning} aria-label={"Use Confluence’s version of " + title}
+            onClick={() => resolve(conflict)}>Use Confluence’s version…</button>
+        )}
+        {url && <a href={url} target="_blank" rel="noreferrer" aria-label={"Open " + title + " in Confluence"}>Open in Confluence <ExternalLink /></a>}
+      </div>
+    );
+  };
   const deletes = ready.filter((step) => step.action === "delete").length;
   const current = preparing ?? workspace.progress;
   const pick = (path: string | undefined) => {
@@ -218,7 +244,7 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
               </ul>
             </div>
           )}
-          {blocked.length > 0 && <Steps steps={blocked} paths={scoped} />}
+          {blocked.length > 0 && <Steps steps={blocked} paths={scoped} actions={actions} />}
           {result.failed && (
             <p role="alert">
               Stopped at “{result.failed.title}”: {result.failed.reason} Nothing after it was changed.
@@ -228,7 +254,10 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
       ) : (
         plan && (!bulk || !progress) && (
           <>
-            {plan.steps.length ? <Steps steps={plan.steps} paths={scoped} /> : <p role="status">{scoped ? "Up to date. Nothing to send." : "Confluence already matches this folder."}</p>}
+            {!!blocked.length && !progress && <p role="status">{ready.length
+              ? "Only the ready changes will be sent. Review the other items separately."
+              : "Nothing is ready to send. Resolve the items below, then check again."}</p>}
+            {plan.steps.length ? <Steps steps={plan.steps} paths={scoped} actions={actions} /> : <p role="status">{scoped ? "Up to date. Nothing to send." : "Confluence already matches this folder."}</p>}
             <LeftOutDocs docs={plan.leftOut} />
           </>
         )
@@ -263,15 +292,15 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
   );
   return (
     <Dialog
-      kind={bulk ? "bulk-dialog" : ""}
+      kind="bulk-dialog"
       title={bulk ? "Bulk sync" : mode === "added" ? "Review added documents" : "Push to Confluence"}
       locked={sending || (scoped && !plan && !!progress)}
       close={dismiss}
     >
-      {bulk ? <div className="location-content">{content}</div> : content}
+      <div className="location-content">{content}</div>
       <div className="actions">
         {isMissingSite(error?.code) && <button onClick={() => connect(error?.code === "wrong-site", folder)}>Connect</button>}
-        {(error || result?.failed) && !spaces && (
+        {((error && !spaces) || result?.failed || blocked.length > 0) && (
           <button
             disabled={!canReview}
             onClick={() => {
@@ -284,7 +313,7 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
           </button>
         )}
         <button disabled={sending || (!!progress && !plan)} onClick={dismiss}>
-          {result || (bulk && plan && !ready.length) ? "Done" : "Cancel"}
+          {result || (plan && !ready.length && !progress) ? "Done" : "Cancel"}
         </button>
         {bulk && !plan && !error && !result && (
           <button className="primary" disabled={!canReview} onClick={() => load()}>Check for changes</button>

@@ -72,7 +72,8 @@ function useDesk() {
   const root = state?.root ?? "";
   const session = useProof(root, path.endsWith("/") ? "" : path, revision);
   const review = useReview(session);
-  const output = useOutput(session, root, path);
+  const mirror = workspace.mirror;
+  const output = useOutput(session, root, path, !mirror || (mirror.isSynced && !mirror.isRunning && !workspace.progress));
   const [modal, show] = useState<Modal>();
   const [hidden, hide] = useState(false);
   const mobile = useMedia("(max-width:759px)");
@@ -383,7 +384,14 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: SyncModal }) {
     else desk.show(modal);
   }, isAnother);
   if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} select={views.select} />;
-  return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close} connect={connect} />;
+  const open = (path: string, target?: { site: string; pageId: string }) => {
+    close();
+    views.select(path, "go-to");
+    location.hash = link(path);
+    if (target) desk.reviewPage({ path, ...target });
+  };
+  return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close}
+    connect={connect} open={open} resolve={(conflict) => { close(); views.askResolve(conflict); }} />;
 }
 
 function NewDialog({ desk, state, complete }: { desk: Desk; state: State; complete: (path: string) => void }) {

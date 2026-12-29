@@ -262,12 +262,23 @@ it("refuses to widen an approval or reuse it after the file or personal space ch
   expect(kit.writes()).toBe(0);
 });
 
+it("offers a separate page review when a scoped pull found edits on both sides", async () => {
+  await kit.start();
+  await kit.edit(refunds, "refund text", "mine");
+  kit.editPage("202", "theirs");
+  const { body } = await review(plans);
+  expect(body.steps).toMatchObject([{ action: "blocked", path: refunds, reviewPageId: "202" }]);
+  expect((await apply(plans, body.approval)).body.done).toEqual([]);
+  expect(kit.writes()).toBe(0);
+});
+
 it("does not silently settle a page moved on both sides", async () => {
   await kit.start();
   await rename(join(kit.root, refunds), join(kit.root, top + "/refunds.md"));
   kit.movePage("202", "204");
   const answer = await review(null);
   expect(kinds(answer.body.steps)).toEqual(["blocked Refunds"]);
+  expect(answer.body.steps[0]).not.toHaveProperty("reviewPageId");
   expect((await kit.view()).conflicts[0]?.isMoved).toBe(true);
   expect(kit.writes()).toBe(0);
 });

@@ -59,6 +59,7 @@ export interface PushStep {
   url: string;
   detail: string;
   notes: string[];
+  reviewPageId?: string;
 }
 export interface PushPlan {
   approval: string;
@@ -133,8 +134,10 @@ const preview = shape<OriginalPreview>({
   version: (value): value is number => number(value) && Number.isSafeInteger(value) && value > 0,
   approval: (value): value is string => string(value) && value.length > 0,
 });
+export type PageTarget = Pick<OriginalPreview, "site" | "pageId">;
+
 /** A page may have a new title or a canonical URL. Its site and ID must agree. */
-function samePage(address: string, page: OriginalPreview) {
+export function samePage(address: string, page: PageTarget) {
   const url = new URL(address);
   const id = url.pathname.endsWith("/pages/viewpage.action")
     ? url.searchParams.get("pageId")
@@ -159,6 +162,7 @@ const stepFields = {
   url: (value: unknown): value is string => noUrl(value) || pageUrl(value),
   detail: string,
   notes: array(string),
+  reviewPageId: (value: unknown): value is string | undefined => value === undefined || (string(value) && /^\d+$/.test(value)),
 };
 const steps = array(shape<PushStep>(stepFields));
 const pushPlan = shape<PushPlan>({ approval: string, site: string, steps, leftOut: array(shape<LeftOut>({ path: string, title: string, site: string })) });

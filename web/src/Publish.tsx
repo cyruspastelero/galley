@@ -11,6 +11,7 @@ import {
   type Destination,
   type OriginalPage,
   type PageInfo,
+  type PageTarget,
   type Publication,
 } from "./confluence";
 import { DestinationPicker, OnSite, spaceKey } from "./Destination";
@@ -24,30 +25,31 @@ import { ReviewChanges } from "./ReviewChanges";
 import { SiteField } from "./Sites";
 
 export function usePage(doc?: Doc) {
-  const [info, setInfo] = useState<PageInfo & { path: string; hash: string }>();
-  const [error, setError] = useState("");
+  const [info, setInfo] = useState<PageInfo & { path: string; hash: string; attempt: number }>();
+  const [failure, setFailure] = useState<{ path: string; attempt: number; text: string }>();
   const [attempt, setAttempt] = useState(0);
   const path = doc?.path;
   useEffect(() => {
     if (!path || !doc) return;
     let active = true;
-    setError("");
+    setFailure(undefined);
     confluence.page(path).then(
       (data) => {
-        if (active) setInfo({ ...data, path, hash: doc.hash });
+        if (active) setInfo({ ...data, path, hash: doc.hash, attempt });
       },
       (reason) => {
-        if (active) setError(message(reason));
+        if (active) setFailure({ path, attempt, text: message(reason) });
       },
     );
     return () => {
       active = false;
     };
   }, [path, doc?.hash, attempt]);
+  const error = failure && failure.path === path && failure.attempt === attempt ? failure.text : "";
   return {
     path,
     info: info?.path === path ? info : undefined,
-    ready: !!info && info.path === path && info.hash === doc?.hash && !error,
+    ready: !!info && info.path === path && info.hash === doc?.hash && info.attempt === attempt && !error,
     error,
     reload: () => setAttempt((count) => count + 1),
   };
@@ -55,6 +57,7 @@ export function usePage(doc?: Doc) {
 
 interface PanelProps {
   activation: number;
+  target?: PageTarget;
   root: string;
   proof: Proof;
   page: ReturnType<typeof usePage>;
@@ -363,6 +366,7 @@ function PublishActions(props: ActionsProps) {
                 proof={props.proof}
                 mode="update"
                 source={source}
+                target={props.target}
                 person={props.person}
                 stale={reviewing === "stale"}
                 reload={openReview}

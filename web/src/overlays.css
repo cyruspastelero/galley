@@ -149,6 +149,30 @@ dialog form label {
   display: block;
   color: var(--muted);
 }
+.steps [data-action="blocked"] li + li {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+.steps [data-action="blocked"] small[translate] {
+  margin: 2px 0 6px;
+}
+.step-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 8px;
+}
+.step-actions :is(button, a) {
+  font-size: 13px;
+  min-height: 32px;
+}
+.step-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+}
 .actions {
   margin-top: 20px;
   justify-content: end;

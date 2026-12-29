@@ -130,10 +130,10 @@ This is the sample plan after one paste into Atlassian's editor:
 ## Get started
 
 Use [Node](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install Galley 0.6.1 from the GitHub release.
+Install Galley 0.6.2 from the GitHub release.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.6.1/galley-docs-0.6.1.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.6.2/galley-docs-0.6.2.tgz
 galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```
@@ -308,6 +308,10 @@ galley push ~/docs --apply <approval>   # makes exactly those changes
 The plan lists every page to create, move, update and delete. If a doc or a page changes after you saw the plan, Galley
 stops and shows you a new one. It leaves out pages that someone else edited, and tells you why. Deletes come last, and only
 if everything before them worked.
+
+Under **Needs attention**, choose **Review changes** to compare a linked page side by side, or **Open document**
+to fix a title, missing picture or location. For a conflict, **Use Confluence’s version…** asks before saving your
+local copy in the trash. Choose **Check again** to refresh the list. Only the ready changes go to Confluence.
 
 Push and Bulk sync can only trash pages **you created in your personal space**. You can restore them from the space’s trash.
 

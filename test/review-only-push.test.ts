@@ -32,8 +32,11 @@ it.each(["edited", "removed", "trashed"])("never changes the original in a stand
   await attach();
   if (state === "removed") await unlink(join(kit.root, path));
   if (state === "trashed") expect((await kit.ask("POST", "/api/trash", { path })).status).toBe(200);
+  const before = kit.fake.requests.length;
   const plan = await kit.plan();
   expect(plan.steps).toMatchObject([{ action: "blocked", path, detail: expect.stringContaining("My docs") }]);
+  expect(plan.steps[0]?.reviewPageId).toBe(state === "edited" ? "202" : undefined);
+  if (state === "edited") expect(kit.fake.requests.slice(before).some(({ path }) => path.includes("/pages/202"))).toBe(false);
   expect(await kit.push()).toMatchObject({ done: [], failed: null });
   expect(kit.writes()).toBe(0);
   expect(kit.bodyOf("202")).toContain("refund text");
@@ -44,7 +47,9 @@ it("blocks a shell move of an attached document without applying the guessed pat
   await kit.ask("POST", "/api/confluence/import", { page: url.replace("202", "204") });
   await kit.put("old-notes/placeholder.txt", "");
   await rename(join(kit.root, path), join(kit.root, "old-notes/draft.md"));
-  expect((await kit.plan()).steps).toMatchObject([{ action: "blocked", path: "old-notes/draft.md" }]);
+  const { steps } = await kit.plan();
+  expect(steps).toMatchObject([{ action: "blocked", path: "old-notes/draft.md" }]);
+  expect(steps[0]).not.toHaveProperty("reviewPageId");
   expect((await kit.push()).done).toEqual([]);
   expect((await links.all())[path]?.pageId).toBe("202");
   expect(kit.fake.pages.get("202")?.parentId).toBe("201");
@@ -58,6 +63,7 @@ it("keeps the review requirement through reimport and a replacement handoff", as
   expect(link.source).toMatchObject({ reviewOnly: true, detached: false });
   const replacement = { from: "202", fromUrl: link.url, to: "900", temporary: "New copy", version: link.version, title: "Refunds" };
   const seen = (await links.swap(path, link, { ...link, replacement }))!;
+  expect((await kit.plan()).steps[0]).not.toHaveProperty("reviewPageId");
   const source = { accountId: "me-1", title: "New title", trail: ["7"], detached: false };
   const transferred = await links.swap(path, seen, { ...link, source, pageId: "900", replacement });
   expect(transferred?.source).toMatchObject({ title: "New title", reviewOnly: true });

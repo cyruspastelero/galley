@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { RequestError } from "./api";
-import type { OriginalPage } from "./confluence";
+import { samePage, type OriginalPage, type PageTarget } from "./confluence";
 import { message } from "./model";
 import { PageComparison } from "./PageComparison";
 import type { Proof } from "./proof";
@@ -10,6 +10,7 @@ import "./review-changes.css";
 interface Props {
   proof: Proof;
   source?: OriginalPage;
+  target?: PageTarget;
   mode: "update" | "replace";
   person: string;
   progress?: string;
@@ -22,7 +23,7 @@ interface Props {
 }
 
 /** Both workflows start here. For replacement the next step still requires its own approval. */
-export function ReviewChanges({ proof, source, mode, person, progress, stale, reloaded, reload, drop, close, accept }: Props) {
+export function ReviewChanges({ proof, source, target, mode, person, progress, stale, reloaded, reload, drop, close, accept }: Props) {
   const [attempt, retry] = useState(0);
   const [review, setReview] = useState<Review>();
   const [failure, fail] = useState<{ text: string; sourceChanged: boolean }>();
@@ -32,7 +33,12 @@ export function ReviewChanges({ proof, source, mode, person, progress, stale, re
     const controller = new AbortController();
     const { signal } = controller;
     void reviewSaved(proof, mode, source, signal).then(
-      (next) => { if (!signal.aborted) setReview(next); },
+      (next) => {
+        if (signal.aborted) return;
+        if (target && !samePage(next.comparison.url, target)) {
+          fail({ text: "The linked page changed. Close this review and check again.", sourceChanged: true });
+        } else setReview(next);
+      },
       (error) => {
         if (signal.aborted) return;
         const sourceChanged = error instanceof RequestError && error.code === "source-changed";
@@ -40,7 +46,7 @@ export function ReviewChanges({ proof, source, mode, person, progress, stale, re
       },
     );
     return () => controller.abort();
-  }, [proof, mode, source, stale, attempt]);
+  }, [proof, mode, source, target, stale, attempt]);
 
   function again() {
     setReview(undefined);

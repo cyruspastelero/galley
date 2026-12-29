@@ -16,7 +16,7 @@ import { MirrorRoutes } from "./mirror-routes.js";
 import { createFromTemplate } from "./new-doc.js";
 import { DocStore, StoreError } from "./store.js";
 
-export const VERSION = "0.6.1";
+export const VERSION = "0.6.2";
 /** A stable label for links, never a credential. The root is the canonical path from DocStore. */
 export const workspaceId = (root: string) => createHash("sha256").update(root).digest("hex").slice(0, 24);
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));

@@ -149,9 +149,24 @@ describe("what a push will not do", () => {
     fake.pages.get("202")!.version = 4;
     fake.pages.get("204")!.version = 4;
     expect(await plan()).toEqual(["blocked Old notes", "blocked Refunds"]);
+    const { steps } = await pusher.plan(OPTIONS);
+    expect(steps[0]).not.toHaveProperty("reviewPageId");
+    expect(steps[1]).toMatchObject({ path: "overview/plans/refunds.md", reviewPageId: "202" });
     expect((await push()).done).toEqual([]);
     expect(JSON.stringify(fake.pages.get("202")?.body)).toContain("refund text");
     expect(fake.pages.has("204")).toBe(true);
+  });
+
+  it.each(["guessed", "moved to another space"])("does not offer a single-page review for a link that was %s", async (state) => {
+    await bring();
+    const path = "overview/old-notes.md";
+    await edit(path, "old text", "mine");
+    fake.pages.get("204")!.version = 4;
+    if (state === "guessed") await links.set(path, { ...(await links.all())[path]!, isGuess: true });
+    else fake.pages.get("204")!.spaceId = "8";
+    const { steps } = await pusher.plan(OPTIONS);
+    expect(steps).toMatchObject([{ action: "blocked", path }]);
+    expect(steps[0]).not.toHaveProperty("reviewPageId");
   });
 
   it("delete the home page, or a page with others under it that are not here", async () => {
@@ -169,6 +184,7 @@ describe("what a push will not do", () => {
     await bring();
     await edit("overview/old-notes.md", "{kept:jira macro}", "Jira was here");
     expect(await plan()).toEqual(["blocked Old notes"]);
+    expect((await pusher.plan(OPTIONS)).steps[0]).toMatchObject({ reviewPageId: "204" });
   });
 
   it("publish a doc whose picture is missing, or a diagram nobody drew", async () => {
@@ -182,6 +198,7 @@ describe("what a push will not do", () => {
   it("take over a page with the same title", async () => {
     await put("plans.md", "# Plans\n\nmine\n");
     expect(await plan({ spaceId: "7", canDraw: true })).toEqual(["blocked Plans"]);
+    expect((await pusher.plan({ spaceId: "7", canDraw: true })).steps[0]).not.toHaveProperty("reviewPageId");
     await expect(plan()).rejects.toMatchObject({ code: "needs-space" });
   });
 

@@ -23,6 +23,8 @@ export interface PushStep {
   url: string;
   /** For a new or moved page, what it goes under. For a blocked step, what is in the way. */
   detail: string;
+  /** A blocked edit can be reviewed separately, while this doc still has this page. */
+  reviewPageId?: string;
   /** What the page will not have, such as links to docs that are not pages. */
   notes: string[];
 }
@@ -405,14 +407,32 @@ export class Pusher {
     return { tracked, gone: left.filter(({ path }) => stillGone.has(path)), ambiguous };
   }
 
+  /** A separate comparison rechecks the page. A move, a guess or a title match cannot choose it. */
+  private async forReview(work: Work, detail: string, { ambiguous, mirror }: Context): Promise<Work> {
+    const item = blocked(work, detail);
+    const { tracked, page } = work;
+    const link = tracked?.link;
+    if (!tracked || !link?.pageId || !link.spaceId || link.site !== this.site || link.replacement || link.isGuess || tracked.from || tracked.guessed) return item;
+    if (page && (page.id !== link.pageId || page.spaceId !== link.spaceId)) return item;
+    if (mirror && (link.spaceId !== mirror.record.spaceId || link.source?.reviewOnly)) return item;
+    if (ambiguous.has(tracked.doc.path) || await this.store.isLink(tracked.doc.path)) return item;
+    return { ...item, step: { ...item.step, reviewPageId: link.pageId } };
+  }
+
   private async planDoc(tracked: Tracked, context: Context): Promise<Work[]> {
     const { doc, link } = tracked;
     const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, assets: doc.assets, run: null };
-    if (link?.source?.reviewOnly) return [blocked(work, REVIEW_ONLY)];
+    if (link?.source?.reviewOnly) return [await this.forReview(work, REVIEW_ONLY, context)];
     if (context.ambiguous.has(doc.path)) return [blocked(work, AMBIGUOUS)];
     if (context.scope && await this.store.isLink(doc.path)) return [blocked(work, "This file is a link to another doc. Use the original doc instead.")];
     const problem = link && context.scope?.problem(link, tracked.from);
-    if (problem) return [blocked(work, problem)];
+    if (problem && link) {
+      // A scoped pull already found the conflict. Missing pages and moves need a different decision.
+      const record = context.mirror?.record;
+      const edited = record?.conflicts.some(({ pageId, reason, isMoved }) => pageId === link.pageId && reason === problem && !isMoved)
+        && record.nodes.some(({ id, kind, version }) => id === link.pageId && kind === "page" && version > link.version);
+      return [edited ? await this.forReview(work, problem, context) : blocked(work, problem)];
+    }
     if (!link) return this.planCreate(work, doc, context);
     if (link.site === this.site) return this.planChange(work, tracked, link, context);
     return [blocked(work, `It is a page on ${link.site}, but you are connected to ${this.site}.`)];
@@ -469,9 +489,10 @@ export class Pusher {
     if (elsewhere) return [blocked(work, elsewhere)];
     // A guess is confirmed by a successful update. A blocked update cannot authorize the move on its own.
     const independent = tracked.guessed ? [] : result;
-    if (page.version !== link.version) return [...independent, blocked(work, "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep.")];
+    if (page.version !== link.version) return [...independent, await this.forReview(work, "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep.", context)];
     const { losses, removed, assets } = await this.publisher.draft(doc, link, page);
-    const problem = losses.length ? askAlone(losses) : this.problemWith(doc, assets, context);
+    if (losses.length) return [...independent, await this.forReview(work, askAlone(losses), context)];
+    const problem = this.problemWith(doc, assets, context);
     if (problem) return [...independent, blocked(work, problem)];
     const step: PushStep = { ...work.step, action: "update", notes: removed.length ? [`Takes off the page: ${removed.join(", ")}.`] : [] };
     return [...result, { ...work, assets, step, run: () => this.publish(doc, context, link.spaceId, null, page) }];
