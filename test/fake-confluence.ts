@@ -35,6 +35,8 @@ export async function startFakeConfluence() {
   /** Status to answer with, by path. 0 drops the connection. With "?cursor" after the path, only for the rest of a long list. */
   const failures = new Map<string, number>();
   const attachments = new Map<string, string[]>();
+  /** What is in an attachment, by its name. "picture bytes" when left out. */
+  const contents = new Map<string, string>();
   /** The home page of each space, by space id. */
   const homes = new Map<string, string>();
   /** Each runs once, before the first request it matches is answered: somebody working in Confluence at the same time. */
@@ -113,8 +115,9 @@ export async function startFakeConfluence() {
     const trashed = request.method === "GET" && query.getAll("status").includes("trashed") ? trash.get(id) : undefined;
     if (trashed) return send(200, reply({ ...trashed, status: "trashed" }));
     if (path.endsWith("/direct-children")) return send(200, { results: childrenOf(path.split("/").at(-2) ?? ""), _links: {} });
-    if (path === "/media/file") return void response.writeHead(200).end("picture bytes");
-    if (path.endsWith("/download")) return void response.writeHead(302, { location: `http://localhost:${request.socket.localPort}/media/file` }).end();
+    if (path === "/media/file") return void response.writeHead(200).end(contents.get(query.get("of") ?? "") ?? "picture bytes");
+    const file = /\/attachment\/att-([^/]+)\/download$/.exec(path)?.[1];
+    if (file) return void response.writeHead(302, { location: `http://localhost:${request.socket.localPort}/media/file?of=${file}` }).end();
     if (!page) return send(404, { errors: [{ title: "Not found" }] });
     if (path.endsWith("/child/attachment")) {
       if (request.headers["x-atlassian-token"] !== "nocheck") return send(403, {});
@@ -156,6 +159,7 @@ export async function startFakeConfluence() {
     failures,
     hooks,
     attachments,
+    contents,
     requests,
     close: () => new Promise<void>((resolve) => void server.close(() => resolve())),
   };

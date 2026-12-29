@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { dirname, join, posix, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { configFolder } from "./config-folder.js";
+import type { SavedDiagram } from "./drawio.js";
 import { type Originals, pack, unpack } from "./originals.js";
 
 /** Which Confluence page a doc became. */
@@ -19,6 +20,8 @@ export interface PageLink {
   lost?: string[];
   /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
   originals?: string;
+  /** The draw.io diagrams of the page, with full paths. Missing when Galley never looked for them. */
+  diagrams?: SavedDiagram[];
   /** The page holds everything the doc does, so a newer import may replace it. */
   isImported?: boolean;
   /** The page of the doc above this one when both last matched. Empty for none. A different one means the doc was moved. */
@@ -94,7 +97,8 @@ export class PageLinks {
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
       const known = before?.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
       const { under, seenFrom } = link.under === undefined ? known : link;
-      return { ...links, [this.key(path)]: { ...link, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }) } };
+      const diagrams = link.diagrams ?? (before?.pageId === link.pageId ? before.diagrams : undefined);
+      return { ...links, [this.key(path)]: { ...link, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) } };
     }, saved);
   }
 
