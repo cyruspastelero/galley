@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 
 const FOLDER = [".galley", "history"] as const;
 /** A text is written before the version that names it, perhaps by another process. */
 const UNUSED_MS = 60 * 60_000;
+/** Far more than Galley writes about one version. */
+const MAX_VERSION_BYTES = 32 * 1024;
 /** The only names that are ever deleted. */
 export const VERSION_FILE = /^[0-9a-z]{13}\.json$/;
 export const TEXT_FILE = /^[0-9a-f]{64}\.md$/;
@@ -15,11 +17,12 @@ export const DOC_FOLDER = /^[0-9a-f]{32}$/;
 const hasCode = (error: unknown, code: string): boolean => error instanceof Error && "code" in error && error.code === code;
 
 /** Null when it is not there. A link or a pipe is not something Galley put there. */
-async function readPlain(file: string): Promise<string | null> {
+async function readPlain(file: string, limit = Infinity): Promise<string | null> {
   try {
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      return (await handle.stat()).isFile() ? await handle.readFile("utf8") : null;
+      const info = await handle.stat();
+      return info.isFile() && info.size <= limit ? await handle.readFile("utf8") : null;
     } finally {
       await handle.close();
     }
@@ -75,7 +78,18 @@ export async function namesIn(pattern: RegExp, home: string, ...inside: string[]
 
 export async function readFrom(name: string, home: string, ...inside: string[]): Promise<string | null> {
   const folder = await realFolder(home, ...inside);
-  return folder ? readPlain(join(folder, name)) : null;
+  return folder ? readPlain(join(folder, name), VERSION_FILE.test(name) ? MAX_VERSION_BYTES : Infinity) : null;
+}
+
+/**
+ * True when this path, or the nearest folder of it that exists, is really in `home`, with every link followed. Both sides
+ * are compared as they really are, because a folder such as /tmp can be a link itself.
+ */
+export async function isReallyIn(home: string, path: string): Promise<boolean> {
+  let existing = path;
+  while (!(await lstat(existing).then(() => true, () => false))) existing = dirname(existing);
+  const [real, base] = await Promise.all([existing, home].map((one) => realpath(one).catch(() => null)));
+  return !!real && !!base && (real === base || real.startsWith(base.endsWith(sep) ? base : base + sep));
 }
 
 /** `isOld` leaves alone what another process may just have written. */
@@ -96,9 +110,8 @@ export async function makeFolder(home: string, ...inside: string[]): Promise<str
     });
     if (!(await isFolder(path))) throw new Error(`${path} is not a folder.`);
     if (part !== FOLDER[1]) continue;
-    await writeFile(join(path, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 }).catch((error: unknown) => {
-      if (!hasCode(error, "EEXIST")) throw error;
-    });
+    // A folder from a repository can come with other rules, and git would then take copies of the docs.
+    if ((await readPlain(join(path, ".gitignore"))) !== "*\n") await writeWhole(join(path, ".gitignore"), "*\n");
   }
   return path;
 }

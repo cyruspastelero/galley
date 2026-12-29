@@ -144,3 +144,92 @@ it("a version is only ever looked up by an id of the right form", async () => {
   }
   expect((await store.version("a.md", "0mjabcdef0000")).markdown).toBe("secret");
 });
+
+describe("what a history from somebody else says", () => {
+  /** Later than the one in the lookalike. */
+  const ID = "0mjabcdeg0000";
+  const folderOf = (home: string, path: string): string => join(home, ".galley/history/docs", sha(path).slice(0, 32));
+  /** A version that Galley did not write. */
+  async function forge(home: string, path: string, entry: object, id = ID): Promise<void> {
+    await mkdir(folderOf(home, path), { recursive: true });
+    await writeFile(join(folderOf(home, path), `${id}.json`), JSON.stringify({ path, by: "disk", hash: sha("secret"), size: 6, ...entry }));
+  }
+  const textsOf = async (store: DocStore, path: string): Promise<string[]> => Promise.all((await store.versions(path)).map(async ({ id }) => store.version(path, id).then(({ markdown }) => markdown, () => "")));
+
+  it("a move from behind a linked folder shows nothing from there", async () => {
+    const outside = join(around, "elsewhere");
+    await lookalike(outside, "b.md");
+    await mkdir(join(outside, "deep"));
+    await lookalike(join(outside, "deep"), "b.md");
+    await symlink(outside, join(root, "linked"));
+    await writeFile(join(root, "a.md"), "one");
+    const before = await stateOf(outside);
+    for (const other of ["linked/b.md", "linked/deep/b.md", "linked/not-there/b.md"]) {
+      await forge(root, "a.md", { by: "moved", hash: sha("one"), other });
+      const store = await DocStore.open(root);
+      expect(await textsOf(store, "a.md")).not.toContain("secret");
+      await store.noteDisk("a.md");
+      await store.history.moved(join(root, "a.md"), join(root, "linked/b.md"), "one");
+      await store.history.tidy(root);
+      expect(await stateOf(outside), other).toEqual(before);
+    }
+  });
+
+  it("a move from outside the folder is not followed", async () => {
+    await lookalike(around, "b.md");
+    for (const folder of [around, join(around, ".galley"), join(around, ".galley/history")]) await chmod(folder, 0o700);
+    for (const other of ["../b.md", "x/../../b.md", join(around, "b.md"), "", "b.txt", "x\u0000/b.md", ["b.md"], 7]) {
+      await forge(root, "a.md", { by: "moved", hash: sha("one"), other });
+      const store = await DocStore.open(root);
+      expect(await textsOf(store, "a.md"), String(other)).not.toContain("secret");
+      expect((await store.versions("a.md")).map(({ what }) => what), String(other)).toEqual(["Moved here"]);
+    }
+  });
+
+  it("a circle of moves ends", async () => {
+    for (let index = 0; index < 200; index += 1) {
+      const id = `0mj${String(index).padStart(6, "0")}0000`;
+      await forge(root, "a.md", { by: "moved", other: "b.md" }, id);
+      await forge(root, "b.md", { by: "moved", other: index % 2 ? "a.md" : "b.md" }, id);
+    }
+    expect((await (await DocStore.open(root)).versions("a.md")).length).toBeGreaterThan(0);
+  });
+
+  it("every field that is not as Galley writes it makes the version count for nothing", async () => {
+    const wrong = [{ by: "Claude" }, { by: "constructor" }, { by: 1 }, { hash: "../../../secret" }, { hash: sha("x").toUpperCase() }, { hash: null }, { size: "6" }, { size: -1 }, { size: 1.5 }, { size: null }];
+    for (const entry of wrong) {
+      await forge(root, "a.md", entry);
+      expect(await (await DocStore.open(root)).versions("a.md"), JSON.stringify(entry)).toEqual([]);
+    }
+    await forge(root, "a.md", { padding: "x".repeat(100_000) });
+    expect(await (await DocStore.open(root)).versions("a.md")).toEqual([]);
+  });
+
+  it("a version from the future does not hide what is written now", async () => {
+    await forge(root, "a.md", { hash: sha("one") }, "zzzzzzzzz0000");
+    await writeFile(join(root, "a.md"), "one");
+    const store = await DocStore.open(root);
+    await store.noteDisk("a.md");
+    expect(await textsOf(store, "a.md")).toEqual(["one"]);
+  });
+
+  it("the text that a restore replaces is kept, whatever the history says about it", async () => {
+    await lookalike(root, "a.md");
+    const now = (Date.now() - 1000).toString(36).padStart(9, "0");
+    await forge(root, "a.md", { hash: sha("mine!!") }, `${now}0000`);
+    // The right name and length, but another text.
+    await writeFile(join(root, ".galley/history/texts", `${sha("mine!!")}.md`), "forged");
+    await writeFile(join(root, "a.md"), "mine!!");
+    const store = await DocStore.open(root);
+    const { replaced } = await store.restore("a.md", "0mjabcdef0000", hashText("mine!!"));
+    expect((await store.version("a.md", replaced!)).markdown).toBe("mine!!");
+  });
+
+  it("git never gets the versions, also when the folder came with other rules", async () => {
+    await mkdir(join(root, ".galley/history"), { recursive: true });
+    await writeFile(join(root, ".galley/history/.gitignore"), "!*\n");
+    await writeFile(join(root, "a.md"), "one");
+    await (await DocStore.open(root)).noteDisk("a.md");
+    expect(await readFile(join(root, ".galley/history/.gitignore"), "utf8")).toBe("*\n");
+  });
+});

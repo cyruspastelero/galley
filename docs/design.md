@@ -184,7 +184,8 @@ restored, moved, trashed or deleted. Which agent wrote to the disk is not known,
   own and nobody else can write there. So the app and a command run in a folder inside find the same one. It has a `.gitignore`
   of `*`, and only the reader's account can read it.
 - **Hostile folders.** `history-files.ts` checks that each level is a real folder right before it reads, writes or deletes
-  something, and deletes only names that Galley gives.
+  something, and deletes only names that Galley gives. What a version says about itself is checked field by field
+  (`parseEntry`), and a move is only followed to a place that really is in the same folder, with links followed.
 
 What can still be lost:
 

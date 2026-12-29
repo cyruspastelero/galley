@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstat, lutimes } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { DocVersion, Fate, Writer } from "../core/types.js";
-import { DOC_FOLDER, isPrivate, makeFolder, namesIn, readFrom, realFolder, remove, TEMPORARY_FILE, TEXT_FILE, VERSION_FILE, writeWhole } from "./history-files.js";
+import { DOC_FOLDER, isPrivate, isReallyIn, makeFolder, namesIn, readFrom, realFolder, remove, TEMPORARY_FILE, TEXT_FILE, VERSION_FILE, writeWhole } from "./history-files.js";
+import { isDocPath } from "./store.js";
 import { drop, type Entry, thin } from "./history-limits.js";
 
 const TIDY_EVERY_MS = 24 * 60 * 60_000;
@@ -11,6 +12,8 @@ const SAME_MS = 10_000;
 const TIME_LENGTH = 9;
 const ID = /^[0-9a-z]{13}$/;
 const HASH = /^[0-9a-f]{64}$/;
+/** Clocks differ a little. A version from later than this would hide everything that is written now. */
+const AHEAD_MS = 60 * 60_000;
 
 const WORDS: Record<Writer | Fate, string> = {
   found: "First seen by Galley",
@@ -19,8 +22,8 @@ const WORDS: Record<Writer | Fate, string> = {
   galley: "Written by Galley",
   synced: "Synced from Confluence",
   restored: "Restored",
-  moved: "Moved here from",
-  left: "Moved to",
+  moved: "Moved here",
+  left: "Moved away",
   trashed: "Moved to the trash",
   deleted: "Deleted on disk",
 };
@@ -44,6 +47,10 @@ function newId(): string {
   return last.toString(36).padStart(TIME_LENGTH, "0") + (randomBytes(4).readUInt32BE() % 36 ** 4).toString(36).padStart(4, "0");
 }
 
+/**
+ * A version as it is in its file, or null. The docs folder can come from somebody else, so nothing in it is taken as it is:
+ * the time comes from the name of the file, and every other field must be what Galley could have written.
+ */
 function parseEntry(id: string, text: string | null): Entry | null {
   let data: unknown = null;
   try {
@@ -52,10 +59,13 @@ function parseEntry(id: string, text: string | null): Entry | null {
     return null; // Not something Galley wrote.
   }
   if (typeof data !== "object" || data === null) return null;
+  const time = parseInt(id.slice(0, TIME_LENGTH), 36);
   const { by, hash, size, other, held } = data as Partial<Record<keyof Entry, unknown>>;
-  if (typeof by !== "string" || !Object.hasOwn(WORDS, by) || typeof hash !== "string" || !HASH.test(hash) || typeof size !== "number") return null;
-  const isInside = typeof other === "string" && other.split("/").every((part) => part !== "" && !part.startsWith("."));
-  return { id, time: parseInt(id.slice(0, TIME_LENGTH), 36), by: by as Entry["by"], hash, size, ...(isInside ? { other } : {}), ...(held === true ? { held } : {}) };
+  if (time > Date.now() + AHEAD_MS || typeof by !== "string" || !Object.hasOwn(WORDS, by)) return null;
+  if (typeof hash !== "string" || !HASH.test(hash) || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) return null;
+  // Only a doc path from this folder down. Whether it also leads there is looked at before it is followed.
+  const isPath = typeof other === "string" && isDocPath(other) && !/[\p{Cc}\\]/u.test(other) && other.split("/").every((part) => part !== "");
+  return { id, time, by: by as Entry["by"], hash, size, ...(isPath ? { other } : {}), ...(held === true ? { held } : {}) };
 }
 
 const told = new Set<string>();
@@ -70,7 +80,10 @@ const byId = (a: Entry, b: Entry): number => (a.id < b.id ? -1 : 1);
 /** Of the versions of one doc, oldest first. */
 const idsIn = async (home: string, doc: string): Promise<string[]> => (await namesIn(VERSION_FILE, home, "docs", doc)).map((name) => name.slice(0, -".json".length));
 
-const describe = ({ id, time, by, size, other }: Entry): DocVersion => ({ id, time: new Date(time).toISOString(), by, what: other && FATES.has(by) ? `${WORDS[by]} ${other}` : WORDS[by], size });
+const describe = ({ id, time, by, size, other }: Entry): DocVersion => {
+  const what = other && by === "moved" ? `Moved here from ${other}` : other && by === "left" ? `Moved to ${other}` : WORDS[by];
+  return { id, time: new Date(time).toISOString(), by, what, size };
+};
 
 /**
  * Every version of a doc that Galley saw, in `.galley/history`. Each text and each version is a file of its own that never
@@ -95,8 +108,9 @@ export class History {
   seen(file: string, markdown: string): Promise<string | null> {
     return this.trying(async () => {
       const newest = await this.newest(file);
-      if (newest && !isOver(newest) && newest.hash === sha(markdown)) return newest.id;
-      return this.add(file, markdown, newest ? "disk" : "found");
+      if (!newest || isOver(newest) || newest.hash !== sha(markdown)) return this.add(file, markdown, newest ? "disk" : "found");
+      await this.keepText(newest.home, newest.hash, markdown);
+      return newest.id;
     });
   }
 
@@ -235,9 +249,8 @@ export class History {
   private async keepText(home: string, hash: string, markdown: string): Promise<void> {
     const file = join(await makeFolder(home, "texts"), `${hash}.md`);
     const now = new Date();
-    const info = await lstat(file).catch(() => null);
     // The new time tells a process that is tidying up that this text is in use.
-    if (info?.isFile() && info.size === Buffer.byteLength(markdown) && (await lutimes(file, now, now).then(() => true, () => false))) return;
+    if ((await readFrom(`${hash}.md`, home, "texts")) === markdown && (await lutimes(file, now, now).then(() => true, () => false))) return;
     await writeWhole(file, markdown);
   }
 
@@ -253,10 +266,15 @@ export class History {
   private async homes(file: string): Promise<string[]> {
     const found: string[] = [];
     for (let folder = dirname(file); ; folder = dirname(folder)) {
-      const isOpened = folder === this.base || folder.startsWith(this.base + sep);
-      if ((await realFolder(folder)) && (isOpened || (await isPrivate(folder)))) found.push(folder);
+      if ((await realFolder(folder)) && (await this.mayUse(folder))) found.push(folder);
       if (folder === dirname(folder)) return found;
     }
+  }
+
+  private async mayUse(folder: string): Promise<boolean> {
+    if (await isReallyIn(this.base, folder)) return true;
+    const isAbove = this.base.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+    return isAbove && isPrivate(folder);
   }
 
   /** Under this path only, oldest first. */
@@ -296,12 +314,15 @@ export class History {
     const waiting: [file: string, before: number][] = [[file, Infinity]];
     for (let next = waiting.pop(); next; next = waiting.pop()) {
       const [path, before] = next;
+      // Each step goes back in time, and no path is looked at twice for the same time or an earlier one, so a circle ends.
       if ((visited.get(path) ?? -1) >= before) continue;
       visited.set(path, before);
       for (const entry of await this.entries(path)) {
         if (entry.time >= before) continue;
         found.set(entry.id, entry);
-        if (entry.by === "moved" && entry.other) waiting.push([join(entry.home, ...entry.other.split("/")), entry.time]);
+        if (entry.by !== "moved" || !entry.other) continue;
+        const source = join(entry.home, ...entry.other.split("/"));
+        if (await isReallyIn(entry.home, source)) waiting.push([source, entry.time]);
       }
     }
     return [...found.values()].sort(byId);
