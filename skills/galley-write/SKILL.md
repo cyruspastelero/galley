@@ -18,6 +18,60 @@ reads it there and decides when it is published.
 5. **Check it.** Run `galley check <file> --json` and fix every warning. It gives line numbers.
 6. **Report** the path, what the doc says in a sentence or two, and anything you guessed or left open.
 
+## Make it read like a person wrote it
+
+A page reads as AI slop when it is padded, repeats itself, or is decorated. Write it as someone on the team who knows the
+work and respects the reader's time:
+
+- **Open with the point.** The first two sentences say what changed, was decided or is needed, and for whom. Use the real
+  numbers, names and dates.
+- **Say each fact once.** Give it one home, where the reader who needs it will look. A date in the table isn't repeated in
+  the introduction, a task and a panel. When the page is done, look for each date and number, and keep one.
+- **Write only what you know.** Everything on the page comes from the reader, the code or a source you checked. Advice,
+  reasons and consequences count too: if nobody told you, leave it out. Write a gap as an open question, with who can
+  answer it.
+- **Explain in paragraphs.** Two or three connected sentences carry a reason. Bullets are for three or more separate items.
+- **Let content earn its heading.** A section has at least a short paragraph, a list or a table. Join one-line sections to
+  their neighbour. Headings are specific and in sentence case, without emoji.
+- **Keep formatting quiet.** Most of the page is plain text. A page of one or two screens needs about two kinds of component.
+  Bold marks the few words somebody scans for.
+- **Use everyday verbs.** "Uses", "is", "fixes" and "lets you". Vary the length of sentences, and write the way you'd
+  explain it to a colleague.
+- **Stop when it's said.** The last line is the last useful fact. There is no summary, conclusion or "next steps" that
+  repeats the page.
+
+| Slop | Better |
+|---|---|
+| This document provides a comprehensive overview of our new export solution. | Exports over 50,000 rows time out, so from 2 February they run on a queue. |
+| 🚀 **Key benefits:** improved reliability, enhanced user experience | 212 exports failed in November. On a queue, a long export can't time out. |
+| It's not just faster, it's a whole new way to export. | Customers get an email with a link instead of waiting on the page. |
+| Various stakeholders will be engaged as appropriate. | Priya decides by 9 January whether the link needs a login. |
+
+### The second read
+
+Before you report, read the page once as a busy colleague and fix what they would notice:
+
+| Look for | Do this |
+|---|---|
+| "Not just X, but Y", or a denial nobody asked for | Say Y. Keep a contrast when both halves tell the reader something |
+| A last line that names the lesson: "This matters because…", "Overall…" | Cut it |
+| A run-up: "Here's what you need to know", "This page covers…" | Start with the fact it announces |
+| Three items where the third is filler | Keep the real ones |
+| An ending that explains the importance: "…, highlighting the need for…" | Stop after the fact, or give the actual result |
+| "Serves as", "features", "robust", "crucial", "seamless", "leverage" | "Is", "has", or the detail behind the praise |
+| `**Speed:** Speed is better` in every bullet | A sentence, or a table when readers compare |
+| Dashes joining clause after clause | A full stop, "because", "so" or "if" |
+| "May potentially", "it could be argued" | One "may", and only when it is uncertain |
+| A first sentence that repeats its heading | Start with the second sentence |
+| "An error was made", "it was decided" | Name who, when the reader needs to know |
+
+One of these alone can be fine. Several in a passage mean it needs rewriting. While you fix the wording, keep every number,
+name, date, quotation, warning and limit exactly as it was, and keep "may" and "will" apart. When the page is the reader's
+own text, keep their voice and change only what you were asked to change.
+
+These checks draw on [humanizer](https://github.com/blader/humanizer) by Siqi Chen (MIT). If that skill is installed, use it
+for this read.
+
 ## Choosing Confluence components
 
 A Confluence page has about 760 pixels for text, roughly 95 characters. Pick the block by what the reader needs from it.
@@ -26,12 +80,15 @@ A Confluence page has about 760 pixels for text, roughly 95 characters. Pick the
 |---|---|---|
 | Heading | Every section | Go down one level at a time. Say what the section says: "Refunds time out at 02:00", not "Overview" |
 | Table | Comparing things that share the same fields | See below |
-| Diagram | A flow, a sequence, or parts and how they connect | See below |
+| Diagram | A flow that branches, a sequence, or parts and how they connect | A straight line of steps is a sentence or a numbered list. See below |
 | Panel | The one thing a skimmer must not miss | A sentence or two, at most two panels per screen. `WARNING` and `CAUTION` only when something can go wrong |
 | Expand | Logs, long examples, background | Give it a title that says what is inside. Never hide a decision, a risk or a step |
 | Status | The state of a row or a project | One to three words. The same word and colour for the same state all through the doc. The word carries the meaning, not the colour |
-| Decision | Something already settled | One per decision, with the reason |
+| Decision | Something already settled | One per decision, with the reason and what was turned down |
 | Action item | Work somebody will do | Name the owner and add a `{date:…}` |
+| Table of contents, `{toc}` | A long reference page or runbook people jump around in | At the top, on pages with about six headings or more |
+| Child pages, `{children}` | A parent page | One line on what the section covers, then the list. Don't write the list by hand |
+| Columns, `{columns}` | Two or three short things read side by side, such as before and after | A few lines each. Tables, code and wide diagrams need the full width |
 | Code block | Commands, config, output | Always name the language. Break lines over about 90 characters |
 
 **Tables.** Galley sets the widths. A table is 760 pixels wide, or 960 when five or more columns need the room, and a column

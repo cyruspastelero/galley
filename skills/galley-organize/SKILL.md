@@ -1,6 +1,6 @@
 ---
 name: galley-organize
-description: Use when asked to set up Galley on a folder that already has Markdown files, to tidy, sort, restructure or rename docs, or to match local docs with pages that are already in Confluence.
+description: Use when asked to set up Galley on a folder that already has Markdown files, to tidy, sort, restructure, rename or delete docs, to rearrange Confluence pages, or to match local docs with pages that are already in Confluence.
 ---
 
 # Organizing docs with Galley
@@ -18,19 +18,22 @@ Folders are the page tree. `payments.md` is the parent page of everything in `pa
 
 1. If the reader named both paths, go ahead. If you are choosing the paths, show the plan as a list of `from → to` first and
    wait for a yes.
-2. Move each doc with `galley move <from> <to>`. `mv` and `git mv` make Galley forget which Confluence page the doc became.
-3. Relative links and picture paths don't move with the doc. Search for the old paths and fix them, in the moved doc and in
-   the docs that link to it.
+2. Move each doc with `galley move <from> <to>`. The docs in the folder of the same name go with it. Links to and from every
+   moved doc, and its pictures, keep working.
+3. Don't use `mv` or `git mv`. They break links and pictures.
 4. Give a folder of docs a parent: `payments.md` beside `payments/`, with a title and a line on what is inside.
 5. Run `galley check` on what you touched and `galley list` once more. No doc should be missing.
 
 Merging or deleting docs loses text, so ask about each one.
 
+Nothing changes in Confluence until the folder is pushed. When the reader wants the pages rearranged there too, use the
+galley-publish skill.
+
 ## Docs that are already in Confluence
 
 | Where it is | Do this |
 |---|---|
-| Only in Confluence | `galley import <page address> --into <folder>` |
+| Only in Confluence | `galley import <page address> --into <folder>`, or `--mine` for the reader's personal space |
 | Here and there, with the same title | Nothing. Publishing finds the page and asks before it replaces it |
 | Here and there, with different titles | Publish with `--page <page address>` |
 
