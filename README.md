@@ -94,8 +94,10 @@ replaces is kept too.
 Agents have the same on the command line, also while the app is closed. They note the version before an edit, and afterwards
 `galley history <file.md> --since <version>` shows them whether somebody else wrote in between and what is gone from the doc.
 
-Galley keeps what it sees while the app is open, and the text of every doc that one of its commands reads or changes. It keeps 90 days, and always the newest 20
-versions of each doc.
+Galley keeps what it sees while the app is open, and the text of every doc that one of its commands reads or changes. It
+keeps 90 days, and always the newest 20 versions of each doc.
+
+![The history of a plan: the times on the left, and on the right what an agent took out, crossed out](docs/images/history.png)
 
 ### Publish as yourself
 
@@ -273,12 +275,14 @@ one of them when they open the folder. It also adds six skills, for Claude Code 
 
 **Several agents can work in one folder at the same time.** Each doc is a file of its own, so agents that write different docs
 don't get in each other's way. If two want the same new name, the first gets it and the other is told to choose another.
-Moves take turns, so links between docs keep working. Give each agent its own doc: Galley can't stop two programs from
-writing over each other in one file.
+Moves take turns, so links between docs keep working. Give each agent its own doc where you can: Galley can't stop two
+programs from writing over each other in one file. If it happens, the [history](#get-a-text-back) shows what is gone and has
+the text to put back.
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 
-Agents can also run Galley. Add `--json` to `new`, `check`, `diagrams`, `list`, `survey`, `move`, `import`, `sync`, `publish`, `replace` or `push` for output a program can read:
+Agents can also run Galley. Add `--json` to a command such as `new`, `check`, `list`, `history`, `survey`, `publish` or `push`
+for output a program can read:
 
 ```sh
 galley list --json                                   # every doc, and whether it is published
@@ -338,6 +342,7 @@ template doesn't get published by accident.
 | `galley disconnect <site>` | Disconnect a site and delete its token |
 | `galley publish plan.md --space ENG` | Create the page, or update it. Diagrams need the app |
 | `galley list` | List docs, and which are Confluence pages |
+| `galley history plan.md` | List the versions of a doc. `--since` says what changed after one, `--restore` puts one back |
 | `galley move old.md new.md` | Move or rename a doc and the docs under it. Links and pages follow |
 | `galley import <page link>` | Save a page and the pages under it as docs. `--mine` copies your personal space |
 | `galley sync [folder]` | Copy your personal space, and later bring what changed there. Sends nothing |
@@ -350,8 +355,8 @@ template doesn't get published by accident.
 ## Privacy and security
 
 - Your docs stay in your folder. There is no Galley account, no telemetry and no cloud copy.
-- Galley contacts only Atlassian, and only when you connect, publish, import, sync, push or replace a page. A synced copy looks for changes by
-  itself while the app is open. Turn syncing off to stop that.
+- Galley contacts only Atlassian, and only when you connect, publish, import, sync, push or replace a page. A synced copy
+  looks for changes by itself while the app is open. Turn syncing off to stop that.
 - The app answers on your own computer only, and needs the key in the link it prints. The plain address shows no docs in a
   browser that never used that link.
 - Your API token is kept in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian, and

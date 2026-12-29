@@ -69,6 +69,8 @@ async function isSameFile(a: string, b: string): Promise<boolean> {
   return !!first && !!second && first.ino === second.ino && first.dev === second.dev;
 }
 
+const CURRENT_ATTEMPTS = 5;
+
 export class DocStore {
   /** Writes run one at a time, so a save cannot slip between another save's check and its write. */
   private constructor(
@@ -205,13 +207,19 @@ export class DocStore {
 
   /** The text as it is now, in a version that stays for whoever asks. Null when there is no doc, or it could not be kept. */
   async current(path: string): Promise<DocVersion | null> {
-    await this.noteDisk(path);
     const file = await this.resolveDoc(path);
-    const markdown = await this.textOf(file, path);
-    if (markdown === null) return null;
-    await this.history.hold(file);
-    const [newest] = await this.history.versions(file);
-    return newest && (await this.history.isText(file, newest.id, markdown)) ? newest : null;
+    for (let attempt = 1; ; attempt += 1) {
+      await this.noteDisk(path);
+      const markdown = await this.textOf(file, path);
+      if (markdown === null) return null;
+      const seen = await this.history.seen(file, markdown);
+      if (seen === null) return null;
+      await this.history.hold(file);
+      const [newest] = await this.history.versions(file);
+      if (newest && (await this.history.isText(file, newest.id, markdown))) return newest;
+      // Somebody else wrote meanwhile. If they go on, the text that was read is still a version to go back to.
+      if (attempt === CURRENT_ATTEMPTS) return this.history.find(file, seen);
+    }
   }
 
   /**

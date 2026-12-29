@@ -259,3 +259,22 @@ describe("limits", () => {
     expect(await told("a.md")).toEqual(["found: one"]);
   });
 });
+
+it.each([1, 3, 50])("tells an agent a current version when others write at that moment, %i times", async (times) => {
+  await put("a.md", "mine");
+  const other = await DocStore.open(root);
+  const hold = History.prototype.hold;
+  let left = times;
+  const spy = vi.spyOn(History.prototype, "hold").mockImplementation(async function (this: History, file: string) {
+    if (left > 0) {
+      left -= 1;
+      await put("a.md", `theirs ${left}`);
+      await other.noteDisk("a.md");
+    }
+    return hold.call(this, file);
+  });
+  const version = await store.current("a.md").finally(() => spy.mockRestore());
+  expect(version).not.toBeNull();
+  // It is a text that was really there, and it can be asked for again.
+  expect((await store.version("a.md", version!.id)).markdown).toMatch(/^(mine|theirs)/);
+});
