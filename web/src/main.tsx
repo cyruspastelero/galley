@@ -15,7 +15,8 @@ import { useOutput } from "./output";
 import { Original } from "./Original";
 import { Reader } from "./Reader";
 import { FolderView } from "./References";
-import { ImportDialog, PushDialog } from "./Sync";
+import { ImportDialog } from "./ImportDialog";
+import { PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
 import { folderOf, link, localLink } from "./model";
 import { carry, sessionFor, useProof } from "./proof";
@@ -39,7 +40,7 @@ import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type SyncModal = "import" | "push" | "bulk" | "added";
+type SyncModal = "import" | "sync-folder" | "push" | "bulk" | "added";
 type Modal = Operation | MirrorModal | SyncModal | "link-original" | "replace" | "history" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
@@ -73,7 +74,8 @@ function useDesk() {
   const session = useProof(root, path.endsWith("/") ? "" : path, revision);
   const review = useReview(session);
   const mirror = workspace.mirror;
-  const output = useOutput(session, root, path, !mirror || (mirror.isSynced && !mirror.isRunning && !workspace.progress));
+  const inMirror = mirror && path.startsWith(mirror.folder + "/");
+  const output = useOutput(session, root, path, !inMirror || (mirror.isSynced && !mirror.isRunning && !workspace.progress));
   const [modal, show] = useState<Modal>();
   const [hidden, hide] = useState(false);
   const mobile = useMedia("(max-width:759px)");
@@ -96,7 +98,7 @@ function useDesk() {
   // what happened. A layout effect, so it cannot close a dialog that was opened right after.
   useLayoutEffect(() => {
     const planned = next.current;
-    show((open) => planned ?? (open === "new" || open === "import" || open === "push" || open === "bulk" || open === "added" ? open : undefined));
+    show((open) => planned ?? (open === "new" || open === "import" || open === "sync-folder" || open === "push" || open === "bulk" || open === "added" ? open : undefined));
     next.current = undefined;
   }, [session.proof]);
   useLayoutEffect(() => {
@@ -108,9 +110,11 @@ function useDesk() {
 
   const replacing = useReplace({ session, page: output.page, views, workspace, isOpen: modal === "replace", show: () => show("replace") });
   const source = views.place === "mine" ? output.page.info?.source : undefined;
+  const folder = source ? views.imports.find((item) => item.site === source.site && path.startsWith(item.path + "/")) : undefined;
   const ready = !output.dirty && output.page.ready && !session.loadError;
   const original = source && {
     source,
+    folder: folder && { title: folder.title, sync: () => views.syncFolder(folder), busy: views.running },
     update: ready && !source.isReplacing ? () => output.updateOriginal(source) : undefined,
     replace: ready ? () => replacing.original(source) : undefined,
   };
@@ -181,6 +185,7 @@ function paletteActions(desk: Desk) {
       { label: "Copy for Google Docs or Word", run: () => copy("google") },
     );
   if (desk.linkOriginal) actions.push({ label: "Link original…", run: desk.linkOriginal });
+  if (desk.original?.folder && !desk.original.folder.busy) actions.push({ label: "Sync folder", run: desk.original.folder.sync });
   if (desk.original?.update) actions.push({ label: "Update original", run: desk.original.update });
   if (desk.original?.replace) actions.push({
     label: desk.original.source.isReplacing ? "Continue replacement…" : "Replace original…",
@@ -383,13 +388,16 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: SyncModal }) {
     if (modal === "bulk" && folder !== undefined) views.bulk(folder);
     else desk.show(modal);
   }, isAnother);
-  if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} select={views.select} />;
   const open = (path: string, target?: { site: string; pageId: string }) => {
     close();
     views.select(path, "go-to");
     location.hash = link(path);
     if (target) desk.reviewPage({ path, ...target });
   };
+  if (modal === "import" || modal === "sync-folder") {
+    return <ImportDialog close={close} connect={connect} open={open} workspace={workspace}
+      target={modal === "sync-folder" ? views.selectedImport : undefined} reload={views.reloadImports} />;
+  }
   return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close}
     connect={connect} open={open} resolve={(conflict) => { close(); views.askResolve(conflict); }} />;
 }
@@ -446,7 +454,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
           }}
         />
       )}
-      {(modal === "import" || modal === "push" || modal === "bulk" || modal === "added") && <SyncDialog desk={desk} modal={modal} />}
+      {(modal === "import" || modal === "sync-folder" || modal === "push" || modal === "bulk" || modal === "added") && <SyncDialog desk={desk} modal={modal} />}
       {modal === "replace" && desk.replacing.job && (
         <ReplaceDialog job={desk.replacing.job} connect={desk.replacing.connect} titleOf={desk.replacing.titleOf} close={close} />
       )}

@@ -38,6 +38,15 @@ export interface Replacement {
   refused?: string[];
 }
 
+/** The verified root of an import into My docs. Its path is relative to this workspace. */
+export interface ImportedFolder {
+  root: string;
+  id: string;
+  spaceKey: string;
+  title: string;
+  path: string;
+}
+
 /** Which Confluence page a doc became. */
 export interface PageLink {
   pageId: string;
@@ -49,7 +58,7 @@ export interface PageLink {
   /** Hash of the Markdown that was fully published. Empty while a publish is unfinished. */
   hash: string;
   /** Only explicit imports and local copies remember an original. Detached copies are never published by a push. */
-  source?: { accountId: string; title: string; trail: string[]; detached: boolean; reviewOnly?: true };
+  source?: { accountId: string; title: string; trail: string[]; detached: boolean; reviewOnly?: true; folder?: ImportedFolder };
   /** What the page has that this doc could not hold when it was imported. Publishing would delete it. */
   lost?: string[];
   /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
@@ -237,8 +246,11 @@ export class PageLinks {
         throw new StoreError("conflict", "This document already has a different original. Check its source before continuing.");
       }
       const origin = link.source ?? (samePage || handoff ? before?.source : undefined);
-      // A later import refreshes the trail. It cannot make a manually linked draft eligible for a folder push.
-      const source = origin && before?.source?.reviewOnly ? { ...origin, reviewOnly: true as const } : origin;
+      // A page refresh or replacement may update the trail. It must preserve the folder and individual review.
+      const folder = origin?.folder ?? before?.source?.folder;
+      const source = origin && (folder || before?.source?.reviewOnly)
+        ? { ...origin, ...(folder ? { folder } : {}), reviewOnly: true as const }
+        : origin;
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
       const known = samePage ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
       // An update in between must not lose sight of the new page.

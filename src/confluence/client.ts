@@ -365,8 +365,8 @@ export class ConfluenceClient {
     return { page, body };
   }
 
-  async children(parent: "pages" | "folders", id: string): Promise<ChildRef[]> {
-    const items = await this.list(`/wiki/api/v2/${parent}/${encodeURIComponent(id)}/direct-children?limit=${PAGE_SIZE}`);
+  async children(parent: "pages" | "folders", id: string, complete = false): Promise<ChildRef[]> {
+    const items = await this.list(`/wiki/api/v2/${parent}/${encodeURIComponent(id)}/direct-children?limit=${PAGE_SIZE}`, complete);
     return items
       .filter((item) => item["status"] === "current")
       .map((item) => ({ id: text(item, "id"), title: text(item, "title"), type: text(item, "type") }));

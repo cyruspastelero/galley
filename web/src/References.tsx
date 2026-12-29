@@ -23,6 +23,12 @@ function fullPath(root: string, path: string) {
 }
 
 function SyncFolder({ views, path, close }: { views: Views; path: string; close?: () => void }) {
+  const source = views.imports.find((item) => path === item.path + "/");
+  if (source) return (
+    <button onClick={() => { close?.(); views.syncFolder(source); }} disabled={views.running}>
+      <RefreshCw />Sync folder
+    </button>
+  );
   if (!views.mirror?.isSynced || !path.startsWith(views.mirror.folder + "/") || !path.endsWith("/")) return null;
   const space = path === views.mirror.folder + "/";
   return (
@@ -113,7 +119,7 @@ export function FolderView({ path, views }: { path: string; views: Views }) {
     // The personal space is a separate tree. A local doc beside it cannot be its parent page.
     if (folder === mirror?.folder) return { title: `Confluence · ${mirror.spaceName}`, page: undefined };
     const page = docs.find((doc) => doc.path === folder + ".md") ?? docs.find((doc) => doc.path === folder + "/index.md");
-    return { title: page?.title ?? mirror?.folders[folder], page };
+    return { title: page?.title ?? mirror?.folders[folder] ?? views.imports.find((item) => item.path === folder)?.title, page };
   }
   const folder = path.slice(0, -1);
   const missing = mirror?.errorCode === "missing" && path.startsWith(mirror.folder + "/");

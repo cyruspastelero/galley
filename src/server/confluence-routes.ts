@@ -3,8 +3,8 @@ import { join, posix } from "node:path";
 import { ConfluenceClient, ConfluenceError, type Person } from "../confluence/client.js";
 import { withDrawings } from "../confluence/drawings.js";
 import { findParent, PageLinks } from "../confluence/links.js";
-import { personalSpaceLink } from "../confluence/import.js";
-import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
+import { parsePageLink, personalSpaceLink } from "../confluence/import.js";
+import { Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
 import { assertReachable, isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { moveByHand } from "../confluence/mirror-files.js";
 import { comparePage } from "../confluence/page-comparison.js";
@@ -15,6 +15,8 @@ import { Pusher, type PushOptions } from "../confluence/push.js";
 import { openSessionOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
 import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, sendJson } from "./http.js";
+import { folderSession, importedFolders, importPages, syncImportedFolder } from "./imported-folders.js";
+import type { SyncProgress } from "../core/progress.js";
 import type { Doc } from "../core/types.js";
 import { DocStore } from "./store.js";
 import { linkOriginal, originalInfo, openLinked, openOriginal, type OriginalContext, writeOriginal } from "./original.js";
@@ -39,6 +41,7 @@ export class ConfluenceRoutes {
   constructor(
     private readonly store: DocStore,
     private readonly mirror: Mirror,
+    private readonly channel: () => (value: SyncProgress | null) => void,
   ) {
     this.links = new PageLinks(store.root);
   }
@@ -299,13 +302,26 @@ export class ConfluenceRoutes {
 
   /** Copies pages here. Without a page, the connected person's own space. An address says itself which site it is on. */
   async import(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
-    const session = await this.require(siteOfAddress(typeof body["page"] === "string" ? body["page"] : "") ?? siteIn(body));
-    if (body["page"] === null && (await mirrorAbove(this.store.root))) {
+    if (Object.keys(body).some((key) => key !== "page" && key !== "site")) throw new HttpError(400, "Unexpected field for an import.");
+    const input = body["page"] === null ? null : requireString(body, "page");
+    const asked = siteIn(body);
+    const site = siteOfAddress(input ?? "");
+    const folder = input && site && "folderId" in parsePageLink(input, site);
+    if (folder && asked && asked !== site) throw new HttpError(400, "The folder belongs to a different site.");
+    const session = folder ? await folderSession(site) : await this.require(site ?? asked);
+    if (input === null && (await mirrorAbove(this.store.root))) {
       throw new PublishError("mirrored", "Your personal space is already copied here. Sync it instead.");
     }
-    const page = body["page"] === null ? await personalSpaceLink(session.client, session.site) : requireString(body, "page");
-    const pages = await importInto(this.store, session, page, { folder: "", children: true });
-    sendJson(response, 200, { pages });
+    const page = input ?? await personalSpaceLink(session.client, session.site);
+    sendJson(response, 200, await importPages(this.store, session, page, this.channel()));
+  }
+
+  async importedFolders(response: ServerResponse): Promise<void> {
+    sendJson(response, 200, { folders: await importedFolders(this.store) });
+  }
+
+  async syncImportedFolder(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    sendJson(response, 200, await syncImportedFolder(this.store, body, this.channel()));
   }
 
   async pushPlan(spaceId: string | null, site: string | null, response: ServerResponse): Promise<void> {

@@ -130,6 +130,8 @@ export function mockConfluence(
   const { files } = desk;
   const path = String(data.path ?? url.searchParams.get("path") ?? "");
   switch (action) {
+    case "confluence/imported-folders":
+      return { folders: [] };
     case "confluence/connect":
       if (typeof data.token !== "string" || data.token.length < 8) {
         response.statusCode = 400;

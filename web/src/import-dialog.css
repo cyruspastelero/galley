@@ -1,0 +1,52 @@
+.import-dialog form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.import-source {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding-block: 14px;
+  margin-block: 10px 14px;
+  border-block: 1px solid var(--rule);
+}
+.import-source > div {
+  min-width: 0;
+}
+.import-dialog .import-source a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+.import-source a:hover {
+  text-decoration: underline;
+}
+.import-source a svg {
+  width: 13px;
+  height: 13px;
+}
+.import-dialog .steps li + li {
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+}
+.import-dialog small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.import-dialog .steps button {
+  margin-top: 8px;
+}
+.import-dialog details {
+  margin-top: 16px;
+}
+.import-dialog summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  padding-block: 8px;
+}

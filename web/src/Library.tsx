@@ -167,6 +167,9 @@ function OwnView({ props, reference }: TreeView) {
           <Plus />
         </button>
       </div>
+      {views.importError && (
+        <p role="alert">Couldn’t load imported folders. {views.importError} <button onClick={views.reloadImports}>Retry</button></p>
+      )}
       <nav aria-label="Documents">
         {mirror && !docs.length && (
           <div className="empty-library">

@@ -84,6 +84,19 @@ export interface ImportedPage {
   result: "created" | "updated" | "unchanged" | "skipped";
   reason: string;
   lost: string[];
+  reviewPageId?: string;
+}
+export interface ImportedFolder {
+  id: string;
+  site: string;
+  url: string;
+  title: string;
+  path: string;
+  key: string;
+}
+export interface ImportResult {
+  pages: ImportedPage[];
+  folder?: ImportedFolder;
 }
 
 const boolean = (value: unknown): value is boolean => typeof value === "boolean";
@@ -173,7 +186,27 @@ const importedPage = shape<ImportedPage>({
   result: oneOf("created", "updated", "unchanged", "skipped"),
   reason: string,
   lost: array(string),
+  reviewPageId: stepFields.reviewPageId,
 });
+const relativePath = (path: string) => !/[\\\0]/.test(path) && path.split("/").every((part) => part && !part.startsWith("."));
+const folderFields = shape<ImportedFolder>({
+  id: string, site: string, url: pageUrl, title: string, path: string, key: string,
+});
+function importedFolder(value: unknown): value is ImportedFolder {
+  if (!folderFields(value) || !relativePath(value.path) || !value.key || !/^\d+$/.test(value.id)) return false;
+  const url = new URL(value.url);
+  return url.host === value.site && !url.port && url.pathname.endsWith("/folder/" + value.id);
+}
+const importFields = shape<ImportResult>({
+  pages: array(importedPage),
+  folder: (v): v is ImportedFolder | undefined => v === undefined || importedFolder(v),
+});
+function imported(result: unknown): result is ImportResult {
+  if (!importFields(result)) return false;
+  const folder = result.folder;
+  if (!folder) return result.pages.every((page) => !page.reviewPageId);
+  return result.pages.every(({ path }) => relativePath(path) && path.startsWith(folder.path + "/"));
+}
 
 const publication = shape<Publication>({
   url: pageUrl,
@@ -219,7 +252,14 @@ export const confluence = {
       shape({ pages: array(shape({ id: string, title: string })) }),
     ),
   /** Null copies the connected person's own space. */
-  import: (page: string | null, site?: string) => request("confluence/import", shape({ pages: array(importedPage) }), { page, site }),
+  import: (page: string | null, site?: string) => request("confluence/import", imported, { page, site }),
+  importedFolders: () => request("confluence/imported-folders", shape({ folders: array(importedFolder) })),
+  syncFolder: ({ path, key, id, site }: ImportedFolder) => request(
+    "confluence/imported-folders/sync",
+    (value): value is ImportResult => imported(value) && value.folder?.key === key && value.folder.path === path &&
+      value.folder.id === id && value.folder.site === site,
+    { path, key },
+  ),
   pushPlan: (spaceId: string, site?: string) =>
     request("confluence/push" + query({ space: spaceId, site }), pushPlan),
   bulkPlan: (folder: string | null) => request("mirror/bulk/plan", pushPlan, { folder }),

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCopy, buildDoc } from "../core/document.js";
+import type { SyncProgress } from "../core/progress.js";
 import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget, Doc } from "../core/types.js";
 import { Access } from "./access.js";
@@ -121,6 +122,13 @@ const routes: Record<string, Handler> = {
   "POST /api/confluence/original/replace/cancel": async ({ confluence, request, response }) =>
     confluence.sendOriginal("cancel", await readJson(request), response),
   "POST /api/confluence/import": async ({ confluence, request, response }) => confluence.import(await readJson(request), response),
+  "GET /api/confluence/imported-folders": ({ confluence, response }) => confluence.importedFolders(response),
+  "POST /api/confluence/imported-folders/sync": async ({ confluence, request, response, url }) => {
+    if ([...url.searchParams.keys()].some((field) => field !== "workspace")) {
+      throw new HttpError(400, "Choose an imported folder in My docs.");
+    }
+    return confluence.syncImportedFolder(await readJson(request), response);
+  },
   "GET /api/confluence/replace": ({ confluence, response, url }) => confluence.replacePlan(requireQuery(url, "path"), response, url.searchParams.get("changeAuthor") === "true"),
   "GET /api/confluence/replace/cancel": ({ confluence, response, url }) => confluence.cancelPlan(requireQuery(url, "path"), response),
   "POST /api/confluence/replace/cancel": async ({ confluence, request, response }) => confluence.cancelReplace(await readJson(request), response),
@@ -200,6 +208,23 @@ export interface ServerOptions {
   syncEveryMs?: number;
 }
 
+/** Show the newest operation. An older one may still be running when it finishes. */
+export function progressChannels(report: (value: SyncProgress | null) => void) {
+  const pending = new Map<symbol, SyncProgress>();
+  let shown: SyncProgress | null = null;
+  return () => {
+    const operation = Symbol();
+    return (value: SyncProgress | null) => {
+      if (value) pending.set(operation, value);
+      else pending.delete(operation);
+      const latest = [...pending.values()].at(-1) ?? null;
+      if (shown === latest) return;
+      shown = latest;
+      report(latest);
+    };
+  };
+}
+
 export async function startServer(folder: string, port: number, { syncEveryMs, instance }: ServerOptions = {}): Promise<RunningServer> {
   const store = await DocStore.open(folder);
   const noted = (work: Promise<void>): void => {
@@ -214,8 +239,9 @@ export async function startServer(folder: string, port: number, { syncEveryMs, i
     onProblem(message);
     events.historyFailed(message);
   };
-  const copy = new Mirror(store, () => events.mirrorChanged(), (progress) => events.report(progress));
-  const confluence = new ConfluenceRoutes(store, copy);
+  const channel = progressChannels((progress) => events.report(progress));
+  const copy = new Mirror(store, () => events.mirrorChanged(), channel());
+  const confluence = new ConfluenceRoutes(store, copy, channel);
   const mirror = new MirrorRoutes(copy, (site) => confluence.require(site), (error) => confluence.forgetRefused(error));
   const access = new Access();
   const server = createServer((request, response) => {

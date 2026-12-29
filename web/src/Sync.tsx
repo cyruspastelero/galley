@@ -3,15 +3,17 @@ import { Check, ExternalLink } from "lucide-react";
 import type { SyncProgress } from "../../src/core/progress";
 import { api, RequestError } from "./api";
 import { BulkScope, foldersIn } from "./BulkScope";
-import { confluence, type ImportedPage, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
+import { confluence, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
 import type { MirrorConflict } from "./mirror";
-import { link, message } from "./model";
+import { message } from "./model";
 import { saveEverything } from "./proof";
 import { SiteField, useSites } from "./Sites";
 import { Progress } from "./SyncProgress";
 import type { useWorkspace } from "./workspace";
+
+const isMissingSite = (code?: string) => code === "not-connected" || code === "wrong-site";
 
 const labels: Record<PushStep["action"], string> = {
   create: "New pages",
@@ -324,126 +326,6 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect, ope
           </button>
         )}
       </div>
-    </Dialog>
-  );
-}
-
-const results: Record<ImportedPage["result"], string> = {
-  created: "Copied here",
-  updated: "Updated here",
-  unchanged: "Already up to date",
-  skipped: "Skipped",
-};
-
-const isMissingSite = (code?: string) => code === "not-connected" || code === "wrong-site";
-
-interface ImportProps {
-  close: () => void;
-  select: (path: string) => void;
-  connect: (isAnother: boolean) => void;
-  /** The personal space is already here, so only other pages can come in. */
-  hasMirror: boolean;
-}
-export function ImportDialog({ close, connect, hasMirror, select }: ImportProps) {
-  const [source, setSource] = useState<"mine" | "link">(hasMirror ? "link" : "mine");
-  const sites = useSites();
-  const [pages, setPages] = useState<ImportedPage[]>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string; code?: string }>();
-  const first = pages?.[0];
-  function openCopy(path: string) {
-    select(path);
-    location.hash = link(path);
-    close();
-  }
-  async function submit(form: FormData) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      setPages((await (source === "mine" ? confluence.import(null, sites.site) : confluence.import(String(form.get("page"))))).pages);
-    } catch (reason) {
-      setError({ text: message(reason), code: reason instanceof RequestError ? reason.code : undefined });
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Dialog title="Import from Confluence" close={() => !busy && close()}>
-      {pages ? (
-        <div className="steps">
-          <ul>
-            {pages.map((page) => (
-              <li key={page.path}>
-                {page.result === "skipped" ? <span>{page.title}</span> : (
-                  <a
-                    href={link(page.path)}
-                    aria-label={"Open " + page.title + " in My docs"}
-                    title={page.path}
-                    onClick={() => {
-                      select(page.path);
-                      close();
-                    }}
-                  >
-                    {page.title}
-                  </a>
-                )}
-                <small>
-                  {results[page.result]}
-                  {page.reason && ": " + page.reason}
-                  {page.lost.length > 0 && ". Kept in Confluence, not editable here: " + page.lost.join(", ")}
-                </small>
-              </li>
-            ))}
-          </ul>
-          <div className="actions">
-            <button onClick={close}>Done</button>
-            {first && first.result !== "skipped" && (
-              <button className="primary" onClick={() => openCopy(first.path)}>Open in My docs</button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit(new FormData(event.currentTarget));
-          }}
-        >
-          <p>Import copies pages into My docs. You can review each copy there before updating the original in Confluence.</p>
-          {!hasMirror && (
-            <label>
-              Pages
-              <select value={source} onChange={(event) => setSource(event.target.value === "mine" ? "mine" : "link")}>
-                <option value="mine">My personal space</option>
-                <option value="link">Another space or page</option>
-              </select>
-            </label>
-          )}
-          {source === "mine" && sites.several && <SiteField sites={sites.sites} site={sites.site} pick={sites.pick} disabled={busy} />}
-          {source === "link" && (
-            <label>
-              Address
-              <input name="page" type="url" required placeholder="https://team.atlassian.net/wiki/spaces/…" />
-              <small>A page brings the pages under it too.</small>
-            </label>
-          )}
-          {busy && <p role="status">Copying pages…</p>}
-          {error && <p role="alert">{error.text}</p>}
-          <div className="actions">
-            {isMissingSite(error?.code) && (
-              <button type="button" onClick={() => connect(error?.code === "wrong-site")}>
-                Connect
-              </button>
-            )}
-            <button type="button" disabled={busy} onClick={close}>
-              Cancel
-            </button>
-            <button className="primary" disabled={busy || (source === "mine" && sites.isOpen)}>
-              Import
-            </button>
-          </div>
-        </form>
-      )}
     </Dialog>
   );
 }

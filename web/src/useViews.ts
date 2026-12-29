@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RequestError } from "./api";
+import { confluence, type ImportedFolder } from "./confluence";
 import { lastChoice, mirrorApi, rememberChoice, viewOf, type Choice, type MirrorConflict, type View } from "./mirror";
 import { message } from "./model";
 import { saveEverything } from "./proof";
 import type { useWorkspace } from "./workspace";
 
-export type MirrorModal = "add" | "connect" | "resolve" | "bulk";
+export type MirrorModal = "add" | "connect" | "resolve" | "bulk" | "sync-folder";
 interface Tools {
   notify: (text: string) => void;
   show: (modal: MirrorModal | undefined) => void;
@@ -49,6 +50,25 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
   const [failure, setFailure] = useState<Failure>();
   const [target, setTarget] = useState<MirrorConflict>();
   const [bulkFolder, selectFolder] = useState("");
+  const [imports, setImports] = useState<ImportedFolder[]>([]);
+  const [importError, setImportError] = useState("");
+  const [selectedImport, selectImport] = useState<ImportedFolder>();
+  const [refresh, setRefresh] = useState(0);
+  const reloadImports = () => setRefresh((previous) => previous + 1);
+  const root = workspace.state?.root;
+  useEffect(() => {
+    if (!root) return;
+    let active = true;
+    confluence.importedFolders().then(
+      ({ folders }) => {
+        if (!active) return;
+        setImports(folders);
+        setImportError("");
+      },
+      (error) => { if (active) setImportError(message(error)); },
+    );
+    return () => { active = false; };
+  }, [root, refresh]);
   const connected = useRef<{ next: () => void; isAnother: boolean; site?: string }>(undefined);
   const lastSyncedAt = mirror?.lastSyncedAt ?? null;
 
@@ -109,6 +129,15 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     start,
     sync,
     bulkFolder,
+    imports,
+    importError,
+    reloadImports,
+    selectedImport,
+    syncFolder: (folder: ImportedFolder) => {
+      if (running) return;
+      selectImport(folder);
+      show("sync-folder");
+    },
     bulk: (folder = "") => {
       if (running || !mirror?.isSynced) return;
       selectFolder(folder);
