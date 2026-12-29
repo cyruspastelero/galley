@@ -1,7 +1,20 @@
 import { afterAll, beforeAll, expect, test as scenario, vi } from "vitest";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Root } from "react-dom/client";
 import { serve } from "./mock";
+
+/** What the app was drawn with, so it can be closed again. */
+const roots = vi.hoisted((): Root[] => []);
+vi.mock("react-dom/client", async (original) => {
+  const real = await original<typeof import("react-dom/client")>();
+  const createRoot: typeof real.createRoot = (...args) => {
+    const root = real.createRoot(...args);
+    roots.push(root);
+    return root;
+  };
+  return { ...real, createRoot };
+});
 
 export const test = (name: string, run: () => void | Promise<void>) => scenario(name, run, 20000);
 export const waitFor = <T>(assertion: () => T) => vi.waitFor(assertion, { timeout: 8000 });
@@ -84,7 +97,11 @@ beforeAll(async () => {
     ),
   );
 }, 20000);
-afterAll(() => {
+afterAll(async () => {
+  expect(roots).toHaveLength(1);
+  // React draws a little later. Without this it can still be at work when the window of the test is gone.
+  for (const root of roots.splice(0)) root.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 50));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
