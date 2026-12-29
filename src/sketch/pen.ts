@@ -61,7 +61,11 @@ export interface Ink {
 }
 
 export class Pen {
-  constructor(private state: number) {}
+  /** `strength` makes every line of a drawing heavier, for one that will be shown smaller than it is. */
+  constructor(
+    private state: number,
+    private readonly strength = 1,
+  ) {}
 
   random(low: number, high: number): number {
     this.state = (Math.imul(1664525, this.state) + 1013904223) >>> 0;
@@ -79,7 +83,8 @@ export class Pen {
   }
 
   /** The line itself, then a second contour that adds pressure on the way down and lifts off toward the tip. */
-  trace(stroke: Stroke, { weight = 1, color = INK, isDashed = false }: Ink = {}): string {
+  trace(stroke: Stroke, { weight: asked = 1, color = INK, isDashed = false }: Ink = {}): string {
+    const weight = asked * this.strength;
     const dash = isDashed ? ' stroke-dasharray="6 5 7 5"' : "";
     const line = `<path d="${strokeData(stroke)}" fill="none" stroke="${color}" stroke-width="${number(NIB * weight)}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
     if (isDashed) return line;

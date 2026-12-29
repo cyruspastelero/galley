@@ -12,6 +12,8 @@ import { escapeHtml } from "../core/escape.js";
 /** Diagrams made of boxes and lines. The rest are charts, whose colours carry meaning and stay. */
 const BOXES_AND_LINES = new Set(["flowchart", "swimlane", "sequence", "state", "er", "class", "mindmap", "architecture", "requirement", "block", "c4", "usecase"]);
 const CORNER = 10;
+/** How wide Galley shows a drawing. */
+const PAGE_WIDTH = 760;
 /** The square behind Mermaid's own architecture icons. */
 const ICON_TILE = "#087ebf";
 
@@ -19,6 +21,8 @@ interface Scene {
   isChart: boolean;
   icons: IconSet;
   colors: Map<string, string>;
+  /** Makes up for the shrinking of a wide drawing on a page. */
+  strength: number;
   /** Lanes share their borders, so only the first one draws its top. */
   hasLane: boolean;
 }
@@ -58,7 +62,7 @@ function find(element: Element, test: (element: Element) => boolean): Element | 
 export function fineliner(svg: string, icons: IconSet): string {
   const root = readMarkup(svg);
   const kind = /\bmermaid-([\w-]+)/.exec(classesOf(root))?.[1] ?? "";
-  const scene: Scene = { isChart: !BOXES_AND_LINES.has(kind), hasLane: false, icons, colors: colorsOf(root.attrs["style"] ?? "") };
+  const scene: Scene = { isChart: !BOXES_AND_LINES.has(kind), hasLane: false, icons, strength: strengthFor(root.attrs["viewBox"] ?? ""), colors: colorsOf(root.attrs["style"] ?? "") };
   const place: Place = { name: kind, classes: "", fill: undefined, stroke: undefined, isMarked: false, isTinted: false, isReply: false, screen: null, group: null, condition: null, table: null };
   const { style, id: _id, width: _width, ...attrs } = safeAttrs(root.attrs);
   const [, , width, height] = (attrs["viewBox"] ?? "").split(/[ ,]+/);
@@ -66,6 +70,11 @@ export function fineliner(svg: string, icons: IconSet): string {
   const body = root.children.map((child) => (typeof child === "string" ? "" : draw(child, place, scene))).join("");
   const head = writeAttrs({ ...attrs, ...kept, width, height, "font-family": FONT_STACK, "font-size": FONT_SIZE });
   return `<svg${head}><style>${fontFace}</style>${body}</svg>`;
+}
+
+function strengthFor(viewBox: string): number {
+  const width = Number(viewBox.split(/[ ,]+/)[2]) || PAGE_WIDTH;
+  return 1.12 * Math.min(1.5, Math.max(1, width / PAGE_WIDTH));
 }
 
 /** Mermaid names its colours once on the root. Each name leads to another name or to a colour. */
@@ -107,7 +116,7 @@ function draw(element: Element, place: Place, scene: Scene): string {
   if (tag === "defs" || tag === "clipPath" || /Gradient$/.test(tag)) return copySafely(element);
   if (tag === "text") return drawText(element, place, scene);
   if (tag === "g" || tag === "svg") return drawGroup(element, place, scene);
-  const pen = new Pen(seedFrom(`${place.name}|${tag}|${JSON.stringify(attrs)}`));
+  const pen = new Pen(seedFrom(`${place.name}|${tag}|${JSON.stringify(attrs)}`), scene.strength);
   const drawn = drawShape(element, place, scene, pen);
   const around = writeAttrs({ transform: attrs["transform"], opacity: attrs["opacity"], "clip-path": safeAttrs(attrs)["clip-path"] });
   return around && drawn ? `<g${around}>${drawn}</g>` : drawn;
@@ -154,7 +163,7 @@ function drawLane(element: Element, place: Place, scene: Scene): string {
   const [left, top] = [Math.min(body.x, title.x), Math.min(body.y, title.y)];
   const [right, bottom] = [Math.max(body.x + body.w, title.x + title.w), Math.max(body.y + body.h, title.y + title.h)];
   const isAcross = title.x < body.x;
-  const pen = new Pen(seedFrom(element.attrs["data-id"] ?? ""));
+  const pen = new Pen(seedFrom(element.attrs["data-id"] ?? ""), scene.strength);
   const rule = (...ends: [Point, Point]): string => pen.trace(pen.move(...ends), { weight: 0.61 });
   const first = scene.hasLane ? "" : isAcross ? rule([left, top], [right, top]) : rule([left, top], [left, bottom]);
   scene.hasLane = true;
@@ -162,7 +171,11 @@ function drawLane(element: Element, place: Place, scene: Scene): string {
     ? rule([left, top], [left, bottom]) + rule([right, top], [right, bottom]) + rule([left, bottom], [right, bottom]) + rule([body.x, top], [body.x, bottom])
     : rule([left, top], [right, top]) + rule([left, bottom], [right, bottom]) + rule([right, top], [right, bottom]) + rule([left, body.y], [right, body.y]);
   const isMarked = has(classesOf(element), HIGHLIGHT_CLASS);
-  const titles = elementsOf(element).filter(({ tag }) => tag === "text").map((text) => drawText(text, { ...place, isMarked }, scene));
+  const titles = elementsOf(element)
+    .filter(({ tag }) => tag === "text")
+    // A name that fits across its band is easier to read than one on its side.
+    .map((text) => (textWidth(textOf(text), FONT_SIZE) + 16 < title.w ? { ...text, attrs: { ...text.attrs, transform: "" } } : text))
+    .map((text) => drawText(text, { ...place, isMarked }, scene));
   return `<g${writeAttrs(identity(element.attrs))}>${first}${sides}${titles.join("")}</g>`;
 }
 
@@ -307,8 +320,8 @@ function drawText(element: Element, place: Place, scene: Scene): string {
   const written = attrs["fill"] ?? place.fill;
   const isOwnColor = !scene.isChart && written !== undefined && !written.startsWith("var(") && !place.isTinted;
   const isField = /\b(attribute-|member\b)/.test(classesOf(element));
-  const marks = place.isMarked && !isField ? lines.map((line) => highlight(line, x, anchor, size ?? FONT_SIZE)).join("") : "";
-  const head = writeAttrs({ x: x ?? attrs["x"], y: attrs["y"], "text-anchor": anchor, transform: attrs["transform"], "font-size": size, "dominant-baseline": attrs["dominant-baseline"], fill: isOwnColor ? written : INK, "xml:space": attrs["xml:space"], ...(crosses ? { stroke: PAPER, "stroke-width": 5, "stroke-linejoin": "round", "paint-order": "stroke" } : {}) });
+  const marks = place.isMarked && !isField ? lines.map((line) => highlight(line, x, anchor, size ?? FONT_SIZE, scene.strength)).join("") : "";
+  const head = writeAttrs({ x: x ?? attrs["x"], y: attrs["y"], "text-anchor": anchor, transform: attrs["transform"] || undefined, "font-size": size, "dominant-baseline": attrs["dominant-baseline"], fill: isOwnColor ? written : INK, "xml:space": attrs["xml:space"], ...(crosses ? { stroke: PAPER, "stroke-width": 5, "stroke-linejoin": "round", "paint-order": "stroke" } : {}) });
   return `${marks}<text${head}>${element.children.map((child) => span(child, x)).join("")}</text>`;
 }
 
@@ -337,11 +350,11 @@ function linesOf(element: Element): Line[] {
   return spans.map((part) => ({ x: Number.parseFloat(part.attrs["x"] ?? `${x}`), y: Number.parseFloat(part.attrs["y"] ?? `${y}`), text: textOf(part) }));
 }
 
-function highlight(line: Line, x: number | undefined, anchor: string | undefined, size: number): string {
+function highlight(line: Line, x: number | undefined, anchor: string | undefined, size: number, strength: number): string {
   if (!line.text.trim()) return "";
   const width = textWidth(line.text, size);
   const start = (x ?? line.x) - (anchor === "middle" ? width / 2 : anchor === "end" ? width : 0);
-  const pen = new Pen(seedFrom(line.text));
+  const pen = new Pen(seedFrom(line.text), strength);
   return pen.swipe(start - 6, line.y - size * 0.32 - 6.5, width + 14, 16);
 }
 

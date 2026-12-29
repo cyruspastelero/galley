@@ -3,8 +3,9 @@ import { checkDiagram } from "../src/sketch/lint.js";
 import { examples } from "../src/sketch/examples.js";
 
 const check = async (code: string) => (await checkDiagram(code)).findings;
+/** Diagrams here leave out the description on purpose, to stay short. */
 const only = async (code: string) => {
-  const findings = await check(code);
+  const findings = (await check(code)).filter(({ message }) => !message.includes("accTitle"));
   expect(findings).toHaveLength(1);
   return findings[0]!;
 };
@@ -59,13 +60,41 @@ describe("diagrams that are hard to read get advice", () => {
   });
 
   it("an icon that does not exist, with the closest names", async () => {
-    const { drawing, findings } = await checkDiagram("flowchart LR\nA[sketch:serverr API] --> B");
-    expect(findings).toMatchObject([{ level: "warning", line: 2, fix: expect.stringContaining("sketch:server") }]);
+    const { drawing, findings } = await checkDiagram("flowchart LR\naccTitle: Parts\nA[sketch:serverr API] --> B");
+    expect(findings).toMatchObject([{ level: "warning", line: 3, fix: expect.stringContaining("sketch:server") }]);
     expect(drawing!.svg).toContain("API");
   });
 
   it("an icon from another set", async () => {
     expect(await only("flowchart LR\nA[fa:fa-server API] --> B")).toMatchObject({ fix: expect.stringContaining("sketch:server") });
+  });
+
+  it("no description for people who cannot see it", async () => {
+    expect(await check("flowchart LR\nA --> B")).toMatchObject([{ level: "warning", line: 1, fix: expect.stringContaining("accTitle:") }]);
+    expect(await check("flowchart LR\naccTitle: A leads to B\nA --> B")).toEqual([]);
+    expect(await check("mindmap\n  root")).toEqual([]);
+  });
+
+  it("more than 15 arrows", async () => {
+    const calls = Array.from({ length: 16 }, () => "A->>B: Asks for one more page of results").join("\n");
+    expect(await only(`sequenceDiagram\n${calls}`)).toMatchObject({ message: expect.stringContaining("16 arrows") });
+  });
+
+  it("an arrow back that only carries the answer", async () => {
+    expect(await only("flowchart LR\nA[App] -->|Asks| B[API]\nB -->|Returns orders| A")).toMatchObject({ line: 3, fix: expect.stringContaining("sequence") });
+    expect(await only("flowchart LR\nA[App] --> B[API]\nB -.-> A")).toMatchObject({ line: 3 });
+    expect(await check("flowchart LR\naccTitle: Screens\nA[List] -->|Taps an order| B[Order]\nB -->|Taps Back| A")).toEqual([]);
+  });
+
+  it("two highlights", async () => {
+    expect(await only("flowchart LR\nA:::key --> B\nB --> C:::key")).toMatchObject({ line: 3 });
+  });
+
+  it("gives at most eight pieces of advice, the most important first", async () => {
+    const many = Array.from({ length: 14 }, (_, index) => `s${index}[A label with far too many words ${index}]`).join(" --> ");
+    const findings = await check(`flowchart TD\n${many}`);
+    expect(findings).toHaveLength(8);
+    expect(findings[0]!.message).toContain("14 boxes");
   });
 
   it("a style name that nothing defines", async () => {

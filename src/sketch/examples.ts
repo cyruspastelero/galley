@@ -10,6 +10,7 @@ export const examples: Example[] = [
     kind: "flow",
     use: "Steps in order, with a decision or two.",
     code: `flowchart LR
+  accTitle: How a refund request is handled
   request([Refund request]) --> check[sketch:robot Agent checks]
   check --> over{Over $500?}:::key
   over -->|Yes| approve[sketch:person Person approves]
@@ -21,6 +22,7 @@ export const examples: Example[] = [
     kind: "decision-tree",
     use: "Questions that lead to one of several answers.",
     code: `flowchart TD
+  accTitle: How to pay a refund
   receipt{Has receipt?}:::key
   receipt -->|Yes| card{Card used?}
   receipt -->|No| order{Order ID?}
@@ -33,6 +35,7 @@ export const examples: Example[] = [
     kind: "user-flow",
     use: "Screens, and what a person taps to get from one to the next.",
     code: `flowchart LR
+  accTitle: How a person asks for a refund
   orders[sketch:phone-screen Order list] -->|Taps an order| details[sketch:phone-screen Order details]
   details -->|Taps Refund| days{Within 30 days?}
   days -->|Yes| reason[sketch:phone-screen Reason form]:::key
@@ -42,6 +45,7 @@ export const examples: Example[] = [
     kind: "journey",
     use: "Who does what: one lane for each person, team or system.",
     code: `swimlane LR
+  accTitle: Who does what in a refund
   subgraph Customer
     ask[Requests a refund]
     read[Reads the receipt]
@@ -60,6 +64,7 @@ export const examples: Example[] = [
     kind: "architecture",
     use: "The parts of a system, grouped, and what talks to what.",
     code: `flowchart LR
+  accTitle: The parts of the refund service
   subgraph clients [Clients]
     browser[sketch:browser Browser]
     phone[sketch:phone Phone]
@@ -76,6 +81,7 @@ export const examples: Example[] = [
     kind: "sequence",
     use: "Messages between a few parts, in the order they are sent.",
     code: `sequenceDiagram
+  accTitle: How an approved refund is paid
   participant B as Browser
   participant A as API
   participant P as Payment service
@@ -94,6 +100,7 @@ export const examples: Example[] = [
     kind: "state",
     use: "The states one thing goes through, and what moves it on.",
     code: `stateDiagram-v2
+  accTitle: The states of a refund
   direction LR
   state "In review" as InReview
   [*] --> Requested: Submit
@@ -108,6 +115,7 @@ export const examples: Example[] = [
     kind: "data-model",
     use: "Tables, their fields and how they relate.",
     code: `erDiagram
+  accTitle: What we store about refunds
   direction LR
   Customer ||--o{ Order : places
   Order ||--o{ Refund : has
