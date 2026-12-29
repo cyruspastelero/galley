@@ -27,7 +27,16 @@ export interface PushStep {
 export interface PushPlan {
   /** Send it back to agree to exactly these steps. Any change here or in Confluence gives another one. */
   approval: string;
+  /** The only site this plan is for. */
+  site: string;
   steps: PushStep[];
+  /** Docs of a mixed folder that belong to another site. Nothing happens to them. */
+  leftOut: LeftOut[];
+}
+export interface LeftOut {
+  path: string;
+  title: string;
+  site: string;
 }
 export interface PushResult {
   done: PushStep[];
@@ -85,6 +94,8 @@ interface Context {
   above: { link: PageLink; title: string } | null;
   /** True even when none of the pages above it exist any more. */
   isNested: boolean;
+  /** Docs that belong to another site, by path. */
+  elsewhere: ReadonlyMap<string, LeftOut>;
   /** Pages of docs that are, or were, in this folder. */
   ownPages: ReadonlySet<string>;
   spaceOf: (id: string) => ReturnType<ConfluenceClient["space"]>;
@@ -138,8 +149,8 @@ export class Pusher {
   ) {}
 
   async plan(options: PushOptions): Promise<PushPlan> {
-    const { approval, work } = await this.prepare(options, new Map());
-    return { approval, steps: work.map(({ step }) => step) };
+    const { approval, work, leftOut } = await this.prepare(options, new Map());
+    return { approval, site: this.site, steps: work.map(({ step }) => step), leftOut };
   }
 
   /** Stops at the first problem. Deleting comes last, so nothing is removed unless everything else worked. */
@@ -189,10 +200,13 @@ export class Pusher {
     return canDraw && assets.some((asset) => (asset.kind === "diagram" || cannotShow(asset)) && !pictures.get(path)?.has(asset.index));
   }
 
-  private async prepare(options: PushOptions, pictures: DrawnPictures): Promise<{ approval: string; work: Work[]; tracked: Tracked[] }> {
+  private async prepare(options: PushOptions, pictures: DrawnPictures): Promise<{ approval: string; work: Work[]; tracked: Tracked[]; leftOut: LeftOut[] }> {
     const record = await this.publisher.maySend(null);
-    const { tracked, gone } = await this.track(record);
-    const docs = new Map(tracked.map((item) => [item.doc.path, item]));
+    const { tracked: all, gone } = await this.track(record);
+    const docs = new Map(all.map((item) => [item.doc.path, item]));
+    // Everything in the copy of a space belongs to that space.
+    const elsewhere = record ? new Map<string, LeftOut>() : await this.findElsewhere(all, docs);
+    const tracked = all.filter(({ doc }) => !elsewhere.has(doc.path));
     const spaceId = record?.spaceId ?? options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site ? [link.spaceId] : [])));
     const spaces = new Map<string, ReturnType<ConfluenceClient["space"]>>();
     const spaceOf: Context["spaceOf"] = (id) => {
@@ -204,25 +218,53 @@ export class Pusher {
     const mirror = record && { record, places: new Places(record.nodes, await readDocs(this.store, this.links, record), record.homeId) };
     const above = record ? { above: null, isNested: false } : await this.findAbove();
     const deleting = new Set(gone.map(({ page }) => page.id));
-    const context: Context = { deleting, mirror, docs, spaceId, options, pictures, ...above, ownPages, spaceOf };
+    const context: Context = { deleting, mirror, docs, spaceId, options, pictures, ...above, ownPages, spaceOf, elsewhere };
     const planned = (await inChunks(tracked, (item) => this.planDoc(item, context))).flat();
-    const work = this.addNotes(this.blockUnder(planned.sort(inOrder), docs), context);
+    const work = this.addNotes(this.blockUnder(planned.sort(inOrder), context), context);
     work.push(...(await this.planDeletes(gone, work, spaceOf)));
     work.sort(inOrder);
     const files = work.flatMap(({ run, assets }) => (run ? assets : [])).flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : []));
+    const leftOut = [...elsewhere.values()];
     const facts = [
+      [this.site, leftOut],
       work.map(({ step, tracked: item, page, place }) => [step, item?.doc.hash, item?.from, page?.id, page?.version, page?.parentId, place]),
       [...(await hashFiles(this.store, files))],
     ];
-    return { approval: hashText(JSON.stringify(facts)), work, tracked };
+    return { approval: hashText(JSON.stringify(facts)), work, tracked, leftOut };
+  }
+
+  /** Docs whose page, or nearest page above, is on another site. Also when their file was moved without Galley. */
+  private async findElsewhere(tracked: readonly Tracked[], docs: Context["docs"]): Promise<Map<string, LeftOut>> {
+    const others = Object.entries(await this.links.all()).filter(([path, link]) => link.site !== this.site && !docs.has(path));
+    // That site is not asked, so the title is the one its page had when Galley last saw it.
+    const missing = await inChunks(others, async ([path, link]) => ({ path, link, title: (await this.links.originals(link))?.title.doc }));
+    const unlinked = tracked.filter(({ link }) => !link).map(({ doc }) => doc);
+    const { strays } = await findStrays(this.store, this.links, unlinked, missing);
+    const moved = new Map(strays.map(({ to, link }) => [to, link.site]));
+    const siteOf = (item: Tracked): string | null => {
+      for (let next: Tracked | null = item; next; next = parentOf(next.doc.path, docs)) {
+        const site = next.link?.site ?? moved.get(next.doc.path);
+        if (site) return site;
+      }
+      return null;
+    };
+    return new Map(
+      tracked.flatMap((item) => {
+        const { path, title } = item.doc;
+        const site = siteOf(item);
+        return site && site !== this.site ? [[path, { path, title, site }] as const] : [];
+      }),
+    );
   }
 
   /** A page cannot go under one that this push will not make. */
-  private blockUnder(work: Work[], docs: Context["docs"]): Work[] {
+  private blockUnder(work: Work[], { docs, elsewhere }: Context): Work[] {
     const without = new Set(work.filter(({ step, tracked, page }) => step.action === "blocked" && !(tracked?.link && page)).map(({ step }) => step.path));
     return work.map((item) => {
       const { action, path } = item.step;
       const parent = action === "create" || action === "move" ? docs.get(item.place?.parentPath ?? "") : undefined;
+      const other = parent && elsewhere.get(parent.doc.path);
+      if (other) return blocked(item, `It goes under "${other.title}", which belongs to ${other.site}.`);
       if (!parent || !without.has(parent.doc.path)) return item;
       if (action === "create") without.add(path);
       return blocked(item, `It goes under "${parent.doc.title}", which has no page to put it under.`);

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, disconnect, importPages, publish, push } from "../src/cli/confluence.js";
@@ -7,6 +7,7 @@ import { sync } from "../src/cli/sync.js";
 import { htmlToAdf } from "../src/confluence/adf.js";
 import { ConfluenceClient } from "../src/confluence/client.js";
 import { configFolder } from "../src/confluence/config-folder.js";
+import type { PushPlan } from "../src/confluence/push.js";
 import { forgetCredentials, listAccounts, loadCredentials, saveCredentials } from "../src/confluence/settings.js";
 import { startFakeConfluence } from "./fake-confluence.js";
 import { connectAs, type Kit, openKit, SITE } from "./mirror-kit.js";
@@ -147,6 +148,15 @@ describe("with two sites connected", () => {
     expect(kit.byTitle("New")).toBeDefined();
   });
 
+  it("names the docs of the other site that a push leaves out", async () => {
+    await importPages(`https://${SITE}/wiki/spaces/7/pages/202`, { into: at(), children: true, isJson: true, site: undefined });
+    await importPages(`https://${OTHER}/wiki/spaces/7/pages/900`, { into: at(), children: true, isJson: true, site: undefined });
+    printed = "";
+    await push(at(), { space: "7", apply: undefined, site: SITE, isJson: false });
+    expect(printed).toContain(`${SITE} already matches this folder.`);
+    expect(printed).toContain(`left out Handbook  (handbook.md): it belongs to ${OTHER}`);
+  });
+
   it("syncs a copy with its own site after another one was connected", async () => {
     await expect(sync(at(), { on: false, off: false, site: undefined, isJson: true })).rejects.toThrow("--site");
     await sync(at(), { on: false, off: false, site: SITE, isJson: true });
@@ -179,6 +189,129 @@ describe("with two sites connected", () => {
     expect((await kit.ask("POST", "/api/confluence/import", { page: `https://${OTHER}/wiki/spaces/7/pages/900` })).status).toBe(200);
     expect(await kit.docs()).toContain("handbook.md");
     expect(await kit.plan()).toMatchObject({ steps: [] });
+  });
+
+  describe("the app never picks one of them by itself", () => {
+    const needsSite = { status: 409, body: { code: "needs-site", sites: [OTHER, SITE] } };
+    const both = async (): Promise<void> => {
+      await importPages(`https://${SITE}/wiki/spaces/7/pages/202`, { into: at(), children: true, isJson: true, site: undefined });
+      await importPages(`https://${OTHER}/wiki/spaces/7/pages/900`, { into: at(), children: true, isJson: true, site: undefined });
+    };
+    const publishBody = async (path: string) => ({ path, baseHash: (await kit.ask<{ hash: string }>("GET", `/api/doc?path=${path}`)).body.hash, spaceId: "7", parentId: "", pictures: {} });
+    const planFor = async (site: string) => (await kit.ask<PushPlan>("GET", `/api/confluence/push?space=7&site=${site}`)).body;
+
+    it("asks which site before anything is planned, copied or written, and asks Confluence nothing", async () => {
+      await kit.put("new.md", "# New\n\ntext\n");
+      expect(await kit.ask("POST", "/api/confluence/publish", await publishBody("new.md"))).toMatchObject(needsSite);
+      expect(await kit.ask("GET", "/api/confluence/push")).toMatchObject(needsSite);
+      expect(await kit.ask("POST", "/api/confluence/push", { approval: "any", pictures: {} })).toMatchObject(needsSite);
+      expect(await kit.ask("POST", "/api/confluence/import", { page: null })).toMatchObject(needsSite);
+      expect(await kit.ask("POST", "/api/mirror/start", {})).toMatchObject(needsSite);
+      expect(await kit.ask("GET", "/api/confluence/spaces")).toMatchObject(needsSite);
+      expect(await kit.ask("GET", "/api/confluence/pages?space=7")).toMatchObject(needsSite);
+      expect((await kit.ask("GET", "/api/confluence")).body).toEqual({ connected: false, needsSite: true, sites: [OTHER, SITE] });
+      expect([...kit.fake.requests, ...other.requests]).toEqual([]);
+    });
+
+    it("says which sites there are and which one the docs belong to, without asking Confluence", async () => {
+      await kit.put("new.md", "# New\n\ntext\n");
+      expect((await kit.ask("GET", "/api/confluence/sites")).body).toEqual({ sites: [OTHER, SITE], site: null, isFixed: false });
+      expect([...kit.fake.requests, ...other.requests]).toEqual([]);
+      await importPages(`https://${SITE}/wiki/spaces/7/pages/202`, { into: at(), children: true, isJson: true, site: undefined });
+      expect((await kit.ask("GET", "/api/confluence/sites?path=new.md")).body).toEqual({ sites: [OTHER, SITE], site: SITE, isFixed: false });
+      expect((await kit.ask("GET", "/api/confluence/sites?path=refunds.md")).body).toEqual({ sites: [OTHER, SITE], site: SITE, isFixed: true });
+    });
+
+    it("publishes a new doc only where the reader said", async () => {
+      await kit.put("new.md", "# New\n\ntext\n");
+      expect(await kit.ask("POST", "/api/confluence/publish", { ...(await publishBody("new.md")), site: SITE })).toMatchObject({ status: 200 });
+      expect(kit.byTitle("New")).toBeDefined();
+      expect(other.requests).toEqual([]);
+    });
+
+    it("keeps a doc on the site of its page, whatever was chosen", async () => {
+      await both();
+      const before = JSON.stringify([...other.pages]);
+      expect(await kit.ask("POST", "/api/confluence/publish", { ...(await publishBody("refunds.md")), site: OTHER })).toMatchObject({ status: 409, body: { code: "wrong-site" } });
+      expect(JSON.stringify([...other.pages])).toBe(before);
+    });
+
+    it("copies the personal space of the chosen site", async () => {
+      other.homes.set("7", "900");
+      expect(await kit.ask("POST", "/api/confluence/import", { page: null, site: OTHER })).toMatchObject({ status: 200, body: { pages: [{ title: "Handbook" }] } });
+      expect(kit.fake.requests).toEqual([]);
+    });
+
+    it("starts a copy of the chosen site, which then stays with it", async () => {
+      expect(await kit.ask("POST", "/api/mirror/start", { site: SITE })).toMatchObject({ status: 200, body: { mirror: { site: SITE } } });
+      expect(other.requests).toEqual([]);
+      expect((await kit.ask("GET", "/api/confluence/sites")).body).toEqual({ sites: [OTHER, SITE], site: SITE, isFixed: true });
+      expect(await kit.ask("GET", `/api/confluence/push?site=${OTHER}`)).toMatchObject({ status: 409, body: { code: "wrong-site" } });
+      expect(await kit.plan()).toMatchObject({ site: SITE, steps: [], leftOut: [] });
+    });
+
+    it("pushes a mixed folder to one site, and says which docs it leaves out", async () => {
+      await both();
+      await kit.edit("refunds.md", "refund text", "mine");
+      await kit.edit("handbook.md", "hello", "theirs");
+      await kit.put("handbook/new.md", "# New\n\nfor the handbook\n");
+      expect(await kit.ask("GET", "/api/confluence/push?space=7")).toMatchObject(needsSite);
+      const plan = await planFor(SITE);
+      expect(plan.site).toBe(SITE);
+      expect(plan.steps.map(({ action, path }) => `${action} ${path}`)).toEqual(["update refunds.md"]);
+      expect(plan.leftOut).toEqual([
+        { path: "handbook.md", title: "Handbook", site: OTHER },
+        { path: "handbook/new.md", title: "New", site: OTHER },
+      ]);
+      const result = await kit.ask("POST", "/api/confluence/push", { approval: plan.approval, pictures: {}, spaceId: "7", site: SITE });
+      expect(result).toMatchObject({ status: 200, body: { failed: null, done: [{ path: "refunds.md" }] } });
+      expect(kit.byTitle("New")).toBeUndefined();
+      expect(JSON.stringify(other.pages.get("900")?.body)).not.toContain("theirs");
+    });
+
+    it("does not put a doc on the other site after its file was moved by hand", async () => {
+      await both();
+      await rename(at("handbook.md"), at("our-handbook.md"));
+      const plan = await planFor(SITE);
+      expect(plan.steps).toEqual([]);
+      expect(plan.leftOut).toEqual([{ path: "our-handbook.md", title: "Handbook", site: OTHER }]);
+    });
+
+    it("does not take a yes for one site as a yes for the other", async () => {
+      await kit.put("new.md", "# New\n\ntext\n");
+      kit.fake.homes.set("7", "200");
+      other.homes.set("7", "200");
+      other.pages.set("200", page("200", "Overview", "7"));
+      const [here, there] = [await planFor(SITE), await planFor(OTHER)];
+      expect(here.steps).toEqual(there.steps);
+      expect(here.approval).not.toBe(there.approval);
+      expect(await kit.ask("POST", "/api/confluence/push", { approval: here.approval, pictures: {}, spaceId: "7", site: OTHER })).toMatchObject({ status: 409, body: { code: "plan-changed" } });
+      const body = await publishBody("new.md");
+      kit.addPage("300", "New", "already here");
+      other.pages.set("300", { ...page("300", "New", "7") });
+      const asked = await kit.ask<{ approval: string }>("POST", "/api/confluence/publish", { ...body, site: SITE });
+      expect(asked.body.code).toBe("page-exists");
+      expect(await kit.ask("POST", "/api/confluence/publish", { ...body, site: OTHER, overwrite: asked.body.approval })).toMatchObject({ status: 409, body: { code: "page-exists" } });
+    });
+
+    it("names the site a doc needs when that one is not connected, and says which site a parent page is on", async () => {
+      await both();
+      await kit.put("handbook/new.md", "# New\n\ntext\n");
+      expect((await kit.ask("GET", "/api/confluence/page?path=handbook/new.md")).body).toMatchObject({ suggestedParent: { pageId: "900", site: OTHER } });
+      await forgetCredentials(OTHER);
+      expect((await kit.ask("GET", "/api/confluence?path=handbook.md")).body).toEqual({ connected: false, wanted: OTHER, sites: [SITE] });
+    });
+
+    it("does not offer a choice for a doc without a page to replace", async () => {
+      await kit.put("new.md", "# New\n\ntext\n");
+      expect(await kit.ask("GET", "/api/confluence/replace?path=new.md")).toMatchObject({ status: 409, body: { code: "new-page" } });
+    });
+
+    it("goes on by itself when only one is connected", async () => {
+      await forgetCredentials(OTHER);
+      await kit.put("new.md", "# New\n\ntext\n");
+      expect(await kit.ask("POST", "/api/confluence/publish", await publishBody("new.md"))).toMatchObject({ status: 200 });
+    });
   });
 
   it("disconnects the named site in the app, and the other one goes on", async () => {
