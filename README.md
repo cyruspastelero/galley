@@ -27,10 +27,10 @@ plain Markdown and skip the connection entirely.
 ## Get started
 
 Use [Node.js](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install [Galley 0.7.0](https://github.com/cyruspastelero/galley/releases/tag/v0.7.0) from GitHub.
+Install [Galley 0.8.0](https://github.com/cyruspastelero/galley/releases/tag/v0.8.0) from GitHub.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.7.0/galley-docs-0.7.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.8.0/galley-docs-0.8.0.tgz
 galley init ~/docs
 galley ~/docs
 ```
