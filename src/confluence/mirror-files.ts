@@ -11,6 +11,7 @@ import { folderOf } from "./mirror-docs.js";
 import { DEFAULT_FOLDER, isWithin, type MirrorRecord, Mirrors } from "./mirrors.js";
 import { findStrays, keepStrays } from "./strays.js";
 import { moveDoc, moveDocs, plannedMoves } from "./move-doc.js";
+import { oneMoveAtATime } from "./moves-lock.js";
 
 /** For copies that must not become a page, or replace one. They are never tied to the page they came from. */
 export class NoLinks extends PageLinks {
@@ -37,7 +38,11 @@ const nameOf = ({ path, title }: Pick<Doc, "path" | "title">): string => (basena
  * Moves docs for a person or an agent. Nothing leaves a mirror this way, because its page would look deleted. A doc that
  * enters one becomes a new page, whatever page it had, and takes its pictures along.
  */
-export async function moveByHand(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
+export function moveByHand(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
+  return oneMoveAtATime(() => moveChecked(store, links, from, to));
+}
+
+async function moveChecked(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
   for (const path of [from, to]) await store.locate(path);
   const moves = await plannedMoves(store, from, to);
   const folders = await mirrorFolders();
