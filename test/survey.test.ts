@@ -65,14 +65,20 @@ describe("surveying a folder of docs", () => {
     expect(page?.needs).toEqual(expect.arrayContaining(["broken-links", "old", "names"]));
   });
 
-  it("is quick with hundreds of pages", async () => {
-    await put(Object.fromEntries(Array.from({ length: 600 }, (_, index) => [`f${index % 20}/p${index}.md`, `# Page ${index}\n\n${long(400)}\n\n[next](p${index + 20}.md)\n`])));
-    // The work it does, not the time on the clock, which depends on what else the computer is doing.
-    const start = process.cpuUsage();
-    expect((await look()).pages).toHaveLength(600);
-    const { user, system } = process.cpuUsage(start);
-    expect((user + system) / 1000).toBeLessThan(5000);
-  }, 20_000);
+  it("takes no more work per page in a large space than in a small one", async () => {
+    const work = async (from: number, to: number): Promise<number> => {
+      await put(Object.fromEntries(Array.from({ length: to - from }, (_, index) => [`f${(from + index) % 20}/p${from + index}.md`, `# Page ${from + index}\n\n${long(400)}\n\n[next](p${from + index + 20}.md)\n`])));
+      const start = process.cpuUsage();
+      expect((await look()).pages).toHaveLength(to);
+      const { user, system } = process.cpuUsage(start);
+      return user + system;
+    };
+    // Compared with itself, because the time on the clock depends on what else the computer is doing.
+    const small = await work(0, 150);
+    const large = await work(150, 600);
+    // Four times the pages: about 4 when each page costs the same, about 16 when each is compared with all others.
+    expect(large / small).toBeLessThan(8);
+  }, 60_000);
 });
 
 describe("surveying a synced space", () => {
