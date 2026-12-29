@@ -64,6 +64,24 @@ Agents write plain Mermaid and pick from [the shapes and icons](docs/diagrams.md
 
 ![A refund request drawn by hand: an agent checks it, and a person approves anything over $500](docs/images/diagrams/example-flow.svg)
 
+This is all an agent writes for a diagram like that:
+
+```
+flowchart LR
+  request([Refund request]) --> check[sketch:robot Agent checks]
+  check --> over{Over $500?}:::key
+  over -->|Yes| approve[sketch:person Person approves]
+  over -->|No| paid[Paid back automatically]
+```
+
+| Architecture | User flow |
+|---|---|
+| ![Browser and phone call an API, which uses a database and a worker](docs/images/diagrams/example-architecture.svg) | ![Screens of an order app, with a decision between them](docs/images/diagrams/example-user-flow.svg) |
+| **Swimlanes** | **Data model** |
+| ![Who does what for a refund: customer, support and system](docs/images/diagrams/example-journey.svg) | ![Customer, order and refund tables with their keys](docs/images/diagrams/example-data-model.svg) |
+| **Decision tree** | **Sequence** |
+| ![Questions that lead to one of four ways to pay a refund](docs/images/diagrams/example-decision-tree.svg) | ![Browser, API and payment service exchange messages](docs/images/diagrams/example-sequence.svg) |
+
 Point at a diagram and choose **Edit diagram** to change it by clicking: words, shapes, icons, arrows and highlights.
 Galley writes the Mermaid text for you, and leaves the rest of it as it was.
 
@@ -235,6 +253,11 @@ one of them when they open the folder. It also adds five skills, for Claude Code
 | [`galley-publish`](skills/galley-publish/SKILL.md) | Publish, import or push, and stop to ask before a page is replaced or deleted |
 | [`galley-organize`](skills/galley-organize/SKILL.md) | Set up a folder you already have, move docs, match them to pages |
 | [`galley-migrate`](skills/galley-migrate/SKILL.md) | Clean up a whole space: agree on a plan, rewrite in batches, redraw draw.io diagrams |
+
+**Several agents can work in one folder at the same time.** Each doc is a file of its own, so agents that write different docs
+don't get in each other's way. If two want the same new name, the first gets it and the other is told to choose another.
+Moves take turns, so links between docs keep working. Give each agent its own doc: Galley can't stop two programs from
+writing over each other in one file.
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 

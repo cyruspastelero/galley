@@ -57,6 +57,14 @@ Galley draws every diagram in the same hand-drawn style. Write it as Mermaid and
 \`galley draw --example\`, give it an \`accTitle:\`, keep a box to 5 words, and mark the one that matters with \`:::key\`.
 \`galley draw --icons\` lists the icons, and the galley-diagram skill has the rest.
 
+## When other agents work here too
+
+- Write only the doc you were given. If another agent has it, put your part in a doc of your own and link the two.
+- Make a doc with \`galley new\`. If the name is taken, somebody else has it: choose another, and don't write over theirs.
+- Read a doc again right before you change it, and change only your part. Don't write back a whole doc you read earlier.
+- Move docs with \`galley move\`, never with \`mv\`. Moves take turns and keep every link.
+- Publish or push only docs you were asked to. A push can hold the work of others, so say whose docs it covers.
+
 ## Make it worth reading
 
 - Open with what changed, was decided or is needed. Use the real names, numbers and dates.
