@@ -14,7 +14,7 @@ import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireStri
 import { MirrorRoutes } from "./mirror-routes.js";
 import { DocStore } from "./store.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));
 const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfies CopyTarget[];
 

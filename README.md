@@ -89,7 +89,7 @@ This is the sample plan after one paste into Atlassian's editor:
 You need [Node](https://nodejs.org) 22 or newer.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.2.0/galley-docs-0.2.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.3.0/galley-docs-0.3.0.tgz
 galley init ~/docs  # sets up a new or existing folder for agents
 galley ~/docs       # opens it
 ```
@@ -119,6 +119,9 @@ You only need this to publish or import. Copying works without it.
 2. Run `galley connect`, or press **Publish** in the app. On macOS the token is saved in your Keychain. On other systems,
    set `GALLEY_CONFLUENCE_SITE`, `GALLEY_CONFLUENCE_EMAIL` and `GALLEY_CONFLUENCE_TOKEN`.
 3. Choose a space and a parent page the first time you publish.
+
+You can connect more than one site, such as your own and your company's. Each keeps its own account. Galley uses the site a
+doc's page is on, and asks you when a doc doesn't have one yet.
 
 Folders match the page tree: `payments.md` is the parent of everything in `payments/`. Links between docs become page
 links once both are published.
@@ -209,9 +212,12 @@ This works only for pages you created in your personal space.
 pages and pages that are buried too deep. It changes nothing. With `--authors` it also asks Confluence which pages list
 somebody besides you.
 
+The goal for diagrams is that every old one becomes one you can edit in Galley. Confluence gets it as a picture.
+
 draw.io diagrams come along with an import or a sync, in `assets/`. `galley diagrams` lists the boxes and arrows of one and
 drafts it in Mermaid. After an agent redraws it, `--against` answers same, different or not fully compared, and lists why. It
-compares flowcharts only, and other kinds need your eye.
+compares flowcharts only, and other kinds need your eye. Galley can't read Gliffy, Lucid or pasted pictures. An agent redraws
+those from the picture, and the old one stays until you have compared the two.
 
 Ask your agent to clean up the space, and the `galley-migrate` skill has it agree on a plan with you first, then work in
 batches.
