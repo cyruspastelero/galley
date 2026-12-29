@@ -40,6 +40,7 @@ function useChoice(root: string, path: string, home: View) {
 export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, show, review, reveal, isLibraryOpen }: Tools) {
   const { mirror, path, docs } = workspace;
   const { view, pick } = useChoice(workspace.state?.root ?? "", path, viewOf(path, mirror));
+  const [destination, revealInTree] = useState<{ path: string }>();
   const [progress, setProgress] = useState<"" | "start" | "sync" | "copy">("");
   // The server can queue an off request behind the sync that is already in flight.
   const [stopping, setStopping] = useState(false);
@@ -99,8 +100,10 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     failure: failure?.after === lastSyncedAt ? failure : undefined,
     target,
     showView: (next: View) => pick({ view: next, path }),
+    destination,
     /** Even when that doc is already open, its view must show. */
-    select: (next: string) => {
+    select: (next: string, from?: "go-to") => {
+      if (from === "go-to") revealInTree({ path: next });
       if (next === path) pick({ view: viewOf(next, mirror), path });
     },
     start,

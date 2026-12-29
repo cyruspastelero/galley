@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FileText, Search, X } from "lucide-react";
-import type { DocSummary } from "../../src/core/types";
+import { X } from "lucide-react";
 import { api, type State } from "./api";
 import { filePath, folderOf, message } from "./model";
 
@@ -140,7 +139,8 @@ export function Shortcuts({ close }: { close: () => void }) {
   return (
     <Dialog title="Keyboard shortcuts" close={close}>
       {[
-        ["Commands", "⌘ K"],
+        ["Go to a folder or file", "⌘ K"],
+        ["Open a page’s folder in Go to", "⇧ Enter"],
         ["Edit or read", "⌘ E"],
         ["Copy for Confluence", "⌘ ⇧ C"],
         ["Next change", "N"],
@@ -163,76 +163,6 @@ export function Shortcuts({ close }: { close: () => void }) {
 export interface Action {
   label: string;
   run: () => void;
-}
-export function Palette({
-  docs,
-  place,
-  actions,
-  open,
-  close,
-}: {
-  docs: DocSummary[];
-  place: (path: string) => string;
-  actions: Action[];
-  open: (path: string) => void;
-  close: () => void;
-}) {
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const items = [
-    ...docs.map((doc) => ({ label: doc.title, path: doc.path, place: place(doc.path), run: () => open(doc.path) })),
-    ...actions.map((action) => ({ ...action, path: "", place: "" })),
-  ].filter((item) => (item.label + " " + item.place).toLowerCase().includes(query.toLowerCase()));
-  function run(action?: Action) {
-    if (action) {
-      close();
-      action.run();
-    }
-  }
-  useLayoutEffect(() => {
-    document.querySelector(".commands .selected")?.scrollIntoView({ block: "nearest" });
-  }, [active]);
-  return (
-    <Dialog title="Commands" close={close}>
-      <label className="search">
-        <Search />
-        <input
-          placeholder="Find a document or action"
-          aria-label="Find a document or action"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              // Otherwise the same key press also activates the first button of a dialog this opens.
-              e.preventDefault();
-              run(items[active]);
-            }
-            if (items.length && ["ArrowUp", "ArrowDown"].includes(e.key)) {
-              e.preventDefault();
-              setActive((active + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length);
-            }
-          }}
-        />
-      </label>
-      <div className="commands">
-        {!items.length && <p>No results. Try a title or file path.</p>}
-        {items.map((item, index) => (
-          <button
-            key={item.path || item.label}
-            className={active === index ? "selected" : ""}
-            onClick={() => run(item)}
-          >
-            {item.path && <FileText />}
-            <span>{item.label}</span>
-            {item.path && <small translate="no">{item.place}</small>}
-          </button>
-        ))}
-      </div>
-    </Dialog>
-  );
 }
 
 function FileFields({

@@ -3,7 +3,7 @@
 import { expect, vi } from "vitest";
 import { confluence } from "./confluence";
 import { Proof } from "./proof";
-import { button, fill, test, transport, waitFor, key } from "./testDesk";
+import { button, fill, openActions, test, transport, waitFor } from "./testDesk";
 
 async function openExistingPage() {
   vi.stubGlobal("fetch", transport);
@@ -28,7 +28,7 @@ function field(name: string) {
 }
 
 test("connecting clears the password immediately and keeps the other fields on error", async () => {
-  key("k", true);
+  await openActions();
   const command = await waitFor(() => button("Publish to Confluence"));
   command.click();
   const token = await waitFor(() => field("token"));

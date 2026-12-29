@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { confluence } from "./confluence";
 import type { ReplaceScene } from "./mockReplace";
-import { button, key, test, transport, waitFor } from "./testDesk";
+import { button, openActions, test, transport, waitFor } from "./testDesk";
 
 vi.mock("./images", async (load) => ({ ...(await load<typeof import("./images")>()), preparePictures: async () => ({ pictures: { 0: "AAAA" }, skipped: [] }) }));
 
@@ -85,10 +85,10 @@ test("says who is listed first, then what happens, what is lost and which docs l
   expect(sent).toEqual([]);
 });
 
-test("the command list has it too", async () => {
+test("Replace is available under Actions in Go to", async () => {
   await go("Engineering.md", "Engineering");
   await waitFor(() => button("Update page"));
-  key("k", true);
+  await openActions();
   (await waitFor(() => button(ITEM))).click();
   await waitFor(() => button(REPLACE));
 });

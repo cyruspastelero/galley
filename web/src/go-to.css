@@ -1,0 +1,193 @@
+.library .go-trigger {
+  margin-right: auto;
+}
+.library .go-trigger ~ button {
+  margin-left: 0;
+}
+dialog.go-to {
+  width: min(590px, 94vw);
+}
+.go-to > div {
+  display: flex;
+  flex-direction: column;
+  height: min(640px, 88dvh);
+  gap: 14px;
+  padding: 18px 20px 16px;
+}
+.go-to :is(.row, .views) {
+  margin: 0;
+}
+.go-to .search {
+  flex: none;
+  min-height: max(40px, var(--target));
+}
+.go-to .search input {
+  min-width: 0;
+}
+.destinations {
+  --deep-name: 108px;
+  container-type: inline-size;
+  flex: 1;
+  min-height: 88px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.go-to [aria-level="8"] {
+  --deep-name: 226px;
+}
+.destinations p {
+  text-align: center;
+  margin: 24px 0;
+  color: var(--muted);
+}
+.go-to .tree-row {
+  grid-template-columns: var(--target) minmax(0, 1fr) auto;
+  min-height: var(--medium);
+}
+.go-to .tree-row:has(> :hover) {
+  background: var(--hover);
+}
+.go-to .tree-row[data-selected], .go-to [role="option"][aria-selected="true"] {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--change);
+}
+.go-to .tree-row > button {
+  min-width: 0;
+  min-height: var(--medium);
+  padding: 0;
+  gap: 4px;
+}
+.go-to .tree-disclosure {
+  color: var(--muted);
+}
+.go-to .tree-folder {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: var(--target) 16px 1fr;
+  text-align: left;
+  font-weight: 600;
+}
+.go-to .tree-folder span {
+  margin-left: 2px;
+}
+.go-to .doc-tree > li + li:has(> [data-source]) {
+  margin-top: 8px;
+  border-top: 1px solid var(--rule);
+  padding-top: 8px;
+}
+.go-to a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  border-radius: 5px;
+  gap: 6px;
+  color: var(--ink);
+  padding: 5px 4px;
+  min-height: var(--medium);
+}
+.go-to .destination {
+  grid-column: 2;
+  min-width: 0;
+}
+.go-to .destination > svg {
+  color: var(--muted);
+}
+.go-to .destination span {
+  flex: 1;
+  min-width: 0;
+}
+.go-to .destination small {
+  display: block;
+  margin-right: 6px;
+}
+.go-to a[aria-current] {
+  font-weight: 550;
+}
+.go-to .open-folder {
+  color: var(--muted);
+  justify-content: center;
+  font-size: 12px;
+  margin-right: 4px;
+  min-height: var(--small);
+  padding-inline: 8px;
+}
+.go-to .open-folder:hover, .go-to .tree-disclosure:hover {
+  color: var(--ink);
+  background: var(--active);
+}
+.go-to .go-trail {
+  flex: none;
+  min-height: var(--target);
+  font-size: 13px;
+  color: var(--muted);
+  margin-block: -5px;
+}
+.go-to .go-trail span {
+  /* If the whole path does not fit, keep the nearest parent in view. */
+  direction: rtl;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.go-to .go-trail:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.destinations .action-context {
+  margin: 0 0 8px;
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.action-context strong {
+  color: var(--ink);
+  margin-left: 4px;
+}
+.go-to [role="option"] {
+  display: block;
+  width: 100%;
+  text-align: left;
+  min-height: var(--medium);
+  font-weight: 400;
+}
+.go-keys {
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.go-keys kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 2px;
+}
+.go-keys span:last-child {
+  margin-left: auto;
+}
+@media (max-width: 520px), (max-height: 540px) {
+  .go-to > div {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .go-keys {
+    display: none;
+  }
+  .go-to .views button {
+    flex: auto;
+  }
+}
+@media (max-width: 520px) {
+  .go-to .open-folder span {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .go-keys {
+    display: none;
+  }
+}

@@ -4,7 +4,7 @@ import { expect, vi } from "vitest";
 import { confluence } from "./confluence";
 import { scene } from "./mock";
 import type { Scene } from "./mockMirror";
-import { button, Events, fill, key, path, test, transport, waitFor } from "./testDesk";
+import { button, Events, fill, key, openActions, path, test, transport, waitFor } from "./testDesk";
 
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? "";
 const dialog = () => text("dialog");
@@ -121,7 +121,7 @@ test("a doc in My docs offers no publishing, only adding it to Confluence", asyn
   await open("Plans/search.md", "Search rollout");
   await waitFor(() => button("Add to Confluence"));
   for (const label of ["Publish", "Update page", "Push to Confluence"]) expect(() => button(label)).toThrow();
-  key("k", true);
+  await openActions();
   await waitFor(() => expect(dialog()).toContain("Add to Confluence"));
   expect(dialog()).not.toContain("Publish to Confluence");
   expect(dialog()).not.toContain("Review changes");
@@ -285,7 +285,7 @@ test("background progress pauses review everywhere while navigation and local co
     await waitFor(() => expect(button("Sync now").disabled).toBe(true));
     for (const action of ["Review", "Bulk sync", "Keep Week 52 where it is here"]) expect(button(action).disabled).toBe(true);
     expect(() => button("Review changes")).toThrow();
-    key("k", true);
+    await openActions();
     await waitFor(() => expect(dialog()).toContain("Turn syncing off"));
     for (const action of ["Sync now", "Bulk sync", "Review changes"]) expect(dialog()).not.toContain(action);
     expect(dialog()).toContain("Copy to My docs");
@@ -314,7 +314,7 @@ test("a running mirror ignores sync and review shortcuts but still allows turnin
     await new Promise<void>((done) => setImmediate(done));
     expect(document.querySelector("dialog")).toBeNull();
     expect(fetch.mock.calls.filter(([, request]) => request?.method === "POST")).toEqual([]);
-    key("k", true);
+    await openActions();
     await waitFor(() => expect(dialog()).toContain("Turn syncing off"));
     expect(dialog()).not.toContain("Review changes for Confluence");
     button("Turn syncing off").click();

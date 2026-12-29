@@ -147,7 +147,17 @@ Then ask your agent for a doc. For example, in `~/docs`:
 Drag the right edge of the library to see long folder names. Galley remembers the width. You can also focus the
 divider and press the arrow keys. Double-click to reset it.
 
-### Find a document
+### Go to a folder or file
+
+Click **Go to** at the bottom of the library or press **⌘ K** (**Ctrl K** on Windows and Linux). Expand a branch
+with its arrow, type a name, or paste a path copied from Galley. Items at the same level line up, even when one
+has children. The path below the tree opens the selected item's containing folder.
+
+Click a page title to read it. If the page has children, **Open folder** beside it shows the contents.
+Use ↑ and ↓ to move, ← and → to collapse or expand, and Enter to open. Shift+Enter opens a page's folder.
+Choose **Actions** for tasks such as renaming or publishing the current document.
+
+### Find text in a document
 
 Search the library by title, path or a phrase. Galley looks in **My docs** and your local Confluence copy.
 It shows up to 50 results, with exact titles first. If two documents have the same title and folder, check their

@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CloudDownload, Copy, Plus } from "lucide-react";
-import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
+import { Dialog, FileDialog, Shortcuts, type Action, type Operation } from "./Dialogs";
+import { GoTo } from "./GoTo";
 import { rememberKey } from "./access";
 import type { State } from "./api";
 import { DesktopLibrary, Library } from "./Library";
 import { useSearchJump } from "./LibrarySearch";
-import { placeOf, trashFor } from "./mirror";
+import { trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
 import { useOutput } from "./output";
@@ -326,7 +327,7 @@ function Header({ desk }: { desk: Desk }) {
       page={desk.page.info?.page}
       replace={desk.replacing.start}
       copyLink={desk.copyLink}
-      path={doc ? path : ""}
+      path={doc || path.endsWith("/") ? path : ""}
       show={visible ? undefined : toggleLibrary}
       count={marks.length}
       position={step?.index}
@@ -399,13 +400,16 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
       )}
       {modal === "help" && <Shortcuts close={close} />}
       {modal === "commands" && (
-        <Palette
+        <GoTo
           docs={docs}
-          place={(target) => placeOf(target, mirror)}
+          root={state?.root}
+          path={path}
+          mirror={mirror}
+          view={desk.views.view}
           actions={paletteActions(desk)}
           close={close}
           open={(target) => {
-            desk.views.select(target);
+            desk.views.select(target, "go-to");
             location.hash = link(target);
           }}
         />
@@ -446,6 +450,7 @@ function App() {
       bring={desk.bring}
       push={desk.push}
       help={help}
+      goTo={desk.commands}
     />
   );
   return (

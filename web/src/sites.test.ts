@@ -3,7 +3,7 @@
 import { beforeEach, expect, vi } from "vitest";
 import { scene } from "./mock";
 import type { SitesScene } from "./mockConfluence";
-import { button, fill, key, test, transport, waitFor } from "./testDesk";
+import { button, fill, openActions, test, transport, waitFor } from "./testDesk";
 
 const HOME = "example.atlassian.net";
 const TEAM = "platform-team.atlassian.net";
@@ -33,8 +33,11 @@ async function open(path: string, title: string) {
   await waitFor(() => expect(text("article h1")).toBe(title));
 }
 async function command(label: string) {
-  key("k", true);
-  (await waitFor(() => button(label))).click();
+  await openActions();
+  const actions = [...document.querySelectorAll<HTMLButtonElement>('dialog button[role="option"]')];
+  const action = actions.find((item) => item.textContent === label);
+  if (!action) throw new Error("Missing action " + label);
+  action.click();
 }
 const lastTo = (end: string) => sent.filter(({ url }) => url.endsWith(end)).at(-1)?.body;
 
@@ -172,7 +175,7 @@ test("copying the personal space waits for the site, and says which one it copie
   copy.click();
   await waitFor(() => expect(text(".space")).toContain("Synced"));
   expect(lastTo("/mirror/start")).toEqual({ site: HOME });
-  await command("Review changes for Confluence").catch(() => undefined);
+  await command("Review changes for Confluence");
   await waitFor(() => expect(text("dialog")).toContain("Confluence already matches this folder."));
   expect(document.querySelector('dialog select[name="site"]')).toBeNull();
   button("Cancel").click();

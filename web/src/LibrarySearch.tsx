@@ -134,7 +134,7 @@ function excerpt({ title, matches }: SearchResult, needle: string) {
   return metadata;
 }
 
-function highlight(text: string, needle: string) {
+export function highlight(text: string, needle: string) {
   const range = matchRange(text, needle);
   if (!range) return text;
   const { start, end } = range;
@@ -215,18 +215,15 @@ export function LibrarySearch({ children, ...props }: Props) {
   const [choice, choose] = useState<string>();
   const position = answer?.results.findIndex((item) => item.path === choice) ?? -1;
   const active = position >= 0 ? prefix + position : undefined;
-  const searching = useRef(false);
   useLayoutEffect(() => {
     if (active) document.getElementById(active)?.scrollIntoView({ block: "nearest" });
-    if (!query && searching.current) {
-      input.current?.closest(".library")?.querySelector(".tree-row a[aria-current]")?.scrollIntoView({ block: "nearest" });
-    }
-    searching.current = !!query;
-  }, [active, query]);
+  }, [active]);
   function change(value: string) {
     choose(undefined);
     setText(value);
   }
+  // Opening a destination in Go to reveals it in the tree. Browsing or cancelling leaves search alone.
+  useLayoutEffect(() => change(""), [props.views.destination]);
   function clear() {
     change("");
     input.current?.focus();

@@ -12,7 +12,6 @@
 .library nav.search-results {
   min-height: 0;
   scroll-padding-top: 40px;
-  container-type: inline-size;
 }
 .search-results .search-summary {
   position: sticky;
@@ -67,7 +66,7 @@
   font-size: 13px;
   line-height: 18px;
 }
-.result mark {
+.result mark, .go-to mark {
   background: var(--amber-300);
   color: var(--ink);
   border-radius: 2px;

@@ -182,7 +182,7 @@ input::placeholder {
   box-shadow: none;
 }
 .reader:focus-visible, .kit:focus-visible,
-.library nav:focus-visible, .commands:focus-visible {
+.library nav:focus-visible, .destinations:focus-visible {
   box-shadow: var(--focus-inset);
   outline: 2px solid transparent;
   outline-offset: -4px;

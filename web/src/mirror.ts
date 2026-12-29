@@ -93,13 +93,6 @@ export function trashFor(path: string, mirror?: Mirror | null) {
   return (viewOf(path, mirror) === "confluence" ? mirror!.folder + "/" : "") + ".galley/trash";
 }
 
-/** Says which view a doc is in, for lists that cover both. */
-export function placeOf(path: string, mirror: Mirror | null) {
-  if (!mirror) return path;
-  const view = viewOf(path, mirror);
-  return viewNames[view] + " · " + (view === "confluence" ? path.slice(mirror.folder.length + 1) : path);
-}
-
 export function docsIn(view: View, docs: DocSummary[], mirror?: Mirror | null) {
   return docs.filter((doc) => viewOf(doc.path, mirror) === view);
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CloudDownload,
   CloudUpload,
+  FolderTree,
   Keyboard,
   Moon,
   PanelLeft,
@@ -114,6 +115,7 @@ interface Props {
   theme: () => void;
   dark: boolean;
   help: () => void;
+  goTo: () => void;
 }
 
 interface TreeView {
@@ -132,7 +134,8 @@ function SpaceView({ props, reference }: TreeView) {
     <>
       <SpaceHeader views={views} review={props.push} create={props.create} />
       <nav aria-label="Documents">
-        <DocTree items={items} root={state?.root ?? ""} path={path} select={select} reference={reference} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
+        <DocTree items={items} root={state?.root ?? ""} path={path} visit={views.destination}
+          select={select} reference={reference} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
       </nav>
     </>
   );
@@ -162,7 +165,8 @@ function OwnView({ props, reference }: TreeView) {
       </div>
       <nav aria-label="Documents">
         {mirror && !docs.length && <p>Docs you make here stay on this computer.</p>}
-        <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} select={select} reference={reference} />
+        <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} visit={views.destination}
+          select={select} reference={reference} />
       </nav>
     </>
   );
@@ -193,9 +197,12 @@ export function Library(props: Props) {
       </LibrarySearch>
       {props.state && target && <ReferenceDialog state={props.state} item={target} views={props.views} close={() => reference(undefined)} />}
       <footer className="row">
-        <button onClick={props.help}>
+        <button className="go-trigger" aria-keyshortcuts="Meta+k Control+k" aria-haspopup="dialog" title="Go to a folder or file" onClick={props.goTo}>
+          <FolderTree />
+          Go to
+        </button>
+        <button aria-label="Shortcuts" title="Keyboard shortcuts" onClick={props.help}>
           <Keyboard />
-          Shortcuts
         </button>
         <button aria-label={props.dark ? "Use light mode" : "Use dark mode"} onClick={props.theme}>
           {props.dark ? <Sun /> : <Moon />}

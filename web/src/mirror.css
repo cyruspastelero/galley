@@ -18,7 +18,7 @@
   color: var(--ink);
   background: none;
 }
-.views button[aria-selected="true"] {
+.views button[aria-selected="true"], .views button[aria-pressed="true"] {
   background: var(--page);
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--rule);

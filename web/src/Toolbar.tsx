@@ -121,7 +121,8 @@ interface Props {
 }
 
 export function Toolbar(p: Props) {
-  const folder = folderOf(p.path);
+  const path = p.path.replace(/\/$/, "");
+  const folder = folderOf(path);
   return (
     <header>
       {p.show && (
@@ -129,14 +130,16 @@ export function Toolbar(p: Props) {
           <PanelLeft />
         </button>
       )}
-      <button className="crumb" translate="no" title={p.path || "Commands"} onClick={p.commands}>
+      <button className="crumb" translate="no" title={p.path || "Go to"} onClick={p.commands}
+        aria-label={"Go to a folder or file" + (p.path ? ", current path " + p.path : "")}
+        aria-keyshortcuts="Meta+k Control+k" aria-haspopup="dialog">
         {folder && (
           <>
             <span>{folder}</span>
             <ChevronRight size={14} />
           </>
         )}
-        <b>{p.path.split("/").pop() || "Galley"}</b>
+        <b>{path.split("/").pop() || "Go to"}</b>
       </button>
       <div className="spacer" />
       {p.page && (
@@ -154,7 +157,7 @@ export function Toolbar(p: Props) {
       <span className="save" role="status">
         {p.busy ? "Copying…" : p.status}
       </span>
-      {p.path && (
+      {p.path && !p.path.endsWith("/") && (
         <>
           {p.count > 0 && <ChangeControls {...p} />}
           <button className="edit" aria-label={p.editing ? "Read" : "Edit"} onClick={p.edit}>

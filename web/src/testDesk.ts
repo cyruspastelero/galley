@@ -61,6 +61,13 @@ export function button(label: string) {
 export function key(key: string, metaKey = false) {
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey, bubbles: true, cancelable: true }));
 }
+export async function openActions() {
+  // The shortcut is deliberately ignored until the previous dialog has closed.
+  await waitFor(() => expect(document.querySelector("dialog[open]")).toBeNull());
+  key("k", true);
+  (await waitFor(() => button("Actions"))).click();
+  await waitFor(() => expect(document.querySelector('dialog [role="listbox"]')).toBeTruthy());
+}
 beforeAll(async () => {
   document.body.innerHTML = '<div id="root"></div>';
   vi.stubGlobal("matchMedia", () => ({

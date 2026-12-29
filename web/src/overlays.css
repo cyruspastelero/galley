@@ -35,7 +35,7 @@
 .split .popup {
   right: -100px;
 }
-.popup button, .commands button {
+.popup button {
   display: flex;
   width: 100%;
   justify-content: start;
@@ -154,27 +154,8 @@ dialog form label {
   justify-content: end;
   flex-wrap: wrap;
 }
-.commands {
-  max-height: 50vh;
-  overflow: auto;
-  overscroll-behavior: contain;
-  margin-top: 8px;
-  padding: 4px;
-}
-.commands button {
-  padding-block: 6px;
-}
-.commands .selected, .picker button[aria-selected="true"] {
+.picker button[aria-selected="true"] {
   background: var(--selected);
-}
-.commands button > :is(span, small) {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.commands small {
-  margin-left: auto;
-  max-width: 45%;
 }
 .drawer {
   margin: 0;
