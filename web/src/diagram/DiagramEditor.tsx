@@ -22,6 +22,8 @@ import "./diagram.css";
 
 interface DiagramEditorProps {
   proof: Proof;
+  /** The same doc where it is now. It may have moved since the editor opened. */
+  proofNow: () => Proof;
   /** The doc's. */
   path: string;
   opened: Target;
@@ -30,7 +32,7 @@ interface DiagramEditorProps {
 
 const isBlank = (text: string) => !text.replace(/^[ \t]*%%.*$/gm, "").trim();
 
-export default function DiagramEditor({ proof, path, opened, close }: DiagramEditorProps) {
+export default function DiagramEditor({ proof, proofNow, path, opened, close }: DiagramEditorProps) {
   const [target, setTarget] = useState(opened);
   const history = useHistory(opened.code);
   const { text } = history;
@@ -52,7 +54,8 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
   const read = useMemo(() => (isFlowchart(text) ? readFlow(text) : null), [text]);
   const flow = read && isFlow(read) ? read : null;
   const isEmpty = flow ? isEmptyFlow(flow) : isBlank(text);
-  const isText = !isEmpty && (tab === "text" || !read);
+  const isText = tab === "text" || (!isEmpty && !read);
+  const hasTabs = isEmpty ? isText : read !== null;
   const current = flow && selected && exists(flow, selected) ? selected : null;
   const isChanged = text !== target.code;
 
@@ -156,9 +159,11 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
     try {
       const problem = await diagramSvg(text, path).then(() => null, (error: unknown) => problemIn(text, error));
       if (problem) return setRefusal(`Not saved. Line ${problem.line}: ${problem.message}`);
-      const saved = await saveDiagram(proof, target, text);
+      const latest = proofNow();
+      const saved = await saveDiagram(latest, target, text);
       if (saved.state === "saved" || saved.state === "pending") close();
-      if (saved.state === "failed") setFailure(saved.reason);
+      else if (saved.state === "failed") setFailure(saved.reason);
+      else if (latest !== proof) setFailure("The doc has moved, and this diagram was changed there too.");
     } catch (error) {
       setFailure(message(error));
     } finally {
@@ -177,7 +182,7 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
           <button onClick={history.redo} disabled={!history.canRedo} aria-label="Redo" title="Redo">
             <Redo2 />
           </button>
-          {read && !isEmpty && <EditorTabs isText={isText} show={(next) => setTab(next ? "text" : "click")} />}
+          {hasTabs && <EditorTabs isText={isText} show={(next) => setTab(next ? "text" : "click")} />}
         </div>
         {!busy && <FileChange place={place} isChanged={isChanged} text={text} keep={() => place.state === "changed" && setTarget(targetAt(place.index, place.code))} take={useTheirs} />}
         <div className="halves">
@@ -193,9 +198,9 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
               if (current?.kind === "arrow") apply({ do: "delete-arrow", arrow: current.id });
             }}
           />
-          <div className="controls" ref={panel} id="diagram-controls" role={read && !isEmpty ? "tabpanel" : "group"} aria-label={isText ? "Diagram text" : "Controls"}>
-            {isEmpty && <Starters pick={(code) => history.write(code)} />}
-            {isEmpty && flow && (
+          <div className="controls" ref={panel} id="diagram-controls" role={hasTabs ? "tabpanel" : "group"} aria-label={isText ? "Diagram text" : "Controls"}>
+            {isEmpty && !isText && <Starters pick={(code) => history.write(code)} />}
+            {isEmpty && !isText && flow && (
               <button className="secondary" onClick={() => apply({ do: "add", after: null })}>
                 Start with one box
               </button>

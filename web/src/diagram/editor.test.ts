@@ -186,3 +186,24 @@ test("unsaved typing in the doc survives together with the diagram when the file
   expect(proof.snapshot().conflict?.markdown).toContain("An agent's line.");
   expect(await onDisk()).toContain("An agent's line.");
 });
+
+test("the text field stays when everything in it is deleted, so another diagram can be typed", async () => {
+  await open(docOf(FLOW));
+  await waitFor(() => hit("A"));
+  const tab = (name: string) => [...dialog()!.querySelectorAll<HTMLElement>("[role=tab]")].find((one) => one.textContent === name)!;
+  tab("Text").click();
+  const { EditorView } = await import("@codemirror/view");
+  const field = await waitFor(() => dialog()!.querySelector<HTMLElement>(".source .cm-content") ?? expect.fail("No text field"));
+  const type = (insert: string) => {
+    const view = EditorView.findFromDOM(field)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert } });
+  };
+  type("");
+  await waitFor(() => expect(dialog()!.textContent).toContain("Nothing drawn yet"));
+  expect(field.isConnected).toBe(true);
+  type("flowchart LR\n  New --> Diagram");
+  await waitFor(() => hit("New"));
+  type("");
+  tab("Controls").click();
+  await waitFor(() => expect(dialog()!.textContent).toContain("Start from an example"));
+});

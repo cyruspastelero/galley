@@ -1,10 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCopy } from "../core/document.js";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { Access } from "./access.js";
+import { configFolder } from "../confluence/config-folder.js";
 import { Mirror } from "../confluence/mirror.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
@@ -144,7 +145,7 @@ export interface ServerOptions {
 
 export async function startServer(folder: string, port: number, { syncEveryMs }: ServerOptions = {}): Promise<RunningServer> {
   const store = await DocStore.open(folder);
-  const events = await DocEvents.start(store.root);
+  const events = await DocEvents.start(store.root, ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name)));
   const copy = new Mirror(store, () => events.mirrorChanged());
   const confluence = new ConfluenceRoutes(store, copy);
   const mirror = new MirrorRoutes(copy, () => confluence.require(), (error) => confluence.forgetRefused(error));

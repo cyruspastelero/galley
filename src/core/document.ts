@@ -22,12 +22,22 @@ function parsed<T>(markdown: string, use: (doc: ParsedDoc) => T): T {
   return use(plainDoc(markdown, "This doc takes too long to format, so it is shown as plain text."));
 }
 
-function titleFrom(parsed: ParsedDoc, path: string): string {
+function titleFrom(parsed: Pick<ParsedDoc, "title">, path: string): string {
   return parsed.title ?? (path.split("/").pop() ?? path).replace(/\.md$/i, "");
 }
 
+/** What a text says about itself, by its hash. The library asks for every doc each time one of them changes. */
+const known = new Map<string, Pick<ParsedDoc, "title"> & Pick<DocSummary, "status">>();
+const MOST_KNOWN = 5_000;
+
 export function summarize(path: string, markdown: string, modifiedAt: string): DocSummary {
-  return parsed(markdown, (doc) => summaryOf(doc, path, modifiedAt));
+  const hash = hashText(markdown);
+  const found = known.get(hash) ?? parsed(markdown, (doc) => ({ title: doc.title, status: summaryOf(doc, path, modifiedAt).status }));
+  if (!tooSlow.has(hash)) {
+    if (known.size >= MOST_KNOWN) known.clear();
+    known.set(hash, found);
+  }
+  return { path, title: titleFrom(found, path), modifiedAt, status: found.status };
 }
 
 function summaryOf(parsed: ParsedDoc, path: string, modifiedAt: string): DocSummary {

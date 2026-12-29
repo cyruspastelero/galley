@@ -238,7 +238,7 @@ export class Pusher {
       const { notes } = toPageBody(item.tracked.doc, (path) => (isPage(path) ? "https://galley.invalid/" : null));
       const links = [...(item.tracked.guessed ? [item.tracked.guessed] : []), ...linkNotes(notes.map(({ message }) => message))];
       const pictures = options.canDraw ? [] : item.assets.filter(cannotShow);
-      return { ...item, step: { ...item.step, notes: [...links, ...pictures.map((asset) => `${markerFor(asset)} is a kind of picture Confluence cannot show. The app can convert it.`)] } };
+      return { ...item, step: { ...item.step, notes: [...item.step.notes, ...links, ...pictures.map((asset) => `${markerFor(asset)} is a kind of picture Confluence cannot show. The app can convert it.`)] } };
     });
   }
 
@@ -347,10 +347,10 @@ export class Pusher {
     const canLinkMore = link.unlinked !== undefined && countUnlinked(doc, (path) => context.docs.get(path)?.link?.site === this.site) < link.unlinked;
     if (doc.hash === link.hash && !canLinkMore) return result;
     if (page.version !== link.version) return [...result, blocked(work, "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep.")];
-    const { losses, assets } = await this.publisher.draft(doc, link, page);
+    const { losses, removed, assets } = await this.publisher.draft(doc, link, page);
     const problem = losses.length ? askAlone(losses) : this.problemWith(doc, assets, context);
     if (problem) return [...result, blocked(work, problem)];
-    const step: PushStep = { ...work.step, action: "update" };
+    const step: PushStep = { ...work.step, action: "update", notes: removed.length ? [`Takes off the page: ${removed.join(", ")}.`] : [] };
     return [...result, { ...work, assets, step, run: () => this.publish(doc, context, link.spaceId, null) }];
   }
 
