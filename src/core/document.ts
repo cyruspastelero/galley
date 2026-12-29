@@ -17,9 +17,15 @@ const RETRY_AFTER_MS = 10 * 60_000;
 /** One small file can be written to take minutes. The app and every other doc must keep working. */
 function parsed<T>(markdown: string, use: (doc: ParsedDoc) => T): T {
   const hash = hashText(markdown);
-  const result = Date.now() - (tooSlow.get(hash) ?? -Infinity) < RETRY_AFTER_MS ? null : withinLimit(() => use(parseDoc(markdown)));
-  if (result) return result.value;
-  tooSlow.set(hash, Date.now());
+  const timedOutAt = tooSlow.get(hash);
+  if (timedOutAt === undefined || Date.now() - timedOutAt >= RETRY_AFTER_MS) {
+    const result = withinLimit(() => use(parseDoc(markdown)));
+    if (result) {
+      if (timedOutAt !== undefined) tooSlow.delete(hash);
+      return result.value;
+    }
+    tooSlow.set(hash, Date.now());
+  }
   return use(plainDoc(markdown, "This doc takes too long to format, so it is shown as plain text."));
 }
 

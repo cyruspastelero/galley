@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installSkills } from "../src/cli/instructions.js";
 import { PageLinks } from "../src/confluence/links.js";
 import { buildCopy, buildDoc, summarize } from "../src/core/document.js";
+import * as timeLimit from "../src/core/time-limit.js";
 import { DocStore } from "../src/server/store.js";
 
 let folder: string;
@@ -23,6 +24,25 @@ describe("a doc written to freeze Galley", () => {
     expect(summarize("slow.md", slow, "").title).toBe("slow");
     expect(buildCopy("slow.md", slow, "confluence").html).toContain("*a **a");
     expect(process.cpuUsage(started).user / 1000).toBeLessThan(1000);
+  });
+
+  it("retries formatting ten minutes after a timeout even when the doc stayed open", () => {
+    const markdown = "# Release checklist\n\nReady for review.";
+    const read = () => buildDoc("draft.md", markdown, "").title;
+    const clock = vi.spyOn(Date, "now");
+    const format = vi.spyOn(timeLimit, "withinLimit").mockReturnValueOnce(null);
+    try {
+      const start = Date.now();
+      clock.mockReturnValue(start);
+      expect(read()).toBe("draft");
+      clock.mockReturnValue(start + 9 * 60_000);
+      expect(read()).toBe("draft");
+      clock.mockReturnValue(start + 10 * 60_000);
+      expect(read()).toBe("Release checklist");
+    } finally {
+      format.mockRestore();
+      clock.mockRestore();
+    }
   });
 
   it("costs no more when the settings at the top are what is slow", () => {
