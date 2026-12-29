@@ -97,7 +97,7 @@ prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 | \`not-connected\` | Ask the reader to run \`galley connect\`. It asks for a secret, so never run it or ask for the token yourself |
 | \`needs-space\` | Ask which space, then pass \`--space KEY\` |
 | \`edited-in-confluence\` | Stop and tell the reader. Someone changed the page |
-| \`would-lose-content\` | Stop and tell the reader what the message lists. Those blocks were edited, and Markdown cannot hold all of what was in them. Undoing the edit keeps them |
+| \`would-lose-content\` | Stop and tell the reader what the message lists. Those blocks were edited, moved in another form or replaced, and Markdown cannot hold all of what was in them. Undoing the edit keeps them. Move a \`{kept:…}\` line as it is, on a line of its own |
 | \`cannot-format\` | Split the doc into smaller ones. Nothing was published |
 | \`page-exists\` | Stop and tell the reader. A page is already there and would be replaced. They can also import it first |
 | \`plan-changed\` | Run \`galley push\` again and show the reader the new plan |

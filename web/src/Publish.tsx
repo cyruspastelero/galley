@@ -212,8 +212,8 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
 
   function fail(reason: unknown, destination?: Destination) {
     if (reason instanceof RequestError) {
-      if (reason.code && NEEDS_CONSENT.has(reason.code) && pageUrl(reason.url)) {
-        setEdited({ url: reason.url, reason: reason.message, losesContent: reason.code === "would-lose-content", approval: reason.approval, destination });
+      if (reason.code && NEEDS_CONSENT.has(reason.code) && (pageUrl(reason.url) || !reason.url)) {
+        setEdited({ url: reason.url ?? "", reason: reason.message, losesContent: reason.code === "would-lose-content", approval: reason.approval, destination });
         return;
       }
       if (reason.code === "needs-space") setNeedsSpace(true);
@@ -277,9 +277,11 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
             <section>
               {edited.losesContent && <h3>Some parts would be lost</h3>}
               <p role="alert">{edited.reason}</p>
-              <a href={edited.url} target="_blank" rel="noreferrer">
-                Open the page <ExternalLink />
-              </a>
+              {edited.url && (
+                <a href={edited.url} target="_blank" rel="noreferrer">
+                  Open the page <ExternalLink />
+                </a>
+              )}
               <button className="primary" autoFocus onClick={goBack}>
                 Go back
               </button>

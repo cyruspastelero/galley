@@ -9,7 +9,10 @@ export interface SpaceNode {
   parentId: string;
   /** 0 for a folder. */
   version: number;
-  /** What a folder is called on this computer. It stays the same when the folder gets another title. */
+  /**
+   * What a folder is called on this computer. It stays the same when the folder gets another title. A page has it until
+   * its doc is here.
+   */
   name?: string;
   /** The version that was read again only to remember its blocks. Once is enough, also when that did not work. */
   reread?: number;

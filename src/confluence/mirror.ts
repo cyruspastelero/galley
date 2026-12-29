@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rmdir } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { Doc } from "../core/types.js";
 import { withoutKept } from "../core/kept.js";
@@ -6,9 +6,10 @@ import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError, type Person } from "./client.js";
 import { ImportError, type ImportedPage, Importer, type ImportOptions } from "./import.js";
 import { PageLinks } from "./links.js";
+import { keepStrays } from "./strays.js";
 import { findChanges, isEdited, type MirrorChange, originOf, Places, readDocs } from "./mirror-docs.js";
 import { addToMirror, adoptLinked, chooseFolder, copyFromMirror, NoLinks } from "./mirror-files.js";
-import { assertAccount, assertSynced, type FoundMirror, isRunning, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
+import { assertAccount, assertSynced, type FoundMirror, isRunning, isStarted, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
 import { Publisher, PublishError, type PublishRequest, type PublishResult } from "./publish.js";
 import { pull } from "./pull.js";
 import { type DrawnPictures, Pusher, type PushOptions, type PushPlan, type PushResult, type PushStep } from "./push.js";
@@ -65,7 +66,7 @@ export class Mirror {
   async view(): Promise<MirrorView | null> {
     try {
       const record = await this.record();
-      return record && (await this.describe(record));
+      return record && isStarted(record) ? await this.describe(record) : null;
     } catch (error: unknown) {
       if (!(error instanceof PublishError) || error.code !== "damaged") throw error;
       // Not null: without a mirror every doc may be published.
@@ -108,8 +109,26 @@ export class Mirror {
     if (!before) await this.create(session);
     else await this.forgetMissing(before);
     const { folder } = await this.require();
-    await mkdir(join(this.store.root, folder), { recursive: true });
-    await this.sync(session);
+    const made = await mkdir(join(this.store.root, folder), { recursive: true });
+    try {
+      await this.sync(session);
+    } catch (error: unknown) {
+      await this.giveUp(made !== undefined ? folder : null);
+      throw error;
+    }
+  }
+
+  /** A first sync that failed before it changed anything must not stop docs from being published. */
+  private async giveUp(made: string | null): Promise<void> {
+    const left = await this.mirrors.change(this.store.root, (record) => (record && !isStarted(record) ? null : record));
+    if (left) return;
+    if (made !== null) {
+      await rmdir(join(this.store.root, made)).catch((error: unknown) => {
+        const isUsed = error instanceof Error && "code" in error && (error.code === "ENOTEMPTY" || error.code === "ENOENT");
+        if (!isUsed) throw error;
+      });
+    }
+    this.onChange();
   }
 
   /** When the whole folder was deleted, starting again brings everything back. It must not look like docs deleted here. */
@@ -170,12 +189,13 @@ export class Mirror {
   private async pull({ client }: Session, stale: ReadonlyMap<string, string> = new Map()): Promise<void> {
     const record = await this.require();
     assertSynced(record); // It may have been turned off during the wait.
-    if (!record.isReady) {
+    const adopt = async (): Promise<void> => {
+      if (record.isReady) return;
       await adoptLinked(this.store, this.links, record);
       await this.mirrors.update(this.store.root, { isReady: true });
-    }
+    };
     const save = (values: Partial<MirrorRecord>): Promise<void> => this.mirrors.update(this.store.root, values);
-    await pull(client, record, { ...(await this.own(record)), docsRoot: this.store.root, stale, check: () => this.assertRunning(), save });
+    await pull(client, record, { ...(await this.own(record)), docsRoot: this.store.root, stale, adopt, check: () => this.assertRunning(), save });
   }
 
   async setSynced(isSynced: boolean, session: Session | null): Promise<void> {
@@ -219,6 +239,7 @@ export class Mirror {
       assertSynced(record);
       const own = await this.own(record);
       const docs = await readDocs(own.store, own.links, record);
+      await keepStrays(own.links, docs.strayed);
       const conflict = record.conflicts.find(({ pageId, path: old }) => posix.join(record.folder, docs.linked.get(pageId)?.path ?? old) === path);
       if (!conflict) throw new PublishError("no-conflict", `"${path}" is not in conflict with Confluence any more.`);
       const { pageId, isMoved } = conflict;
@@ -253,7 +274,10 @@ export class Mirror {
   async publish(request: PublishRequest, session: Session): Promise<PublishResult> {
     return this.sending(session, async (record, own) => {
       const path = this.inside(record, request.path);
-      const doc = (await readDocs(own.store, own.links, record)).docs.find((item) => item.path === path);
+      const { docs, strayed } = await readDocs(own.store, own.links, record);
+      const doc = docs.find((item) => item.path === path);
+      // Without its link, a doc moved by hand would be taken for another one, and its page rebuilt from nothing.
+      await keepStrays(own.links, strayed.filter(({ to }) => to === path));
       if (doc && !doc.link) throw new PublishError("new-page", "This doc is not in Confluence yet. Review the changes and push them to make its page.");
       const result = await this.publisher(session, own).publish({ ...request, path });
       await this.refresh(session);
