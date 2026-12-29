@@ -193,7 +193,7 @@ function OwnView({ props, reference }: TreeView) {
           <CloudDownload />
         </button>
         {!mirror && (
-          <button aria-label="Push to Confluence" title="Push to Confluence" onClick={props.push}>
+          <button aria-label="Push to Confluence" title="Push to Confluence" disabled={views.running} onClick={props.push}>
             <CloudUpload />
           </button>
         )}

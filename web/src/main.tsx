@@ -120,7 +120,7 @@ function useDesk() {
     close: () => show(undefined),
     create: () => show("new"),
     bring: () => show("import"),
-    push: () => show("push"),
+    push: () => { if (!views.running) show("push"); },
     copyLink: state?.workspace ? () => output.copyPlain(localLink(state.workspace!, path), "Local link copied") : undefined,
     help: () => show("help"),
     commands: () => show("commands"),

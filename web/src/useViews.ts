@@ -40,7 +40,11 @@ function useChoice(root: string, path: string, home: View) {
 export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, show, review, reveal, isLibraryOpen }: Tools) {
   const { mirror, path, docs } = workspace;
   const { view, pick } = useChoice(workspace.state?.root ?? "", path, viewOf(path, mirror));
-  const [progress, setProgress] = useState<"" | "start" | "sync" | "off" | "copy">("");
+  const [progress, setProgress] = useState<"" | "start" | "sync" | "copy">("");
+  // The server can queue an off request behind the sync that is already in flight.
+  const [stopping, setStopping] = useState(false);
+  const running = stopping || progress === "start" || progress === "sync" || !!mirror?.isRunning || !!workspace.progress;
+  const canToggle = mirror?.isSynced ? !stopping : !running && !progress;
   const [failure, setFailure] = useState<Failure>();
   const [target, setTarget] = useState<MirrorConflict>();
   const [bulkFolder, selectFolder] = useState("");
@@ -53,9 +57,12 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     show("connect");
   }
 
-  async function run(kind: typeof progress, work: () => Promise<unknown>, again?: () => void) {
-    if (progress) return;
-    setProgress(kind);
+  async function run(kind: typeof progress | "off", work: () => Promise<unknown>, again?: () => void) {
+    if (kind === "off") setStopping(true);
+    else {
+      if (progress || (kind !== "copy" && running)) return;
+      setProgress(kind);
+    }
     setFailure(undefined);
     try {
       if (kind !== "off") await saveEverything(workspace.state?.root ?? "");
@@ -68,7 +75,8 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
       if (!needsConnection && (kind === "copy" || view !== "confluence" || !isLibraryOpen)) notify(message(reason));
     } finally {
       await workspace.refresh();
-      setProgress("");
+      if (kind === "off") setStopping(false);
+      else setProgress("");
     }
   }
 
@@ -85,7 +93,8 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     docs,
     starting: progress === "start",
     progress: workspace.progress,
-    running: progress === "start" || progress === "sync" || !!mirror?.isRunning || !!workspace.progress,
+    running,
+    canToggle,
     busy: !!progress,
     failure: failure?.after === lastSyncedAt ? failure : undefined,
     target,
@@ -98,11 +107,12 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     sync,
     bulkFolder,
     bulk: (folder = "") => {
+      if (running || !mirror?.isSynced) return;
       selectFolder(folder);
       show("bulk");
     },
     toggle: () => {
-      if (!mirror) return;
+      if (!mirror || !canToggle) return;
       const next = !mirror.isSynced;
       void run(next ? "sync" : "off", () => mirrorApi.setSynced(next));
     },

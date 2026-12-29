@@ -18,6 +18,10 @@ const selected = () => text('[role=tab][aria-selected="true"]');
 const library = () => [...document.querySelectorAll(".library nav a span")].map((item) => item.textContent);
 const connect = () => confluence.connect("example.atlassian.net", "reader@example.test", "mock-only-value");
 const week = "confluence/Overview/Weekly notes/Week 52.md";
+function progress(active: boolean) {
+  const progress = active ? { phase: "saving", completed: 1, total: 4, path: week } : null;
+  Events.stream.onmessage?.({ data: JSON.stringify({ type: "progress", path: "", progress }) });
+}
 
 async function arrive(name: Scene) {
   scene(name);
@@ -41,6 +45,25 @@ test("before the space is copied, everything is in My docs and nothing asks Conf
   expect(heading()).toBe("Webhook delivery");
   expect(asked).not.toHaveBeenCalled();
   vi.stubGlobal("fetch", transport);
+});
+
+test("while the first copy is in progress, My docs cannot start a push", async () => {
+  tab("Confluence").click();
+  progress(true);
+  try {
+    await waitFor(() => expect(button("Copy my personal space").disabled).toBe(true));
+    tab("My docs").click();
+    const push = await waitFor(() => button("Push to Confluence"));
+    expect(push.disabled).toBe(true);
+    push.click();
+    await new Promise<void>((done) => setImmediate(done));
+    expect(dialog()).toBe("");
+  } finally {
+    document.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')?.click();
+    progress(false);
+    tab("Confluence").click();
+    await waitFor(() => expect(button("Copy my personal space").disabled).toBe(false));
+  }
 });
 
 test("copying the space asks to connect first, then shows the pages with their Confluence names in order", async () => {
@@ -243,4 +266,85 @@ test("text that is still being typed is saved before the doc moves", async () =>
   button("Add and review").click();
   await waitFor(() => expect(location.hash).toBe("#/confluence/migration.md"));
   await waitFor(() => expect(text("article")).toContain("Typed just now."));
+  await waitFor(() => expect(button("Cancel").disabled).toBe(false));
+  button("Cancel").click();
+  await waitFor(() => expect(dialog()).toBe(""));
+});
+
+test("background progress pauses review everywhere while navigation and local copies stay available", async () => {
+  await connect();
+  await arrive("moved");
+  tab("Confluence").click();
+  await waitFor(() => button("Keep Week 52 where it is here"));
+  await open("confluence/Overview/Projects/Refunds.md", "Refunds");
+  await waitFor(() => button("Review changes"));
+  progress(true);
+  try {
+    await waitFor(() => expect(button("Sync now").disabled).toBe(true));
+    for (const action of ["Review", "Bulk sync", "Keep Week 52 where it is here"]) expect(button(action).disabled).toBe(true);
+    expect(() => button("Review changes")).toThrow();
+    key("k", true);
+    await waitFor(() => expect(dialog()).toContain("Turn syncing off"));
+    for (const action of ["Sync now", "Bulk sync", "Review changes"]) expect(dialog()).not.toContain(action);
+    expect(dialog()).toContain("Copy to My docs");
+    expect(dialog()).toContain("Show My docs");
+  } finally {
+    document.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')?.click();
+    progress(false);
+  }
+  await waitFor(() => expect(button("Review").disabled).toBe(false));
+  button("Review changes");
+  key("r");
+  await waitFor(() => button("Make 2 changes"));
+  button("Cancel").click();
+});
+
+test("a running mirror ignores sync and review shortcuts but still allows turning syncing off", async () => {
+  await connect();
+  await arrive("syncing");
+  await open(week, "Week 52");
+  await waitFor(() => expect(button("Sync now").disabled).toBe(true));
+  const fetch = vi.fn(transport);
+  vi.stubGlobal("fetch", fetch);
+  try {
+    key("s");
+    key("r");
+    await new Promise<void>((done) => setImmediate(done));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(fetch.mock.calls.filter(([, request]) => request?.method === "POST")).toEqual([]);
+    key("k", true);
+    await waitFor(() => expect(dialog()).toContain("Turn syncing off"));
+    expect(dialog()).not.toContain("Review changes for Confluence");
+    button("Turn syncing off").click();
+    await waitFor(() => expect(button("Synced").getAttribute("aria-checked")).toBe("false"));
+  } finally {
+    vi.stubGlobal("fetch", transport);
+    document.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')?.click();
+  }
+});
+
+test("a manual sync can be turned off while waiting for the server", async () => {
+  await connect();
+  await arrive("changed");
+  tab("Confluence").click();
+  await waitFor(() => expect(button("Sync now").disabled).toBe(false));
+  let release!: () => void;
+  const waiting = new Promise<void>((done) => { release = done; });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const response = await transport(url, init);
+    if (url.endsWith("/mirror/sync")) await waiting;
+    return response;
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    button("Sync now").click();
+    await waitFor(() => expect(button("Sync now").disabled).toBe(true));
+    expect(button("Synced").getAttribute("aria-disabled")).not.toBe("true");
+    button("Synced").click();
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("/mirror/synced"))).toBe(true));
+  } finally {
+    release();
+    vi.stubGlobal("fetch", transport);
+  }
+  await waitFor(() => expect(text(".space")).toContain("Not synced: nothing comes in or goes out"));
 });

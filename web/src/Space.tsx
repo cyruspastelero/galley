@@ -107,6 +107,7 @@ function Conflicts({ views, mirror, review }: { views: Views; mirror: Mirror; re
               <button
                 className="secondary"
                 aria-label={"Keep " + conflict.title + " where it is here"}
+                disabled={views.running}
                 onClick={review}
               >
                 Keep my place for it
@@ -144,7 +145,8 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
           aria-checked={mirror.isSynced}
           aria-label="Synced"
           title={mirror.isSynced ? "Turn syncing off" : "Turn syncing on"}
-          aria-disabled={views.busy}
+          aria-disabled={!views.canToggle}
+          disabled={!views.canToggle}
           onClick={views.toggle}
         />
         <Status mirror={mirror} running={views.running} />
@@ -166,7 +168,7 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
         <div className="row pending">
           <span>{count === 1 ? "1 change" : count + " changes"} made here</span>
           {mirror.isSynced && (
-            <button className="secondary" onClick={review}>
+            <button className="secondary" disabled={views.running} onClick={review}>
               Review
             </button>
           )}
@@ -187,7 +189,7 @@ export function SpaceSetup({ views }: { views: Views }) {
       <p>Docs here that are already pages in that space move to this view. All others stay in My docs, on this computer.</p>
       <Failure views={views} />
       {sites.several && <SiteField sites={sites.sites} site={sites.site} pick={sites.pick} disabled={views.busy} />}
-      <button className="primary" disabled={views.busy || sites.isOpen} onClick={() => views.start(sites.site)}>
+      <button className="primary" disabled={views.busy || views.running || sites.isOpen} onClick={() => views.start(sites.site)}>
         <CloudDownload />
         Copy my personal space
       </button>
