@@ -107,9 +107,10 @@ describe("the words on an arrow sit on that arrow, clear of boxes and other word
     }
   });
 
-  it("in hundreds of made-up flowcharts", { timeout: 30_000 }, async () => {
+  // One test for each direction, so that a busy computer has time for all of them.
+  it.each(DIRECTIONS.map((direction, first) => [direction, first] as const))("in a hundred made-up %s flowcharts", async (_direction, first) => {
     const wrong: Record<string, string[]> = {};
-    for (let seed = 0; seed < 400; seed += 1) {
+    for (let seed = first; seed < 400; seed += DIRECTIONS.length) {
       const found = await misplaced(madeUp(seed));
       if (found.length) wrong[`${seed}\n${madeUp(seed)}`] = found;
     }

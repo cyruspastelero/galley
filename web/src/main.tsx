@@ -79,10 +79,12 @@ function useDesk() {
     },
   });
 
-  // Another doc closes what was open, except the plan that adding a doc leads to.
+  // Another doc closes what was open, except the plan that adding a doc leads to. The dialog for a new doc stays, because it
+  // isn't about the open one, and it may have been opened while the other doc was still on its way.
   useEffect(() => {
-    show(next.current);
+    const planned = next.current;
     next.current = undefined;
+    show((open) => planned ?? (open === "new" ? open : undefined));
   }, [session.proof]);
   useLayoutEffect(() => {
     const root = document.documentElement;
