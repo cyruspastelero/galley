@@ -40,11 +40,13 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
   const nodes: SpaceNode[] = [...placed.nodes, ...kept];
   await save({ nodes, spaceName, homeId });
 
-  const { conflicts, problems } = placed;
+  const { conflicts, problems, rereads } = placed;
+  const reread = new Set<string>();
   const items = await new Importer(client, record.site, store, links).bring(placed.wanted, { before: check });
   items.forEach(({ path, title, result, reason, isUnread }, index) => {
     const { id: pageId, link } = placed.wanted[index]!;
-    if (result !== "skipped") return;
+    if (rereads.has(pageId) && !isUnread) reread.add(pageId);
+    if (result !== "skipped" || reread.has(pageId)) return;
     if (link && !isUnread) conflicts.push({ pageId, path, title, reason, isMoved: false });
     else problems.push(`"${title}" was not copied: ${reason}`);
   });
@@ -54,7 +56,7 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
     if (conflict) conflicts.push(conflict);
   }
   const error = problems.length ? problems.join(" ") : null;
-  await save({ conflicts, lastSyncedAt: new Date().toISOString(), error, errorCode: error && "incomplete" });
+  await save({ nodes: nodes.map((node) => (reread.has(node.id) ? { ...node, reread: node.version } : node)), conflicts, lastSyncedAt: new Date().toISOString(), error, errorCode: error && "incomplete" });
 }
 
 /** A page is only gone when Confluence says where it went. "Not found" can also mean that this account may not see it. */

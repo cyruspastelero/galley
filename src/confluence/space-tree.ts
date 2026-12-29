@@ -11,6 +11,8 @@ export interface SpaceNode {
   version: number;
   /** What a folder is called on this computer. It stays the same when the folder gets another title. */
   name?: string;
+  /** The version that was read again only to remember its blocks. Once is enough, also when that did not work. */
+  reread?: number;
 }
 type Placed = SpaceNode & Pick<PlacedPage, "position">;
 

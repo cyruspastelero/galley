@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
-import { basename, extname, join, posix, relative, sep } from "node:path";
+import { basename, extname, join, posix } from "node:path";
+import { withoutKept } from "../core/kept.js";
 import { hashText } from "../core/parse.js";
 import { relink } from "../core/relink.js";
 import type { Doc } from "../core/types.js";
@@ -98,13 +99,14 @@ export async function addToMirror(store: DocStore, links: PageLinks, record: Mir
   return (await moveByHand(store, links, path, await freePath(store, folder, nameOf(doc)))).path;
 }
 
-/** Out of the mirror, as a doc of its own that is never published. */
-export async function copyFromMirror(store: DocStore, links: PageLinks, record: MirrorRecord, path: string): Promise<string> {
+/** Out of the mirror, as a doc of its own that is never published. `leftOut` counts the parts that only its page has. */
+export async function copyFromMirror(store: DocStore, links: PageLinks, record: MirrorRecord, path: string): Promise<{ path: string; leftOut: number }> {
   if (!path.startsWith(`${record.folder}/`)) throw new StoreError("invalid", `"${path}" is not in "${record.folder}".`);
   const doc = await store.read(path);
   const target = await freePath(store, "", nameOf(doc));
   await links.remove(target);
-  return (await store.create(target, relink(doc.markdown, path, target, new Map()))).path;
+  const { markdown, count } = withoutKept(relink(doc.markdown, path, target, new Map()));
+  return { path: (await store.create(target, markdown)).path, leftOut: count };
 }
 
 /** `confluence`, or the next name that is free. A folder with nothing in it but pages of this space is used as it is. */
@@ -154,8 +156,4 @@ async function keepUnedited(store: DocStore, links: PageLinks, path: string, cha
   await change();
   const after = await store.read(path);
   if (link && link.hash === before.hash && after.hash !== before.hash) await links.set(path, { ...link, hash: after.hash });
-}
-
-export function toMirrorPath(root: string, file: string): string {
-  return relative(root, file).split(sep).join("/");
 }

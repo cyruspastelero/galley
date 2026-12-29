@@ -170,6 +170,17 @@ export class DocStore {
     });
   }
 
+  /** True when nothing has this name, not even something that cannot be shown. Only then was a doc really deleted. */
+  async isGone(path: string): Promise<boolean> {
+    try {
+      await lstat(join(this.root, ...path.split("/")));
+      return false;
+    } catch (error: unknown) {
+      if (hasCode(error, "ENOENT") || hasCode(error, "ENOTDIR")) return true;
+      throw error;
+    }
+  }
+
   /** True for a file that is only a link to another one. */
   async isLink(path: string): Promise<boolean> {
     return (await lstat(await this.resolveDoc(path))).isSymbolicLink();

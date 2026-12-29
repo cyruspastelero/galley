@@ -5,6 +5,8 @@ import type { Asset, Doc } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import type { PageLink, PageLinks } from "./links.js";
+import { originOf, Places, readDocs } from "./mirror-docs.js";
+import type { MirrorRecord } from "./mirrors.js";
 import { summarizeLosses } from "./originals.js";
 import { countUnlinked, NOT_A_PAGE_YET, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
 
@@ -63,8 +65,12 @@ interface Place {
   parentId: string | null;
   parentPath: string | null;
   isTop: boolean;
+  /** True for a folder in Confluence. */
+  isFolder?: true;
 }
 interface Context {
+  /** Set when the folder copies a space: that space, and what its page tree was at the last sync. */
+  mirror: { record: MirrorRecord; places: Places } | null;
   docs: ReadonlyMap<string, Tracked>;
   spaceId: string | null;
   options: PushOptions;
@@ -96,11 +102,6 @@ export async function inChunks<T, R>(items: readonly T[], work: (item: T) => Pro
 
 function cannotShow({ kind, src }: Asset): boolean {
   return kind === "image" && src.startsWith("/files/") && !PICTURE_TYPES[extname(src).toLowerCase()];
-}
-
-/** Where a doc was before Galley put it in its trash folder. */
-function originOf(path: string): string {
-  return path.replace(/^\.galley\/trash\/[^/]+\//, "");
 }
 
 function mostCommon(values: string[]): string | null {
@@ -180,9 +181,10 @@ export class Pusher {
   }
 
   private async prepare(options: PushOptions, pictures: DrawnPictures): Promise<{ approval: string; work: Work[]; tracked: Tracked[] }> {
-    const { tracked, gone } = await this.track();
+    const record = await this.publisher.maySend(null);
+    const { tracked, gone } = await this.track(record);
     const docs = new Map(tracked.map((item) => [item.doc.path, item]));
-    const spaceId = options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site ? [link.spaceId] : [])));
+    const spaceId = record?.spaceId ?? options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site ? [link.spaceId] : [])));
     const spaces = new Map<string, ReturnType<ConfluenceClient["space"]>>();
     const spaceOf: Context["spaceOf"] = (id) => {
       const space = spaces.get(id) ?? this.client.space(id);
@@ -190,7 +192,9 @@ export class Pusher {
       return space;
     };
     const ownPages = new Set([...tracked.flatMap(({ doc, link }) => (link && doc.path !== "index.md" ? [link.pageId] : [])), ...gone.map(({ page }) => page.id)]);
-    const context: Context = { docs, spaceId, options, pictures, ...(await this.findAbove()), ownPages, spaceOf };
+    const mirror = record && { record, places: new Places(record.nodes, await readDocs(this.store, this.links, record), record.homeId) };
+    const above = record ? { above: null, isNested: false } : await this.findAbove();
+    const context: Context = { mirror, docs, spaceId, options, pictures, ...above, ownPages, spaceOf };
     const planned = (await inChunks(tracked, (item) => this.planDoc(item, context))).flat();
     const work = this.addNotes(this.blockUnder(planned.sort(inOrder), docs), context);
     work.push(...(await this.planDeletes(gone, work, spaceOf)));
@@ -234,7 +238,9 @@ export class Pusher {
   }
 
   /** `homeSpaceId` is the space whose home page it goes under when there is no doc above it. */
-  private async placeOf(path: string, { docs, above, spaceId, spaceOf }: Context, homeSpaceId: string | null): Promise<Place> {
+  private async placeOf(path: string, { mirror, docs, above, spaceId, spaceOf }: Context, homeSpaceId: string | null): Promise<Place> {
+    const folder = mirror?.places.folder(mirror.places.parentOf(path));
+    if (mirror && folder) return { title: `the folder ${folder.title}`, spaceId: mirror.record.spaceId, parentId: folder.id, parentPath: null, isTop: false, isFolder: true };
     const parent = parentOf(path, docs);
     if (parent) {
       let linked: Tracked | null = parent;
@@ -255,15 +261,16 @@ export class Pusher {
   }
 
   /** Pairs docs with their pages. A file moved by hand is recognised by its content, or else by its title. */
-  private async track(): Promise<{ tracked: Tracked[]; gone: Gone[] }> {
+  private async track(mirror: MirrorRecord | null): Promise<{ tracked: Tracked[]; gone: Gone[] }> {
     const links = await this.links.all();
     const docs = await inChunks(await this.store.list(), ({ path }) => this.store.read(path));
     const paths = new Set(docs.map(({ path }) => path));
     const missing = Object.entries(links).filter(([path, link]) => !paths.has(path) && link.site === this.site);
     const found = await inChunks(missing, async ([path, link]): Promise<Gone | null> => {
       if (await this.links.ownerOf(this.site, link.pageId, path)) return null; // Another doc has this page now.
+      if (!path.startsWith(".galley/") && !(await this.store.isGone(path))) return null; // It is there, but cannot be shown.
       const page = await this.client.page(link.pageId);
-      return page && { path, link, page };
+      return page && (!mirror || page.spaceId === mirror.spaceId) ? { path, link, page } : null;
     });
     // A page can be left behind by more than one file.
     const gone = found.filter((item) => item !== null).filter((item, index, all) => all.findIndex(({ page }) => page.id === item.page.id) === index);
@@ -306,6 +313,7 @@ export class Pusher {
     const { doc } = tracked;
     const page = await this.client.page(link.pageId);
     if (!page) return [blocked(base, "Its page was deleted in Confluence. Publish the doc to make the page again, or delete the file.")];
+    if (context.mirror && page.spaceId !== context.mirror.record.spaceId) return [blocked(base, `Its page is not in "${context.mirror.record.spaceName}", the space this folder copies.`)];
     const work = { ...base, page };
     const result: Work[] = [];
     const place = await this.newPlace(doc, link, page, context);
@@ -314,6 +322,8 @@ export class Pusher {
       result.push(
         place.isTop && !place.parentId
           ? blocked(work, "It would go to the top of the space, but the space has no home page. Move it in Confluence.")
+          : place.isFolder
+          ? blocked(work, `It would go into ${place.title}, and only Confluence itself can move a page into a folder. Move it there.`)
           : place.spaceId === page.spaceId
           ? { ...work, place, step, run: () => this.move(doc, page, place) }
           : blocked(work, `It would go under "${place.title}", which is in another space. Move it in Confluence.`),
@@ -337,7 +347,13 @@ export class Pusher {
 
   /** Where the page should go now, when its doc has another parent than the last time both matched. */
   private async newPlace(doc: Doc, link: PageLink, page: Page, context: Context): Promise<Place | null> {
-    const { docs, isNested, ownPages, spaceOf } = context;
+    const { mirror, docs, isNested, ownPages, spaceOf } = context;
+    const base = mirror?.places.baseOf(page.id);
+    if (mirror && base !== undefined) {
+      if (mirror.places.isHome(page.id) || !mirror.places.isMove(base, mirror.places.parentOf(doc.path))) return null;
+      const target = await this.placeOf(doc.path, context, null);
+      return target.parentId !== null && target.parentId === page.parentId ? null : target;
+    }
     if (link.under === undefined || page.id === (await spaceOf(page.spaceId)).homePageId) return null;
     const parent = parentOf(doc.path, docs);
     if (!parent) {

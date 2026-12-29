@@ -45,6 +45,7 @@ export async function readDocs(store: DocStore, links: PageLinks, record: Pick<M
   const deleted = new Map<string, { path: string; link: PageLink }>();
   for (const [path, link] of Object.entries(all)) {
     if (present.has(path) || !isOwn(link) || linked.has(link.pageId)) continue;
+    if (!path.startsWith(".galley/") && !(await store.isGone(path))) continue; // It is there, but cannot be shown.
     if ((deleted.get(link.pageId)?.link.version ?? -1) < link.version) deleted.set(link.pageId, { path, link });
   }
   const strayed = findStrayed(docs.filter(({ path }) => !all[path]), deleted, record.nodes);

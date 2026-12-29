@@ -60,6 +60,8 @@ export class PublishError extends Error {
       | "new-page"
       | "no-mirror"
       | "nested"
+      | "mirrored"
+      | "not-connected"
       | "no-conflict"
       | "damaged",
     message: string,

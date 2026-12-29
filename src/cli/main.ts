@@ -11,6 +11,7 @@ import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, importPages, list, move, publish, push } from "./confluence.js";
+import { sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
@@ -19,6 +20,7 @@ import { count, locate } from "./locate.js";
 
 const DEFAULT_PORT = 4517;
 const PORT_ATTEMPTS = 20;
+const SYNC_EVERY_MS = 5 * 60_000;
 const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfies CopyTarget[];
 
 const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Confluence
@@ -36,6 +38,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --space KEY  --parent <page id>  --page <page link>  --overwrite <approval>
   galley import <link>        Copy a Confluence page and the pages under it, or a whole space, as docs
                               --mine (your personal space)  --into <folder>  --no-children
+  galley sync [folder]        Copy your personal space into the folder "confluence", and later bring what changed there
+                              Never sends anything. Docs outside that folder then stay on this computer
+                              --off stops syncing and publishing  --on starts again
   galley push [folder]        Show what would change in Confluence: new, moved, edited and deleted docs
                               --apply <approval> makes exactly those changes  --space KEY for new docs
                               Deletes only pages you created in your personal space
@@ -43,7 +48,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
 
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, list, move, publish, import and push
+  --json            Print one JSON object. Works with new, check, list, move, publish, import, sync and push
   --version, --help
 `;
 
@@ -52,7 +57,7 @@ async function serve(folder: string, port: number | null, shouldOpen: boolean): 
   const attempts = port === null ? PORT_ATTEMPTS : 1;
   for (let offset = 0; offset < attempts; offset += 1) {
     try {
-      const server = await startServer(folder, first + offset);
+      const server = await startServer(folder, first + offset, { syncEveryMs: SYNC_EVERY_MS });
       print(`Galley is open at ${server.link}\nDocs folder: ${resolve(folder)}\nPress Ctrl+C to stop.`);
       if (shouldOpen) await openBrowser(server.link);
       for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void server.close().then(() => process.exit(0)));
@@ -134,6 +139,8 @@ async function main(): Promise<void> {
       overwrite: { type: "string" },
       mine: { type: "boolean", default: false },
       apply: { type: "string" },
+      on: { type: "boolean", default: false },
+      off: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -166,6 +173,8 @@ async function main(): Promise<void> {
     case "import":
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], isJson: values.json });
+    case "sync":
+      return sync(rest[0] ?? ".", { on: values.on, off: values.off, isJson: values.json });
     case "push":
       return push(rest[0] ?? ".", { space: values.space, apply: values.apply, isJson: values.json });
     case "copy":

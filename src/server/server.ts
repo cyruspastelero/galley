@@ -5,11 +5,12 @@ import { buildCopy } from "../core/document.js";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { Access } from "./access.js";
-import { moveDoc } from "../confluence/move-doc.js";
+import { Mirror } from "../confluence/mirror.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
+import { MirrorRoutes } from "./mirror-routes.js";
 import { DocStore } from "./store.js";
 
 export const VERSION = "0.2.0";
@@ -20,6 +21,7 @@ interface Context {
   store: DocStore;
   events: DocEvents;
   confluence: ConfluenceRoutes;
+  mirror: MirrorRoutes;
   request: IncomingMessage;
   response: ServerResponse;
   url: URL;
@@ -58,17 +60,20 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     sendJson(response, 200, await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash")));
   },
-  "POST /api/rename": async ({ store, confluence, request, response }) => {
+  "POST /api/rename": async ({ confluence, request, response }) => {
     const body = await readJson(request);
     const [from, to] = [requireString(body, "from"), requireString(body, "to")];
-    sendJson(response, 200, await moveDoc(store, confluence.links, from, to));
+    sendJson(response, 200, await confluence.move(from, to));
   },
-  "POST /api/trash": async ({ store, confluence, request, response }) => {
-    const path = requireString(await readJson(request), "path");
-    const trashedTo = await store.trash(path);
-    await confluence.updateLinks((links) => links.move(path, trashedTo));
-    sendJson(response, 200, { trashedTo });
-  },
+  "POST /api/trash": async ({ confluence, request, response }) =>
+    sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
+  "GET /api/mirror": ({ mirror, response }) => mirror.read(response),
+  "POST /api/mirror/start": ({ mirror, response }) => mirror.start(response),
+  "POST /api/mirror/sync": ({ mirror, response }) => mirror.sync(response),
+  "POST /api/mirror/synced": async ({ mirror, request, response }) => mirror.setSynced(await readJson(request), response),
+  "POST /api/mirror/add": async ({ mirror, request, response }) => mirror.add(await readJson(request), response),
+  "POST /api/mirror/copy": async ({ mirror, request, response }) => mirror.copy(await readJson(request), response),
+  "POST /api/mirror/resolve": async ({ mirror, request, response }) => mirror.resolve(await readJson(request), response),
   "GET /api/confluence": ({ confluence, response }) => confluence.status(response),
   "POST /api/confluence/connect": async ({ confluence, request, response }) => confluence.connect(await readJson(request), response),
   "POST /api/confluence/disconnect": ({ confluence, response }) => confluence.disconnect(response),
@@ -129,16 +134,24 @@ function listen(server: Server, port: number): Promise<number> {
   });
 }
 
-export async function startServer(folder: string, port: number): Promise<RunningServer> {
+export interface ServerOptions {
+  /** How often to bring changes from Confluence, starting right away. Left out, that only happens when asked. */
+  syncEveryMs?: number;
+}
+
+export async function startServer(folder: string, port: number, { syncEveryMs }: ServerOptions = {}): Promise<RunningServer> {
   const store = await DocStore.open(folder);
   const events = await DocEvents.start(store.root);
-  const confluence = new ConfluenceRoutes(store);
+  const copy = new Mirror(store, () => events.mirrorChanged());
+  const confluence = new ConfluenceRoutes(store, copy);
+  const mirror = new MirrorRoutes(copy, () => confluence.require());
   const access = new Access();
   const server = createServer((request, response) => {
-    handle({ store, events, confluence, request, response }, access).catch((error: unknown) => sendError(response, error));
+    handle({ store, events, confluence, mirror, request, response }, access).catch((error: unknown) => sendError(response, error));
   });
   try {
     const actualPort = await listen(server, port);
+    if (syncEveryMs) mirror.schedule(syncEveryMs);
     // Not "localhost": that can also mean ::1, where another account's program may be listening for the key.
     const url = `http://127.0.0.1:${actualPort}`;
     return {
@@ -146,6 +159,7 @@ export async function startServer(folder: string, port: number): Promise<Running
       // "?open" makes a tab that already shows Galley load again instead of only changing its hash.
       link: `${url}/?open#key=${access.key}`,
       close: async () => {
+        await mirror.close();
         await events.close();
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));

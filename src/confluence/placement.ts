@@ -13,9 +13,13 @@ export interface PlacedSpace {
   nodes: SpaceNode[];
   /** Pages to read: new ones, and those that changed in Confluence only. */
   wanted: PlannedPage[];
+  /** Those of them that did not change, but were copied before Galley remembered the blocks of a page. */
+  rereads: Set<string>;
   conflicts: StoredConflict[];
   problems: string[];
 }
+
+const nothing = (): PlacedSpace => ({ nodes: [], wanted: [], rereads: new Set(), conflicts: [], problems: [] });
 
 /**
  * Puts the docs where their pages are in Confluence, and decides which pages to read. A doc that was moved here stays, and
@@ -28,7 +32,7 @@ export class Placement {
   private fixed = new Map<string, string>();
   private folders = new Set<string>();
   private taken = new Set<string>();
-  private result: PlacedSpace = { nodes: [], wanted: [], conflicts: [], problems: [] };
+  private result = nothing();
   private hasMoved = false;
 
   constructor(
@@ -49,7 +53,7 @@ export class Placement {
       this.fixed = new Map();
       this.folders = new Set();
       this.taken = new Set();
-      this.result = { nodes: [], wanted: [], conflicts: [], problems: [] };
+      this.result = nothing();
       await this.look();
       for (const node of space) {
         this.check();
@@ -127,8 +131,14 @@ export class Placement {
         base = known ?? here;
       }
     }
-    this.result.nodes.push({ ...node, parentId: base });
-    if (version <= doc.link.version) return;
+    const reread = this.before.get(id)?.reread;
+    this.result.nodes.push({ ...node, parentId: base, ...(reread === undefined ? {} : { reread }) });
+    if (version <= doc.link.version) {
+      if (doc.link.originals || isEdited(doc) || reread === version) return;
+      this.result.rereads.add(id);
+      this.result.wanted.push({ id, title, path: doc.path, link: { ...doc.link, version: -1 } }); // As if it were older.
+      return;
+    }
     if (isEdited(doc)) this.addConflict(id, doc.path, title, "It changed both here and in Confluence.");
     else this.result.wanted.push({ id, title, path: doc.path, link: doc.link });
   }
