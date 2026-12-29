@@ -184,11 +184,11 @@ describe("the account it asks with", () => {
 });
 
 describe("galley survey --authors", () => {
-  const run = async (isJson: boolean): Promise<{ out: string; progress: string }> => {
+  const run = async (isJson: boolean, folder = kit.root): Promise<{ out: string; progress: string }> => {
     const [out, progress] = [[] as string[], [] as string[]];
     const spies = [vi.spyOn(process.stdout, "write").mockImplementation((text) => !!out.push(String(text))), vi.spyOn(process.stderr, "write").mockImplementation((text) => !!progress.push(String(text)))];
     try {
-      await surveyCommand(kit.root, isJson, true);
+      await surveyCommand(folder, isJson, true);
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
@@ -203,6 +203,15 @@ describe("galley survey --authors", () => {
     expect(out).toContain("Could not ask who is listed\n  overview/plans/payouts.md  Confluence could not find that");
     expect(out).toContain("galley replace");
     expect(progress).toContain("5 pages");
+  });
+
+  it("does not say that nobody is listed when it read no page", async () => {
+    const folder = join(kit.root, "..", "plain");
+    await mkdir(folder);
+    await writeFile(join(folder, "a.md"), "# A\n");
+    expect((await run(false, folder)).out).toContain("None of these docs has a page in Confluence");
+    for (const id of ["200", "201", "202", "203", "204"]) kit.fake.failures.set(`/wiki/api/v2/pages/${id}`, 404);
+    expect((await run(false)).out).not.toContain("Nobody else");
   });
 
   it("keeps the progress out of the JSON", async () => {

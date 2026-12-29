@@ -27,7 +27,8 @@ function report({ folder, limits, counts, pages, similarTitles, sameText, single
   groups("Listed on the pages besides you", (authors?.people ?? []).map(({ name, isApp, pages: amount }) => `${name}${isApp ? " (app)" : ""}  ${count(amount, "page", "pages")}`));
   groups("Could not ask who is listed", (authors?.unread ?? []).map(({ path, reason }) => `${path}  ${reason}`));
   if (authors?.people.length) print("\nOnly a new page takes a name off. See what that means for one page with: galley replace <file.md>");
-  else if (authors) print(`\n${authors.unread.length ? "Nobody else is listed on the other pages." : "Nobody else is listed on these pages."}`);
+  else if (authors?.asked === 0) print("\nNone of these docs has a page in Confluence, so there was nobody to ask about.");
+  else if (authors && authors.unread.length < authors.asked) print(`\n${authors.unread.length ? "Nobody else is listed on the other pages." : "Nobody else is listed on these pages."}`);
   print(`\nLong is over ${limits.longWords} words, deep is more than ${limits.deepLevels} levels down, old is over ${limits.oldDays} days.`);
 }
 
