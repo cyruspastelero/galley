@@ -184,7 +184,11 @@ export function Palette({
             setActive(0);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") run(items[active]);
+            if (e.key === "Enter") {
+              // Otherwise the same key press also activates the first button of a dialog this opens.
+              e.preventDefault();
+              run(items[active]);
+            }
             if (items.length && ["ArrowUp", "ArrowDown"].includes(e.key)) {
               e.preventDefault();
               setActive((active + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length);
