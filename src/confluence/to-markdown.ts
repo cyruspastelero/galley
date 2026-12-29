@@ -30,12 +30,35 @@ const LOST_MARKS: Record<string, string> = {
   alignment: "text alignment",
   indentation: "indentation",
   breakout: "wide blocks",
+  border: "picture borders",
 };
 
-export function adfToMarkdown(title: string, content: AdfNode[], targets: MarkdownTargets): Converted {
+/** Where a block of the page is in the Markdown. Null for one that does not show there. */
+export interface ConvertedBlock {
+  lines: { first: number; last: number } | null;
+  lost: string[];
+}
+
+export function adfToMarkdown(title: string, content: AdfNode[], targets: MarkdownTargets): Converted & { blocks: ConvertedBlock[] } {
   const writer = new Writer(targets);
-  const body = writer.blocks(unifyLines(content));
-  return { markdown: `# ${escapeHeading(escapeText(title.replace(/\s+/g, " ")))}\n${body ? `\n${body}\n` : ""}`, lost: [...writer.lost] };
+  let markdown = `${titleLine(title)}\n`;
+  let line = 2;
+  const blocks = writer.page(unifyLines(content)).map(({ gap, text, lost }): ConvertedBlock => {
+    if (!text) return { lines: null, lost };
+    markdown += `${gap ? gap.slice(1) : "\n"}${text}\n`;
+    const first = line + (gap ? countLines(gap) - 1 : 1);
+    line = first + countLines(text) + 1;
+    return { lines: text.trim() ? { first, last: line - 1 } : null, lost };
+  });
+  return { markdown, lost: [...new Set(blocks.flatMap(({ lost }) => lost))], blocks };
+}
+
+export function titleLine(title: string): string {
+  return `# ${escapeHeading(escapeText(title.replace(/\s+/g, " ")))}`;
+}
+
+function countLines(text: string): number {
+  return text.split("\n").length - 1;
 }
 
 /** Markdown also ends a line at a carriage return, so one hidden in a page could break out of the block it is in. */
@@ -51,7 +74,7 @@ function escapeText(value: string): string {
     value
       .replace(/[\\`*_[\]<>~|&!]/g, "\\$&")
       // Galley reads {status:…}, {toc} and the like after Markdown has removed backslashes. An empty comment keeps them apart.
-      .replace(/\{(?=(status|date):|(toc|children|\/?columns|column)\})/gi, "{<!-- -->")
+      .replace(/\{(?=(status|date|kept):|(toc|children|\/?columns|column)\})/gi, "{<!-- -->")
   );
 }
 
@@ -95,6 +118,39 @@ function decodeTitle(url: string): string {
   }
 }
 
+/** What Markdown cannot show, in words for the reader. Never Atlassian's own names for them. */
+const PARTS: Record<string, string> = {
+  embedCard: "an embedded page",
+  blockCard: "a live list of links",
+  placeholder: "a template hint",
+  syncBlock: "a synced block",
+  bodiedSyncBlock: "a synced block",
+  mediaInline: "an attached file",
+  image: "a picture",
+};
+const UNKNOWN_PART = "a part Galley does not know";
+const MACRO_NAMES: Record<string, string> = {
+  details: "page properties",
+  detailssummary: "page properties report",
+  contentbylabel: "content by label",
+  "excerpt-include": "included excerpt",
+  include: "included page",
+  "tasks-report-macro": "task report",
+};
+
+/** Apps give their macros a title. Their keys are long codes that end in a name. */
+function macroName(attrs: Record<string, unknown>): string {
+  const { extensionTitle } = (attrs["parameters"] ?? {}) as { extensionTitle?: unknown };
+  const key = String(attrs["extensionKey"] ?? "unnamed");
+  const name = typeof extensionTitle === "string" && extensionTitle.trim() ? extensionTitle : (MACRO_NAMES[key] ?? key.split("/").at(-1) ?? "");
+  return `${plainName(name) || "unnamed"} macro`;
+}
+
+/** Fit for `{kept:…}`: nothing that would end it, start a link or break a table. */
+function plainName(value: string): string {
+  return value.replace(/[{}<>|`:@]/g, " ").replace(/www\./gi, "www ").replace(/\s+/g, " ").trim().slice(0, 60).trim();
+}
+
 const CORE_MACROS = "com.atlassian.confluence.macro.core";
 const MACROS: Record<string, string> = { toc: "table of contents", children: "child page list" };
 
@@ -127,6 +183,11 @@ function columnAlignments(rows: AdfNode[]): { columns: string[]; kept: ReadonlyS
   return { columns, kept: new Set(cells.flatMap((row) => row.filter((_, column) => columns[column]))) };
 }
 
+/** Two lists in a row would join into one. */
+function gapBetween(previous: string, next: string): string {
+  return LISTS.has(next) && LISTS.has(previous) ? "\n\n<!-- -->\n\n" : "\n\n";
+}
+
 class Writer {
   readonly lost = new Set<string>();
   private isInTable = false;
@@ -134,7 +195,22 @@ class Writer {
   /** 1 while writing top-level blocks, and in columns. */
   private depth = 0;
 
+  private readonly names = new Map<string, number>();
+
   constructor(private readonly targets: MarkdownTargets) {}
+
+  /** Each top-level block by itself, with what it lost and what goes between it and the one before. */
+  page(nodes: AdfNode[]): { gap: string; text: string; lost: string[] }[] {
+    this.depth = 1;
+    let previous = "";
+    return nodes.map((node) => {
+      this.lost.clear();
+      const text = this.block(node);
+      const gap = previous ? gapBetween(previous, node.type) : "";
+      if (text) previous = node.type;
+      return { gap, text, lost: [...this.lost] };
+    });
+  }
 
   blocks(nodes: AdfNode[]): string {
     this.depth += 1;
@@ -143,9 +219,7 @@ class Writer {
     for (const node of nodes) {
       const block = this.block(node);
       if (!block) continue;
-      // Two lists in a row would join into one.
-      const gap = LISTS.has(node.type) && LISTS.has(previous) ? "\n\n<!-- -->\n\n" : "\n\n";
-      text += (text ? gap : "") + block;
+      text += (text ? gapBetween(previous, node.type) : "") + block;
       previous = node.type;
     }
     this.depth -= 1;
@@ -190,6 +264,9 @@ class Writer {
         return this.macro(node);
       case "layoutSection":
         return this.columns(node);
+      case "blockCard":
+      case "embedCard":
+        return this.bigCard(node);
       default:
         return this.unknown(node);
     }
@@ -220,10 +297,26 @@ class Writer {
       this.lost.add("columns");
       return this.blocks(content);
     }
-    const isMacro = /extension/i.test(type);
-    const name = isMacro ? `${String(attrs["extensionKey"] ?? "unnamed").slice(0, 60)} macro` : type;
+    const name = /extension/i.test(type) ? macroName(attrs) : (PARTS[type] ?? UNKNOWN_PART);
     this.lost.add(name);
-    return [`**\\[Not imported: ${escapeText(name)}\\]**`, this.blocks(content)].filter(Boolean).join("\n\n");
+    return [this.kept(name.replace(/^an? /, "")), this.blocks(content)].filter(Boolean).join("\n\n");
+  }
+
+  /** Two placeholders on a page never have the same name, so deleting one says which. */
+  private kept(name: string): string {
+    const key = name.toLowerCase();
+    let count = (this.names.get(key) ?? 0) + 1;
+    while (count > 1 && this.names.has(`${key} ${count}`)) count += 1;
+    this.names.set(key, count);
+    if (count > 1) this.names.set(`${key} ${count}`, 1);
+    return `{kept:${escapeText(count === 1 ? name : `${name} ${count}`)}}`;
+  }
+
+  /** A card is a link with more to look at. One that embeds a page or lists live results is more than that. */
+  private bigCard(node: AdfNode): string {
+    const { url, datasource } = node.attrs ?? {};
+    if (typeof url !== "string") return this.unknown(node);
+    return node.type === "blockCard" && !datasource ? this.card(url) : `${this.unknown({ ...node, content: [] })} ${this.card(url)}`;
   }
 
   private panel(kind: string, content: AdfNode[]): string {
@@ -362,7 +455,9 @@ class Writer {
 
   /** A link whose text is its own address becomes a smart link again when it is published. */
   private card(url: string): string {
-    return this.targets.link(url) === url ? this.link(url, escapeText(url)) : this.link(url, escapeText(decodeTitle(url)));
+    if (this.targets.link(url) === url) return this.link(url, escapeText(url));
+    this.lost.add("live link titles");
+    return this.link(url, escapeText(decodeTitle(url)));
   }
 
   private inlineCode(value: string): string {
@@ -387,10 +482,10 @@ class Writer {
     const path = this.targets.picture(String(attrs["id"] ?? ""));
     if (path) return `![${alt}](${path})`;
     this.lost.add("attached files");
-    return `**\\[Not imported: ${alt || "attached file"}\\]**`;
+    return this.kept(plainName(String(attrs["alt"] ?? "")) || "attached file");
   }
 
   private loseMark(type: string): void {
-    if (!MARK_ORDER.includes(type)) this.lost.add(LOST_MARKS[type] ?? `${type} formatting`);
+    if (!MARK_ORDER.includes(type)) this.lost.add(LOST_MARKS[type] ?? "some formatting");
   }
 }

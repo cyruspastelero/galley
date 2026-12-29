@@ -106,11 +106,11 @@ export async function importPages(page: string | null, { into, children, isJson 
   if (isJson) return printJson({ folder: store.root, pages });
   const partial = pages.filter(({ lost }) => lost.length > 0).length;
   print(`${count(pages.length, "page", "pages")} in ${store.root}.`);
-  if (partial > 0) print(`${count(partial, "page has", "pages have")} parts Markdown cannot hold. Galley asks before it replaces those in Confluence.`);
+  if (partial > 0) print(`${count(partial, "page has", "pages have")} parts Markdown cannot hold. They stay on the page. Galley asks first when an edit would remove one.`);
 }
 
 function printPage({ result, path, reason, lost }: ImportedPage): void {
-  print(`${result.padEnd(9)} ${path}${reason ? `: ${reason}` : ""}${lost.length ? ` (not included: ${lost.join(", ")})` : ""}`);
+  print(`${result.padEnd(9)} ${path}${reason ? `: ${reason}` : ""}${lost.length ? ` (kept in Confluence, not editable here: ${lost.join(", ")})` : ""}`);
 }
 
 interface PushFlags {

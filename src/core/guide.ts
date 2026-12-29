@@ -24,6 +24,7 @@ then pastes it into Confluence, where the blocks below become native Confluence 
 | \`<details><summary>Title</summary>\`, blank line, content, blank line, \`</details>\` | Expand |
 | A fenced block marked \`mermaid\` | Diagram |
 | \`{toc}\` alone on a line | Table of contents, filled in by Confluence |
+| \`{kept:jira macro}\` | Imports write this for a part only the Confluence page has. Leave it as it is, move its block, or delete it. Never write one yourself |
 | \`{children}\` alone on a line | List of the pages under this one, filled in by Confluence |
 | \`{columns}\`, \`{column}\`, \`{/columns}\`, each alone on a line | Two or three columns side by side |
 | \`<kbd>\`, \`<sub>\`, \`<sup>\`, \`<u>\`, \`<br>\` | The same |
@@ -92,7 +93,7 @@ prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 | \`not-connected\` | Ask the reader to run \`galley connect\`. It asks for a secret, so never run it or ask for the token yourself |
 | \`needs-space\` | Ask which space, then pass \`--space KEY\` |
 | \`edited-in-confluence\` | Stop and tell the reader. Someone changed the page |
-| \`would-lose-content\` | Stop and tell the reader what the message lists. Publishing would delete it from the page |
+| \`would-lose-content\` | Stop and tell the reader what the message lists. Those blocks were edited, and Markdown cannot hold all of what was in them. Undoing the edit keeps them |
 | \`cannot-format\` | Split the doc into smaller ones. Nothing was published |
 | \`page-exists\` | Stop and tell the reader. A page is already there and would be replaced. They can also import it first |
 | \`plan-changed\` | Run \`galley push\` again and show the reader the new plan |

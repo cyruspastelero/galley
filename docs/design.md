@@ -42,6 +42,7 @@ Standard GitHub Markdown, plus a few tokens in braces. All of it stays readable 
 | `{status:yellow:In review}` | Status lozenge (`neutral`, `purple`, `blue`, `red`, `yellow`, `green`) |
 | `{date:2026-12-28}` | Date |
 | `{toc}`, `{children}` | Table of contents, list of child pages. Confluence fills them in |
+| `{kept:jira macro}` | A part of an imported page that Markdown cannot show. It goes back as it was |
 | `{columns}`, `{column}`, `{/columns}` | Two or three columns, at the top level of a page |
 | ` ```mermaid ` | Numbered marker, plus the diagram as a PNG to copy |
 | `![alt](picture.png)` | Numbered marker, plus the picture to copy |
@@ -109,9 +110,27 @@ has pages under it that this folder doesn't have. Delete means Confluence's own 
 ## Importing
 
 `src/confluence/to-markdown.ts` writes a page body as Markdown. `src/confluence/import.ts` then runs that Markdown through
-the publishing path and compares the result with the page (`compare.ts`). Any difference that isn't only looks is stored
-with the page link as `lost`, and publishing answers `would-lose-content` until the reader agrees. The converter can
-therefore miss a block type without anyone losing it.
+the publishing path and compares each block with the page (`compare.ts`). Any difference that isn't only looks is noted as
+`lost` for that block. The converter can therefore miss a block type without anyone losing it.
+
+## Keeping what nobody edited
+
+Every top-level block of a page is remembered as Confluence sent it, next to a hash of each Markdown block it became
+(`originals.ts`). The hash is of the parsed block (`src/core/fingerprint.ts`), with links named by the page or picture they
+lead to. So lining up a table or moving a doc is not an edit, and replacing a picture file is.
+
+Publishing matches the doc's blocks with the remembered ones (`align.ts`). A block nothing else looks like is found wherever
+it went. Blocks that look the same but are not are told apart by their order, and only when every best way to line up the
+two versions agrees. If not, that is a loss the reader decides about. Matched blocks go back as they were, the rest is built from
+Markdown (`page-body.ts`). An edited or unclear block that has something under `lost` gives `would-lose-content`. A block that was only deleted
+does not. The approval covers the page version and the losses, so an edit that would lose more asks again.
+
+Right before publishing, Galley reads the page. If its version is still the one it knows, it takes the blocks from there,
+because Confluence adds ids, and comments may not raise the version.
+
+The blocks are in `~/.config/galley/originals/<hash of the file>.json`, named by the page link. They are written and cleaned
+up under the same lock as the links. They stay out of the docs folder, because whoever writes them decides what goes on a page. A missing or
+changed file counts as nothing remembered. Then `lost` on the page link still makes Galley ask.
 
 Pictures come from the address Confluence redirects to. It must be an Atlassian host, and the token isn't sent there.
 

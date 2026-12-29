@@ -119,11 +119,12 @@ describe("importing", () => {
     ["an inline comment", p({ type: "text", text: "hm", marks: [{ type: "annotation", attrs: { id: "1", annotationType: "inlineComment" } }] }), "inline comments"],
     ["text colour", p({ type: "text", text: "hm", marks: [{ type: "textColor", attrs: { color: "#ff0000" } }] }), "text colours"],
     ["a merged cell", { type: "table", content: [{ type: "tableRow", content: [{ type: "tableHeader", attrs: { colspan: 2 }, content: [p(text("wide"))] }] }] }, "some formatting"],
-    ["a block nobody has heard of", { type: "hologram", content: [p(text("kept text"))] }, "hologram"],
-  ] as [string, AdfNode, string][])("will not quietly delete %s from the page", async (_name, node, lost) => {
+    ["a block nobody has heard of", { type: "hologram", content: [p(text("kept text"))] }, "a part Galley does not know"],
+  ] as [string, AdfNode, string][])("will not quietly delete %s when its block is edited", async (_name, node, lost) => {
     addPage("200", "Page", [p(text("intro")), node]);
     const [item] = await bring();
     expect(item?.lost).toContain(lost);
+    await writeFile(join(root, "page.md"), "# Page\n\nintro\n\nsomething else\n");
     await expect(publish("page.md")).rejects.toMatchObject({ code: "would-lose-content", message: expect.stringContaining(lost) as string });
     expect(fake.pages.get("200")?.version).toBe(3);
     await approve("page.md");
@@ -206,9 +207,10 @@ describe("what the import review found", () => {
   it("keeps a link without https, as the address a browser would open", async () => {
     addPage("200", "Page", [p(link("acme.com", "acme.com"))]);
     expect((await bring())[0]?.lost).toEqual([]);
+    await writeFile(join(root, "page.md"), `${await readFile(join(root, "page.md"), "utf8")}`.replace("[acme.com]", "[see acme.com]"));
     await publish("page.md");
     const body = JSON.stringify(fake.pages.get("200")?.body);
-    expect(body).toContain('"text":"acme.com"');
+    expect(body).toContain('"text":"see acme.com"');
     expect(body).toMatch(/"href":"https:\/\/[^"]+\/acme\.com"/);
   });
 
@@ -248,6 +250,7 @@ describe("what the import review found", () => {
   it("names the parts that would be lost even when the page was also edited", async () => {
     addPage("200", "Page", [{ type: "extension", attrs: { extensionKey: "jira" } }]);
     await bring();
+    await writeFile(join(root, "page.md"), "# Page\n\nsomething else\n");
     fake.pages.get("200")!.version = 9;
     await expect(publish("page.md")).rejects.toMatchObject({ code: "edited-in-confluence", message: expect.stringContaining("jira macro") as string });
   });

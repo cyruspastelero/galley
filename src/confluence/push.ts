@@ -5,6 +5,7 @@ import type { Asset, Doc } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import type { PageLink, PageLinks } from "./links.js";
+import { summarizeLosses } from "./originals.js";
 import { countUnlinked, NOT_A_PAGE_YET, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
 
 export type PushAction = "create" | "update" | "move" | "delete" | "blocked";
@@ -49,6 +50,8 @@ interface Work {
   page: Page | null;
   /** Where a new or moved page goes. */
   place: Place | null;
+  /** The pictures and diagrams that have to be sent. */
+  assets: Asset[];
   /** Resolves to what the page is missing. */
   run: (() => Promise<string[]>) | null;
 }
@@ -137,7 +140,7 @@ export class Pusher {
     const { approval: current, work, tracked } = await this.prepare(options, pictures);
     if (current !== approval) throw new PublishError("plan-changed", "Something changed after you saw the plan. Look at the new one, then push again.");
     for (const { from, doc } of tracked) if (from !== null) await this.links.move(from, doc.path);
-    const undrawn = work.find((item) => item.run && item.step.action !== "move" && item.tracked && this.lacksPicture(item.tracked.doc, options, pictures));
+    const undrawn = work.find((item) => item.run && item.step.action !== "move" && item.tracked && this.lacksPicture(item.tracked.doc.path, item.assets, options, pictures));
     if (undrawn) return { done: [], failed: { ...undrawn.step, reason: "One of its diagrams or pictures could not be drawn, so nothing was sent. Open the doc to see which, then push again." } };
     const done: PushStep[] = [];
     const waiting = new Map<number, Work>();
@@ -172,7 +175,7 @@ export class Pusher {
   }
 
   /** Without its picture, a page would get a marker in place of a diagram it may already show. */
-  private lacksPicture({ path, assets }: Doc, { canDraw }: PushOptions, pictures: DrawnPictures): boolean {
+  private lacksPicture(path: string, assets: Asset[], { canDraw }: PushOptions, pictures: DrawnPictures): boolean {
     return canDraw && assets.some((asset) => (asset.kind === "diagram" || cannotShow(asset)) && !pictures.get(path)?.has(asset.index));
   }
 
@@ -216,7 +219,7 @@ export class Pusher {
       if (!item.tracked || (item.step.action !== "create" && item.step.action !== "update")) return item;
       const { notes } = toPageBody(item.tracked.doc, (path) => (isPage(path) ? "https://galley.invalid/" : null));
       const links = linkNotes(notes.map(({ message }) => message));
-      const pictures = options.canDraw ? [] : item.tracked.doc.assets.filter(cannotShow);
+      const pictures = options.canDraw ? [] : item.assets.filter(cannotShow);
       return { ...item, step: { ...item.step, notes: [...links, ...pictures.map((asset) => `${markerFor(asset)} is a kind of picture Confluence cannot show. The app can convert it.`)] } };
     });
   }
@@ -281,7 +284,7 @@ export class Pusher {
 
   private planDoc(tracked: Tracked, context: Context): Promise<Work[]> {
     const { doc, link } = tracked;
-    const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, run: null };
+    const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, assets: doc.assets, run: null };
     if (!link) return this.planCreate(work, doc, context);
     if (link.site === this.site) return this.planChange(work, tracked, link, context);
     return Promise.resolve([blocked(work, `It is a page on ${link.site}, but you are connected to ${this.site}.`)]);
@@ -294,7 +297,7 @@ export class Pusher {
       const detail = "A page with this title is already in Confluence. Import that page, or give this doc another title.";
       return [blocked({ ...work, page: same, step: { ...work.step, url: same.url } }, detail)];
     }
-    const problem = this.problemWith(doc, context);
+    const problem = this.problemWith(doc, doc.assets, context);
     if (problem) return [blocked(work, problem)];
     return [{ ...work, place, step: { ...work.step, action: "create", detail: place.title }, run: () => this.create(doc, context, place) }];
   }
@@ -318,21 +321,18 @@ export class Pusher {
     }
     const canLinkMore = link.unlinked !== undefined && countUnlinked(doc, (path) => context.docs.get(path)?.link?.site === this.site) < link.unlinked;
     if (doc.hash === link.hash && !canLinkMore) return result;
-    const problem =
-      page.version !== link.version
-        ? "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep."
-        : link.lost?.length
-          ? `The page has parts Galley could not import: ${link.lost.join(", ")}. Publish this doc by itself to decide.`
-          : this.problemWith(doc, context);
+    if (page.version !== link.version) return [...result, blocked(work, "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep.")];
+    const { losses, assets } = await this.publisher.draft(doc, link, page);
+    const problem = losses.length ? `${summarizeLosses(losses).join(" ")} Publish this doc by itself to decide.` : this.problemWith(doc, assets, context);
     if (problem) return [...result, blocked(work, problem)];
     const step: PushStep = { ...work.step, action: "update" };
-    return [...result, { ...work, step, run: () => this.publish(doc, context, link.spaceId, null) }];
+    return [...result, { ...work, assets, step, run: () => this.publish(doc, context, link.spaceId, null) }];
   }
 
-  private problemWith(doc: Doc, { options }: Context): string {
+  private problemWith(doc: Doc, assets: Asset[], { options }: Context): string {
     const missing = doc.notes.find(({ message }) => message.endsWith("is missing from this folder."));
     if (missing) return `${missing.message} Put it back, or move docs with "galley move", which keeps their pictures.`;
-    return doc.assets.some(({ kind }) => kind === "diagram") && !options.canDraw ? "It has a diagram, which only the app can draw. Push from the app." : "";
+    return assets.some(({ kind }) => kind === "diagram") && !options.canDraw ? "It has a diagram, which only the app can draw. Push from the app." : "";
   }
 
   /** Where the page should go now, when its doc has another parent than the last time both matched. */
@@ -409,7 +409,7 @@ export class Pusher {
       }
     }
     return checked.map(({ path, page, problem }): Work => {
-      const item: Work = { step: { action: "delete", path: originOf(path), title: page.title, url: page.url, detail: "", notes: [] }, tracked: null, page, place: null, run: null };
+      const item: Work = { step: { action: "delete", path: originOf(path), title: page.title, url: page.url, detail: "", notes: [] }, tracked: null, page, place: null, assets: [], run: null };
       return problem ? blocked(item, problem) : { ...item, run: () => this.trash(path, page, leaving) };
     });
   }

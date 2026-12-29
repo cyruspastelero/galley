@@ -196,7 +196,7 @@ const NEEDS_CONSENT = new Set(["edited-in-confluence", "would-lose-content", "pa
 function usePublisher({ proof, root, page, activation }: PanelProps) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<Publication>();
-  const [edited, setEdited] = useState<{ url: string; reason: string; approval?: string; destination?: Destination }>();
+  const [edited, setEdited] = useState<{ url: string; reason: string; losesContent: boolean; approval?: string; destination?: Destination }>();
   const [error, setError] = useState("");
   const [needsSpace, setNeedsSpace] = useState(false);
   const active = useRef(true);
@@ -213,7 +213,7 @@ function usePublisher({ proof, root, page, activation }: PanelProps) {
   function fail(reason: unknown, destination?: Destination) {
     if (reason instanceof RequestError) {
       if (reason.code && NEEDS_CONSENT.has(reason.code) && pageUrl(reason.url)) {
-        setEdited({ url: reason.url, reason: reason.message, approval: reason.approval, destination });
+        setEdited({ url: reason.url, reason: reason.message, losesContent: reason.code === "would-lose-content", approval: reason.approval, destination });
         return;
       }
       if (reason.code === "needs-space") setNeedsSpace(true);
@@ -275,15 +275,16 @@ function PublishActions(props: PanelProps & { disconnect: () => void }) {
           </fieldset>
           {edited && (
             <section>
+              {edited.losesContent && <h3>Some parts would be lost</h3>}
               <p role="alert">{edited.reason}</p>
               <a href={edited.url} target="_blank" rel="noreferrer">
                 Open the page <ExternalLink />
               </a>
-              <button className="danger" onClick={() => publish(edited.destination, edited.approval)}>
-                Replace it with this version
-              </button>
-              <button className="secondary" onClick={goBack}>
+              <button className="primary" autoFocus onClick={goBack}>
                 Go back
+              </button>
+              <button className="quiet-danger" onClick={() => publish(edited.destination, edited.approval)}>
+                {edited.losesContent ? "Publish without these parts" : "Replace it with this version"}
               </button>
             </section>
           )}

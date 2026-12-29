@@ -33,6 +33,8 @@ export interface Dialect {
   columns(inners: string[]): string;
   /** Empty when the target has nothing like it. */
   macro(macro: Macro): string;
+  /** Stands for a part that only the Confluence page has. `isAlone` when it is a block of its own. */
+  kept(label: string, isAlone: boolean): string;
   taskList(items: TaskItem[]): string;
   /** An item with a checkbox inside a list that also has plain items. */
   looseCheckbox(done: boolean): string;

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { configFolder } from "./config-folder.js";
+import { type Originals, pack, unpack } from "./originals.js";
 
 /** Which Confluence page a doc became. */
 export interface PageLink {
@@ -16,7 +17,9 @@ export interface PageLink {
   hash: string;
   /** What the page has that this doc could not hold when it was imported. Publishing would delete it. */
   lost?: string[];
-  /** The doc is exactly what an import wrote, so a newer import may replace it. */
+  /** Names the file with the blocks of the page as Confluence has them. Missing for pages linked before Galley kept those. */
+  originals?: string;
+  /** The page holds everything the doc does, so a newer import may replace it. */
   isImported?: boolean;
   /** The page of the doc above this one when both last matched. Empty for none. A different one means the doc was moved. */
   under?: string;
@@ -42,6 +45,7 @@ function hasCode(error: unknown, code: string): boolean {
 export class PageLinks {
   private readonly folder = configFolder();
   private readonly file = join(this.folder, "pages.json");
+  private readonly originalsFolder = join(this.folder, "originals");
   private readonly lock = join(this.folder, "pages.lock");
 
   /** `root` is the real path of the docs folder. */
@@ -70,14 +74,28 @@ export class PageLinks {
     return null;
   }
 
-  set(path: string, link: PageLink): Promise<void> {
+  /** Null when there are none, or they are damaged. Then nobody knows what the page would lose, except for `lost`. */
+  async originals({ originals: id }: PageLink): Promise<Originals | null> {
+    if (!id || !/^[0-9a-f]{64}$/.test(id)) return null;
+    try {
+      return unpack(id, await readFile(this.originalsFile(id), "utf8"));
+    } catch (error: unknown) {
+      if (hasCode(error, "ENOENT")) return null;
+      throw error;
+    }
+  }
+
+  /** `originals` are saved together with the link. Without them the link keeps the ones it names. */
+  set(path: string, page: PageLink, originals?: Originals): Promise<void> {
+    const saved = originals ? pack(originals) : null;
+    const link = saved ? { ...page, originals: saved.id } : page;
     return this.change((links) => {
       const before = links[this.key(path)];
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
       const known = before?.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
       const { under, seenFrom } = link.under === undefined ? known : link;
       return { ...links, [this.key(path)]: { ...link, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }) } };
-    });
+    }, saved);
   }
 
   /** Notes that the page is now below this one. Empty for the top of its space. */
@@ -118,6 +136,10 @@ export class PageLinks {
     return join(this.root, ...path.split("/"));
   }
 
+  private originalsFile(id: string): string {
+    return join(this.originalsFolder, `${id}.json`);
+  }
+
   private async read(): Promise<Links> {
     try {
       const data: unknown = JSON.parse(await readFile(this.file, "utf8"));
@@ -129,19 +151,40 @@ export class PageLinks {
     }
   }
 
-  private async change(update: (links: Links) => Links): Promise<void> {
+  private async change(update: (links: Links) => Links, saved: { id: string; text: string } | null = null): Promise<void> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
     await this.acquire();
     try {
       const before = await this.read();
       const after = update(before);
       if (after === before) return;
-      const temporary = join(this.folder, `.pages-${randomUUID()}.tmp`);
-      await writeFile(temporary, `${JSON.stringify(after, null, 2)}\n`, { mode: 0o600 });
-      await rename(temporary, this.file);
+      // First, so a link never names a file that is not there.
+      if (saved) {
+        await mkdir(this.originalsFolder, { recursive: true, mode: 0o700 });
+        await this.replace(this.originalsFile(saved.id), saved.text);
+      }
+      await this.replace(this.file, `${JSON.stringify(after, null, 2)}\n`);
+      await this.forgetUnused(before, after);
     } finally {
       await rm(this.lock, { recursive: true, force: true });
     }
+  }
+
+  private async replace(file: string, text: string): Promise<void> {
+    const temporary = join(this.folder, `.pages-${randomUUID()}.tmp`);
+    await writeFile(temporary, text, { mode: 0o600 });
+    await rename(temporary, file);
+  }
+
+  /** Runs while the lock is held, so another Galley cannot be about to use one of these files. */
+  private async forgetUnused(before: Links, after: Links): Promise<void> {
+    const used = new Set(Object.values(after).map(({ originals }) => originals));
+    if (Object.values(before).every(({ originals }) => used.has(originals))) return;
+    const files = await readdir(this.originalsFolder).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT")) return [];
+      throw error;
+    });
+    for (const file of files) if (!used.has(file.replace(/\.json$/, ""))) await rm(join(this.originalsFolder, file), { force: true });
   }
 
   /** The app and the command line can publish at the same time. Creating a folder is an atomic lock on every system. */

@@ -52,6 +52,7 @@ export const confluence: Dialect = {
   },
   macro: (macro) =>
     `<div data-node-type="extension" data-extension-type="com.atlassian.confluence.macro.core" data-extension-key="${macro}" data-layout="default" data-parameters="${escapeHtml('{"macroParams":{}}')}"></div>`,
+  kept: (label, isAlone) => (isAlone ? `<p><strong>[${escapeHtml(label)}]</strong></p>` : `<strong>[${escapeHtml(label)}]</strong>`),
   taskList,
   looseCheckbox: (done) => (done ? "☑ " : "☐ "),
   table: (header, rows, columns) => {
