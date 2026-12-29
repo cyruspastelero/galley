@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import type { SyncProgress } from "../../src/core/progress";
 import { api, RequestError } from "./api";
-import { BulkScope } from "./BulkScope";
+import { BulkScope, foldersIn } from "./BulkScope";
 import { confluence, type ImportedPage, type LeftOut, type PushPlan, type PushResult, type PushStep } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { preparePictures } from "./images";
@@ -86,7 +86,7 @@ interface PushProps {
   initialFolder: string;
   close: () => void;
   /** `isAnother` when the site that is missing is not the only one. */
-  connect: (isAnother: boolean) => void;
+  connect: (isAnother: boolean, folder?: string) => void;
 }
 /** Shows the exact changes, and applies those and nothing else. */
 export function PushDialog({ workspace, mode, initialFolder, close, connect }: PushProps) {
@@ -94,10 +94,14 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
   const scoped = mode !== "push";
   const sites = useSites();
   const { mirror, docs, state } = workspace;
-  const [folder, setFolder] = useState(scoped ? initialFolder : "");
+  const [folder, setFolder] = useState<string | undefined>(scoped ? initialFolder : "");
+  const folders = useMemo(() => bulk && mirror ? foldersIn(mirror, docs) : [], [bulk, mirror, docs]);
+  const hasScope = !bulk || (mirror?.isSynced && (folder === "" || folders.some(({ id }) => id === folder)));
   const [plan, setPlan] = useState<PushPlan>();
   const [result, setResult] = useState<PushResult>();
   const [progress, setProgress] = useState(bulk ? "" : "Comparing with Confluence…");
+  const anotherSync = bulk && !progress && (!!mirror?.isRunning || !!workspace.progress);
+  const canReview = hasScope && !anotherSync && !progress;
   const [preparing, setPreparing] = useState<SyncProgress>();
   const [sending, setSending] = useState(false);
   const dismissed = useRef(false);
@@ -131,6 +135,7 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
   }
   const load = (space = spaceId) =>
     attempt(async () => {
+      if (!hasScope) throw new Error("Choose a folder or your entire personal space.");
       setPlan(undefined);
       if (mode === "added" && !folder) throw new Error("The document moved. Open it again to review its changes.");
       await save();
@@ -154,6 +159,7 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
 
   function push(plan: PushPlan) {
     return attempt(async () => {
+      if (!hasScope) throw new Error("The selection changed. Check for changes again.");
       await save();
       if (dismissed.current) return;
       const pictures: Record<string, Record<number, string>> = {};
@@ -176,14 +182,19 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
   const blocked = plan?.steps.filter((step) => step.action === "blocked") ?? [];
   const deletes = ready.filter((step) => step.action === "delete").length;
   const current = preparing ?? workspace.progress;
-  const pick = (path: string) => {
+  const pick = (path: string | undefined) => {
     setFolder(path);
     setPlan(undefined);
     setError(undefined);
   };
-  return (
-    <Dialog title={bulk ? "Bulk sync" : mode === "added" ? "Review added documents" : "Push to Confluence"} locked={sending || (scoped && !plan && !!progress)} close={dismiss}>
-      {bulk && mirror && !result && <BulkScope mirror={mirror} docs={docs} folder={folder} pick={pick} busy={!!progress} />}
+  const content = (
+    <>
+      {bulk && mirror && (
+        <BulkScope name={mirror.spaceName} folders={folders} folder={folder} pick={pick}
+          reviewing={!!plan || !!error} busy={!!progress} finished={!!result} />
+      )}
+      {bulk && !progress && !result && !hasScope && plan && <p role="alert">Your selection changed. Choose a folder and check again.</p>}
+      {anotherSync && !result && <p role="status">Another sync is running. You can continue when it finishes.</p>}
       {!bulk && sites.several && !sites.isFixed && !result && <SiteField sites={sites.sites} site={site} pick={sites.pick} disabled={!!progress} />}
       {result ? (
         <>
@@ -215,7 +226,7 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
           )}
         </>
       ) : (
-        plan && (
+        plan && (!bulk || !progress) && (
           <>
             {plan.steps.length ? <Steps steps={plan.steps} paths={scoped} /> : <p role="status">{scoped ? "Up to date. Nothing to send." : "Confluence already matches this folder."}</p>}
             <LeftOutDocs docs={plan.leftOut} />
@@ -248,10 +259,21 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
           These changes go to <span translate="no">{plan.site}</span> only.
         </p>
       )}
+    </>
+  );
+  return (
+    <Dialog
+      kind={bulk ? "bulk-dialog" : ""}
+      title={bulk ? "Bulk sync" : mode === "added" ? "Review added documents" : "Push to Confluence"}
+      locked={sending || (scoped && !plan && !!progress)}
+      close={dismiss}
+    >
+      {bulk ? <div className="location-content">{content}</div> : content}
       <div className="actions">
-        {isMissingSite(error?.code) && <button onClick={() => connect(error?.code === "wrong-site")}>Connect</button>}
+        {isMissingSite(error?.code) && <button onClick={() => connect(error?.code === "wrong-site", folder)}>Connect</button>}
         {(error || result?.failed) && !spaces && (
           <button
+            disabled={!canReview}
             onClick={() => {
               setResult(undefined);
               if (!bulk && sites.error) sites.reload();
@@ -265,10 +287,10 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect }: P
           {result || (bulk && plan && !ready.length) ? "Done" : "Cancel"}
         </button>
         {bulk && !plan && !error && !result && (
-          <button className="primary" disabled={!!progress || !mirror?.isSynced} onClick={() => load()}>Check for changes</button>
+          <button className="primary" disabled={!canReview} onClick={() => load()}>Check for changes</button>
         )}
         {plan && !result && !error && ready.length > 0 && (
-          <button className={deletes ? "danger" : "primary"} disabled={!!progress} onClick={() => push(plan)}>
+          <button className={deletes ? "danger" : "primary"} disabled={!canReview} onClick={() => push(plan)}>
             {deletes ? `Make ${countOf(ready.length, "change")}, delete ${deletes}` : `Make ${countOf(ready.length, "change")}`}
           </button>
         )}

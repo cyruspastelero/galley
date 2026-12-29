@@ -1,0 +1,87 @@
+.bulk-scope > p {
+  margin: 0;
+  color: var(--muted);
+}
+.bulk-scope strong {
+  color: var(--ink);
+}
+.scope-options {
+  display: flex;
+  gap: 4px;
+  margin: 16px 0;
+  padding: 4px;
+  background: var(--selected);
+  border-radius: 10px;
+}
+.scope-options button {
+  flex: 1;
+  min-height: var(--medium);
+  min-width: 0;
+  padding: 4px 8px;
+}
+.scope-options button[aria-pressed="true"] {
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.scope-options button:focus-visible {
+  box-shadow: var(--focus);
+}
+.bulk-scope .choose-parent {
+  margin-top: 0;
+}
+.bulk-scope .search {
+  margin-bottom: 8px;
+}
+/* Leave the search field in place as the list narrows, even with no matches. */
+@media (min-height: 561px) {
+  .bulk-scope .choose-parent :is([role="listbox"], [role="status"]) {
+    height: clamp(120px, 30dvh, 226px);
+  }
+  .bulk-scope .choose-parent [role="listbox"]:has([aria-selected="true"]) {
+    height: auto;
+    max-height: clamp(120px, 30dvh, 226px);
+  }
+}
+.bulk-scope output {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.bulk-selection {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-block: 1px solid var(--rule);
+  margin-bottom: 16px;
+}
+.bulk-selection > div {
+  flex: 1;
+  min-width: 0;
+}
+.bulk-selection small {
+  display: block;
+}
+.bulk-selection:focus-visible {
+  box-shadow: none;
+}
+.bulk-dialog .steps section:first-child h3 {
+  margin-top: 0;
+}
+@media (max-width: 520px), (max-height: 640px) {
+  .bulk-dialog .actions {
+    margin-top: 12px;
+  }
+  .scope-options {
+    margin-block: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .scope-options button {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .scope-options button svg {
+    display: none;
+  }
+}

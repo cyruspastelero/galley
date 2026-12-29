@@ -4,9 +4,18 @@ import { afterEach, expect, vi } from "vitest";
 import { api } from "./api";
 import { confluence } from "./confluence";
 import { scene } from "./mock";
-import { button, Events, test, transport, waitFor } from "./testDesk";
+import { button, Events, fill, test, transport, waitFor } from "./testDesk";
 
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? "";
+const check = () => button("Check for changes");
+const search = () => document.querySelector<HTMLInputElement>('dialog [role="combobox"]')!;
+const options = () => [...document.querySelectorAll<HTMLButtonElement>('dialog [role="option"]')];
+const selected = () => text('dialog [role="option"][aria-selected="true"]');
+const enter = () => search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+async function folders() {
+  (await waitFor(() => button("One folder"))).click();
+  await waitFor(() => expect(search()).toBeTruthy());
+}
 const emit = (event: object) => Events.stream.onmessage?.({ data: JSON.stringify({ path: "", ...event }) });
 const progress = (completed: number) => emit({ type: "progress", progress: { phase: "saving", path: "plans/a.md", total: 100, completed } });
 
@@ -58,19 +67,20 @@ test("Bulk sync checks just a selected folder and needs approval before sending 
       : { done: [step], failed: null });
   });
   button("Bulk sync").click();
-  const select = await waitFor(() => {
-    const element = document.querySelector<HTMLSelectElement>("dialog select");
-    expect(element).toBeTruthy();
-    return element!;
-  });
+  await folders();
   const folder = "confluence/Overview/Weekly notes";
-  expect([...select.options].every(({ value }) => !value || value.startsWith("confluence/"))).toBe(true);
-  expect([...select.options].find(({ value }) => value.endsWith("/Projects"))?.label).toBe("Overview / Projects 2026");
-  select.value = folder;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  expect(check().disabled).toBe(true);
+  expect(options().map((row) => row.textContent)).toEqual(["OverviewTop of space", "Old plansOverview", "Projects 2026Overview", "Weekly notesOverview"]);
+  fill(search(), "overview / weekly");
+  await waitFor(() => expect(options()).toHaveLength(1));
+  enter();
+  await waitFor(() => expect(selected()).toContain("Weekly notes"));
   expect(calls).toHaveLength(0);
   (await waitFor(() => button("Check for changes"))).click();
   const approve = await waitFor(() => button("Make 1 change"));
+  expect(search()).toBeNull();
+  expect(text("dialog")).toContain("Weekly notes");
+  expect(document.activeElement?.textContent).toContain("Weekly notes");
   expect(calls).toEqual([{ url: "/__mock/mirror/bulk/plan", body: { folder } }]);
   expect(text("dialog")).toContain("Week 52");
   approve.click();
@@ -86,7 +96,7 @@ test("a copied folder link can start Bulk sync with just that folder selected", 
   location.hash = "#/confluence/Overview/Projects/";
   await waitFor(() => expect(text(".folder-view")).toContain("Projects 2026"));
   button("Bulk sync this folder").click();
-  await waitFor(() => expect(document.querySelector<HTMLSelectElement>("dialog select")?.value).toBe("confluence/Overview/Projects"));
+  await waitFor(() => expect(selected()).toContain("Projects 2026"));
   button("Check for changes").click();
   await waitFor(() => button("Make 1 change"));
   expect(text("dialog")).toContain("Refunds");
@@ -96,7 +106,7 @@ test("a copied folder link can start Bulk sync with just that folder selected", 
   button("Done").click();
   await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
   button("Bulk sync").click();
-  await waitFor(() => expect(document.querySelector<HTMLSelectElement>("dialog select")?.value).toBe(""));
+  await waitFor(() => expect(button("Entire space").getAttribute("aria-pressed")).toBe("true"));
   button("Check for changes").click();
   await waitFor(() => button("Make 1 change"));
   expect(text("dialog")).toContain("Reading list");
@@ -109,5 +119,91 @@ test("the Confluence root folder opens a whole personal space review", async () 
   const action = await waitFor(() => button("Bulk sync personal space"));
   expect(text(".folder-view")).toContain("Overview");
   action.click();
-  await waitFor(() => expect(document.querySelector<HTMLSelectElement>("dialog select")?.value).toBe(""));
+  await waitFor(() => expect(button("Entire space").getAttribute("aria-pressed")).toBe("true"));
+});
+
+test("clearing a folder search never switches to the entire personal space", async () => {
+  await showSpace();
+  button("Bulk sync").click();
+  await folders();
+  expect(document.activeElement).toBe(search());
+  options()[2]!.click();
+  await waitFor(() => expect(check().disabled).toBe(false));
+  fill(search(), "nothing matches this name");
+  await waitFor(() => expect(options()).toHaveLength(0));
+  expect(search().getAttribute("aria-expanded")).toBe("false");
+  expect(text("dialog")).toContain("No matches");
+  expect(check().disabled).toBe(true);
+  button("Clear search").click();
+  await waitFor(() => expect(options().length).toBeGreaterThan(1));
+  expect(check().disabled).toBe(true);
+  expect(button("One folder").getAttribute("aria-pressed")).toBe("true");
+  button("Entire space").click();
+  await waitFor(() => expect(check().disabled).toBe(false));
+  expect(search()).toBeNull();
+});
+
+test("a removed empty folder must be chosen again before any sync can start", async () => {
+  await showSpace();
+  button("Bulk sync").click();
+  await folders();
+  options().find((item) => item.textContent?.includes("Old plans"))!.click();
+  await waitFor(() => expect(check().disabled).toBe(false));
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const response = await transport(url, init);
+    if (url !== "/__mock/mirror") return response;
+    const data = await response.json();
+    delete data.mirror.folders["confluence/Overview/Archive"];
+    return Response.json(data);
+  });
+  emit({ type: "mirror" });
+  await waitFor(() => expect(text('dialog [role="alert"]')).toContain("no longer here"));
+  expect(check().disabled).toBe(true);
+  expect(button("One folder").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("a sync starting in another tab pauses a folder check without changing its scope", async () => {
+  await showSpace();
+  button("Bulk sync").click();
+  await folders();
+  options().find((item) => item.textContent?.includes("Weekly notes"))!.click();
+  await waitFor(() => expect(check().disabled).toBe(false));
+  progress(12);
+  try {
+    await waitFor(() => expect(check().disabled).toBe(true));
+    expect(text('dialog [role="status"]')).toContain("Another sync is running");
+  } finally {
+    emit({ type: "progress", progress: null });
+  }
+  await waitFor(() => expect(check().disabled).toBe(false));
+  expect(selected()).toContain("Weekly notes");
+});
+
+test("after reconnecting, the next check still uses the chosen folder", async () => {
+  await confluence.disconnect();
+  await showSpace();
+  const calls: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!url.endsWith("/mirror/bulk/plan")) return transport(url, init);
+    calls.push(JSON.parse(String(init?.body)));
+    return transport(url, init);
+  });
+  button("Bulk sync").click();
+  await folders();
+  options().find((item) => item.textContent?.includes("Weekly notes"))!.click();
+  await waitFor(() => expect(check().disabled).toBe(false));
+  check().click();
+  (await waitFor(() => button("Connect"))).click();
+  await waitFor(() => expect(document.querySelector("input[name=token]")).toBeTruthy());
+  fill(document.querySelector<HTMLInputElement>("input[name=site]")!, "example.atlassian.net");
+  fill(document.querySelector<HTMLInputElement>("input[name=email]")!, "reader@example.test");
+  fill(document.querySelector<HTMLInputElement>("input[name=token]")!, "mock-only-value");
+  button("Connect").click();
+  await waitFor(() => expect(selected()).toContain("Weekly notes"));
+  check().click();
+  await waitFor(() => expect(text("dialog")).toContain("Up to date"));
+  expect(calls).toEqual(Array(2).fill({ folder: "confluence/Overview/Weekly notes" }));
+  button("Change").click();
+  await waitFor(() => expect(selected()).toContain("Weekly notes"));
+  expect(text("dialog")).not.toContain("Up to date");
 });

@@ -48,20 +48,22 @@ function AddDialog({ views, doc, close }: { views: Views; doc: DocSummary; close
           void submit();
         }}
       >
-        <p>
-          Move <strong>{doc.title}</strong> from My docs to <strong>{mirror.spaceName}</strong>
-          {under > 0 && `, including ${under === 1 ? "the doc" : under + " docs"} under it`}.
-        </p>
-        <ChooseParent options={options} selected={parent} select={choose} busy={busy} />
-        <output>
-          {parent ? (
-            <><span>{[mirror.spaceName, ...parent.above, parent.label].join(" / ")} / </span><strong>{doc.title}</strong></>
-          ) : choice ? "That location changed. Choose another folder or page." : "Select a location to see the full path."}
-        </output>
-        <small>
-          {mirror.isSynced ? "Review only what you move before sending it to Confluence." : "Syncing is off. This move stays on your computer for now."}
-        </small>
-        {error && <p role="alert">{error}</p>}
+        <div className="location-content">
+          <p>
+            Move <strong>{doc.title}</strong> from My docs to <strong>{mirror.spaceName}</strong>
+            {under > 0 && `, including ${under === 1 ? "the doc" : under + " docs"} under it`}.
+          </p>
+          <ChooseParent options={options} selected={parent} select={choose} busy={busy} />
+          <output>
+            {parent ? (
+              <><span>{[mirror.spaceName, ...parent.above, parent.label].join(" / ")} / </span><strong>{doc.title}</strong></>
+            ) : choice ? "That location changed. Choose another folder or page." : "Select a location to see the full path."}
+          </output>
+          <small>
+            {mirror.isSynced ? "Review only what you move before sending it to Confluence." : "Syncing is off. This move stays on your computer for now."}
+          </small>
+          {error && <p role="alert">{error}</p>}
+        </div>
         <div className="actions">
           <button type="button" disabled={busy} onClick={close}>
             Cancel

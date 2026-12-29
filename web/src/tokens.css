@@ -180,7 +180,7 @@
 :root[data-theme="dark"] {
   --selection: var(--blue-500);
   --change: var(--blue-900);
-  --on-danger: var(--gray-1000);
+  --on-danger: hsl(0 0% 100%);
   --diagram-paper: hsl(0 0% 100%);
   --shadow-ring: #ffffff25;
 }

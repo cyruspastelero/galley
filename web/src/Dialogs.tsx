@@ -21,7 +21,7 @@ export function Dialog({
   useLayoutEffect(() => {
     const element = ref.current!;
     element.showModal();
-    element.querySelector("input")?.focus();
+    (element.querySelector<HTMLElement>("[data-initial-focus]") ?? element.querySelector("input"))?.focus();
     return () => element.close();
   }, []);
   return (

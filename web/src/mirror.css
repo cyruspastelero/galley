@@ -104,8 +104,8 @@
 .switch {
   position: relative;
   flex: none;
-  width: 32px;
-  min-width: 32px;
+  width: var(--small);
+  min-width: var(--small);
   padding: 0;
 }
 .switch:enabled:is(:hover, :active) {
@@ -120,12 +120,13 @@
   border-radius: 10px;
 }
 .switch::before {
-  inset-inline: 0;
+  width: 32px;
+  left: calc(50% - 16px);
   height: 18px;
   background: var(--gray-600);
 }
 .switch::after {
-  left: 2px;
+  left: calc(50% - 14px);
   width: 14px;
   height: 14px;
   background: var(--page);
@@ -135,7 +136,7 @@
   background: var(--ink);
 }
 .switch[aria-checked="true"]::after {
-  left: 16px;
+  left: 50%;
 }
 [aria-disabled="true"] {
   cursor: default;

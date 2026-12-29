@@ -5,7 +5,7 @@ import { docsIn, type Mirror } from "./mirror";
 import { tree, type TreeItem } from "./tree";
 import "./choose-parent.css";
 
-interface Parent {
+export interface Parent {
   id: string;
   remoteId?: string;
   label: string;
@@ -53,14 +53,15 @@ interface Props {
   selected?: Parent;
   select: (option?: Parent) => void;
   busy: boolean;
+  foldersOnly?: boolean;
 }
 
-export function ChooseParent({ options, selected, select, busy }: Props) {
+export function ChooseParent({ options, selected, select, busy, foldersOnly = false }: Props) {
   const list = useId();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => Math.max(0, options.findIndex((option) => option.id === selected?.id)));
   const matches = results(options, filter, query);
   const current = matches[index];
   useEffect(() => {
@@ -92,19 +93,20 @@ export function ChooseParent({ options, selected, select, busy }: Props) {
   }
   return (
     <fieldset disabled={busy} className="choose-parent">
-      <legend>Choose a folder or parent page</legend>
+      <legend>{foldersOnly ? "Choose a folder" : "Choose a folder or parent page"}</legend>
       <div className="search">
         <Search />
         <input
           ref={input}
           type="text"
+          autoFocus={foldersOnly && !window.matchMedia("(pointer: coarse)").matches}
           autoComplete="off"
           role="combobox"
-          aria-label="Search folders and pages"
+          aria-label={foldersOnly ? "Search folders" : "Search folders and pages"}
           placeholder="Search by name or path"
           aria-autocomplete="list"
           aria-controls={list}
-          aria-expanded="true"
+          aria-expanded={matches.length > 0}
           aria-activedescendant={current ? list + index : undefined}
           value={selected?.label ?? query}
           onFocus={(event) => event.target.select()}
@@ -117,14 +119,16 @@ export function ChooseParent({ options, selected, select, busy }: Props) {
           </button>
         )}
       </div>
-      <div role="group" aria-label="Show destinations">
-        {filters.map((name) => (
-          <button type="button" key={name} aria-pressed={filter === name} onClick={() => search(query, name)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      <div id={list} role="listbox" aria-label="Destinations">
+      {!foldersOnly && (
+        <div role="group" aria-label="Show destinations">
+          {filters.map((name) => (
+            <button type="button" key={name} aria-pressed={filter === name} onClick={() => { search(query, name); input.current?.focus(); }}>
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div id={list} role="listbox" aria-label={foldersOnly ? "Folders" : "Destinations"}>
         {matches.map((option, position) => {
           const Icon = option.kind === "Home" ? Home : option.kind === "Folder" ? Folder : FileText;
           return (
@@ -145,8 +149,8 @@ export function ChooseParent({ options, selected, select, busy }: Props) {
             </button>
           );
         })}
-        {!matches.length && <p>{filter === "All" ? "No matches. Try another name or path." : "No matches. Try a different name or choose All."}</p>}
       </div>
+      {!matches.length && <p role="status">{filter === "All" ? "No matches. Try another name or path." : "No matches. Try a different name or choose All."}</p>}
     </fieldset>
   );
 }

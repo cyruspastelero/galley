@@ -139,5 +139,5 @@ test("a Confluence folder without a parent page has its own folder ID", async ()
   const action = [...document.querySelectorAll("dialog.reference button")].find((item) => item.textContent === "Bulk sync this folder");
   expect(action).toBeTruthy();
   (action as HTMLButtonElement).click();
-  await waitFor(() => expect(document.querySelector<HTMLSelectElement>("dialog select")?.value).toBe("confluence/Overview/Projects"));
+  await waitFor(() => expect(document.querySelector('dialog [role="option"][aria-selected="true"]')?.textContent).toContain("Projects 2026"));
 });

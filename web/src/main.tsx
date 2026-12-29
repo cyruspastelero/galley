@@ -352,7 +352,10 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: SyncModal }) {
     desk.page.reload();
     void workspace.refresh();
   };
-  const connect = (isAnother: boolean) => views.connectThen(() => desk.show(modal), isAnother);
+  const connect = (isAnother: boolean, folder?: string) => views.connectThen(() => {
+    if (modal === "bulk" && folder !== undefined) views.bulk(folder);
+    else desk.show(modal);
+  }, isAnother);
   if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} />;
   return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close} connect={connect} />;
 }

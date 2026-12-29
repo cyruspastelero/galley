@@ -40,6 +40,18 @@ test("a move needs a choice and shows the space, ancestor pages, folder and docu
   expect(preview()).not.toContain("Projects 2026");
 });
 
+test("a keyboard user can move straight from the Folders filter into the results", async () => {
+  const input = await open();
+  const folders = button("Folders");
+  folders.focus();
+  folders.click();
+  await waitFor(() => expect(options()).toHaveLength(2));
+  expect(document.activeElement).toBe(input);
+  press(input, "ArrowDown");
+  press(input, "Enter");
+  await waitFor(() => expect(publish().disabled).toBe(false));
+});
+
 test("keyboard search finds a folder from its ancestors and sends the selected ID with the path", async () => {
   const input = await open();
   const moved = vi.fn();
