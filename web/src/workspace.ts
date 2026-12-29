@@ -51,6 +51,8 @@ export function useWorkspace() {
   const [path, setPath] = useState(() => route(location.hash));
   /** The open doc, when its page is not in Confluence any more. */
   const [gone, setGone] = useState("");
+  /** Where the open doc is now, while the reader is held at its old place. */
+  const [movedTo, setMovedTo] = useState("");
   const sequence = useRef(0);
   const looksAgain = useRef(false);
   const last = useRef<Known>({ pageIds: {}, isCopied: true, waiting: "" });
@@ -68,6 +70,9 @@ export function useWorkspace() {
       setState(info);
       setDocs(tree.docs);
       setMirror(copy.mirror);
+      const held = route(location.hash);
+      const { path: now } = findOpen(held, last.current, tree.docs, copy.mirror);
+      setMovedTo(now === held ? "" : now);
       if (!looksAgain.current) onceFree(() => {
         looksAgain.current = false;
         void sync().catch(() => setOffline(true));
@@ -75,6 +80,7 @@ export function useWorkspace() {
       looksAgain.current = true;
       return;
     }
+    setMovedTo("");
     const { waiting } = last.current;
     const opened = route(location.hash);
     const { known, moved, path: current, state } = findOpen(opened, last.current, tree.docs, copy.mirror);
@@ -117,5 +123,5 @@ export function useWorkspace() {
     });
   }
   const refresh = () => sync().catch(() => setOffline(true));
-  return { state, docs, mirror, path, revision, offline, gone, complete, refresh };
+  return { state, docs, mirror, path, revision, offline, gone, movedTo, complete, refresh };
 }

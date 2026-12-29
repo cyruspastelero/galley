@@ -74,7 +74,7 @@ function hideReplaced(listed: SpaceNode[], links: PageLink[]): { space: SpaceNod
     const { from, fromUrl, to, temporary, title } = replacement;
     const other = pageId === from ? (to || listed.find((node) => node.title === temporary)?.id) : from;
     space = space.filter(({ id }) => id !== other).map((node) => (node.parentId === other ? { ...node, parentId: pageId } : node));
-    unfinished.push(`"${title}" is not replaced yet. Run "galley replace" on it again to go on. The old page is ${fromUrl}`);
+    unfinished.push(`"${title}" is not replaced yet. Choose "Replace with a fresh page" in its menu, or run "galley replace", to go on. The old page is ${fromUrl}`);
   }
   return { space, unfinished };
 }

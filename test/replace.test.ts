@@ -297,7 +297,8 @@ describe("a failure at any moment", () => {
         else expect(JSON.stringify(kit.fake.pages.get((await linkOf()).pageId)?.body), where).toContain("all plans");
         // A sync in between must not take the unfinished copy for a page of its own.
         if (count % 2) {
-          await kit.sync();
+          const { error } = await kit.sync();
+          if (error) expect(error, where).toContain('Choose "Replace with a fresh page"');
           expect(await kit.docs(), where).toHaveLength(5);
           expect((await kit.view()).changes, where).toEqual([]);
         }

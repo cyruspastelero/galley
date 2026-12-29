@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://localhost/?mock"}
 import { expect } from "vitest";
+import { api } from "./api";
 import { confluence } from "./confluence";
 import { dialog, docOf, editButtons, FLOW, hit, rename } from "./diagram/testEditor";
 import { edit, elsewhere, scene } from "./mock";
@@ -89,6 +90,43 @@ test("a page that moves while its diagram is being changed waits for the reader,
   await waitFor(() => expect(location.hash).toBe("#/confluence/Overview/Week%2051.md"));
   await waitFor(() => expect(text("article h1")).toBe("Webhook delivery"));
   expect(document.querySelector("main [role=alert]")).toBeNull();
+});
+
+test("a diagram that was changed while its page moved is saved where the page is now", async () => {
+  const [from, to] = [top + "Week 51.md", top + "Projects/Week 51.md"];
+  await open(from, "Webhook delivery");
+  await waitFor(() => expect(editButtons()).toHaveLength(1));
+  editButtons()[0]!.click();
+  await waitFor(() => expect(dialog()).toBeTruthy());
+  await rename("A", "Mine");
+  elsewhere(from, to);
+  removed(from);
+  mirrorEvent();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  button("Done").click();
+  await waitFor(() => expect(dialog()).toBeNull());
+  expect((await api.doc(to)).markdown).toContain("Mine");
+  await waitFor(() => expect(location.hash).toBe("#/confluence/Overview/Projects/Week%2051.md"));
+  await waitFor(() => expect(text("article h1")).toBe("Webhook delivery"));
+  expect(document.querySelector("main [role=alert]")).toBeNull();
+  await waitFor(() => expect(unread()).not.toContain("Webhook delivery"));
+});
+
+test("a page deleted while its diagram is being changed is explained once", async () => {
+  const path = top + "Projects/Week 51.md";
+  await waitFor(() => expect(editButtons()).toHaveLength(1));
+  editButtons()[0]!.click();
+  await waitFor(() => expect(dialog()).toBeTruthy());
+  await rename("A", "Mine again");
+  elsewhere(path, null);
+  removed(path);
+  mirrorEvent();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  button("Done").click();
+  await waitFor(() => expect(dialog()!.textContent).toContain("Not saved."));
+  button("Cancel").click();
+  await waitFor(() => expect(text("main > [role=alert]")).toContain("not in Confluence any more"));
+  expect(document.querySelectorAll("main > [role=alert]")).toHaveLength(1);
 });
 
 test("a doc can be added under a folder of Confluence", async () => {
