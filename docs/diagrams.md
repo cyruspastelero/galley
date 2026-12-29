@@ -258,6 +258,14 @@ Put `sketch:` and the name in front of a label.
 | ![phone-screen](images/diagrams/screens-phone-screen.svg) | phone-screen | A screen of a phone app. | `A[sketch:phone-screen Order list]` |
 | ![browser-screen](images/diagrams/screens-browser-screen.svg) | browser-screen | A page of a website. | `A[sketch:browser-screen Checkout]` |
 
+## Note
+
+Add `:::note` after a shape.
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![Note](images/diagrams/note-note.svg) | Note | A remark beside the flow. Join it with a plain line. | `A[Refunds take 3 days]:::note` |
+
 ## Highlight
 
 Add `:::key` after a shape.

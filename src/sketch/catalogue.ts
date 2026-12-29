@@ -24,6 +24,9 @@ export interface Family {
   items: CatalogueItem[];
 }
 
+/** The class that turns a box into a sticky note. */
+export const NOTE_CLASS = "note";
+
 /** The class that puts the marker behind a label. */
 export const HIGHLIGHT_CLASS = "key";
 
@@ -66,6 +69,8 @@ export const SCREEN_ITEMS: CatalogueItem[] = [
 
 export const HIGHLIGHT: CatalogueItem = { name: "Highlight", use: "The one thing to notice. Use it once in a diagram.", code: `A[Paid back]:::${HIGHLIGHT_CLASS}` };
 
+export const NOTE: CatalogueItem = { name: "Note", use: "A remark beside the flow. Join it with a plain line.", code: `A[Refunds take 3 days]:::${NOTE_CLASS}` };
+
 export interface IconItem extends CatalogueItem {
   /** Other words people look for it by. */
   also: string[];
@@ -82,6 +87,7 @@ export function catalogue(icons: IconSet = builtInIcons): Family[] {
     { title: "Lines and arrows", about: "Write one between two shapes in a `flowchart`.", items: LINES },
     { title: "Groups", about: "These are whole diagrams.", items: GROUPS },
     { title: "Screens", about: "Put `sketch:` and the name in front of a label.", items: SCREEN_ITEMS },
+    { title: "Note", about: `Add \`:::${NOTE_CLASS}\` after a shape.`, items: [NOTE] },
     { title: "Highlight", about: `Add \`:::${HIGHLIGHT_CLASS}\` after a shape.`, items: [HIGHLIGHT] },
     { title: "Icons", about: "Put `sketch:` and the name in front of a label.", items: iconItems(icons) },
   ];

@@ -65,6 +65,12 @@ Put `sketch:` and the name in front of a label.
 - phone-screen: `A[sketch:phone-screen Order list]` A screen of a phone app.
 - browser-screen: `A[sketch:browser-screen Checkout]` A page of a website.
 
+## Note
+
+Add `:::note` after a shape.
+
+- Note: `A[Refunds take 3 days]:::note` A remark beside the flow. Join it with a plain line.
+
 ## Highlight
 
 Add `:::key` after a shape.
