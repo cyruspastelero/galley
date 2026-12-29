@@ -51,6 +51,7 @@
     "@codemirror/view": "^6.44.5",
     "@fontsource-variable/geist": "^6.0.1",
     "@fontsource-variable/geist-mono": "^6.0.1",
+    "@mermaid-js/diagram-flowchart": "13.0.0",
     "@types/jsdom": "^30.0.0",
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.12",
