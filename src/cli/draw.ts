@@ -1,9 +1,9 @@
 import { lstat, readFile, writeFile } from "node:fs/promises";
-import { basename, extname, resolve } from "node:path";
+import { basename, extname, resolve, sep } from "node:path";
 import { diagramsIn, type DiagramSource } from "../core/diagrams.js";
 import type { Note } from "../core/types.js";
-import { DocStore } from "../server/store.js";
-import type { Finding } from "../sketch/index.js";
+import { DocStore, ICON_FOLDER } from "../server/store.js";
+import type { Finding, OwnIcons } from "../sketch/index.js";
 import { locate, locateFile } from "./locate.js";
 import { print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
@@ -27,21 +27,40 @@ interface Drawn {
 // Mermaid takes a moment to load, so only the commands that draw wait for it.
 const loadSketch = () => import("../sketch/index.js");
 
+/** Our icons, and the ones in the docs folder a file belongs to. */
+async function iconsFor(root: string): Promise<OwnIcons> {
+  const { withOwnIcons } = await loadSketch();
+  return withOwnIcons(await (await DocStore.open(root)).iconFiles());
+}
+
 const inFile = (findings: Finding[], first: number): Problem[] => findings.map((finding) => ({ ...finding, line: first + finding.line - 1 }));
 
 /** The mistakes and advice for every diagram in a doc, as notes. Only a diagram that cannot be drawn is a warning. */
-export async function diagramNotes(markdown: string): Promise<Note[]> {
+export async function diagramNotes(markdown: string, root: string): Promise<Note[]> {
   const sources = diagramsIn(markdown);
   if (!sources.length) return [];
   const { checkDiagram } = await loadSketch();
+  const icons = await iconsFor(root);
   const notes: Note[] = [];
   for (const { code, line } of sources) {
-    for (const problem of inFile((await checkDiagram(code)).findings, line)) {
+    for (const problem of inFile((await checkDiagram(code, icons)).findings, line)) {
       const where = problem.source ? ` at "${problem.source}"` : "";
       notes.push({ level: problem.level === "error" ? "warning" : "info", line: problem.line, message: `Diagram${where}: ${problem.message} ${problem.fix}` });
     }
   }
   return notes;
+}
+
+/** What to change in an icon file. None when it is ready to use. */
+export async function iconNotes(file: string): Promise<Note[]> {
+  const { root, path } = locateFile(file, process.cwd());
+  const source = (await (await DocStore.open(root)).readFile(path)).toString("utf8");
+  const name = basename(path).slice(0, -".svg".length);
+  const { checkIcon } = await loadSketch();
+  const problems = checkIcon({ name, source });
+  const isInPlace = resolve(file).split(sep).slice(-3, -1).join("/") === ICON_FOLDER;
+  if (!isInPlace) problems.push(`Move it to ${ICON_FOLDER}/${basename(path)} in the docs folder. Galley only finds icons there.`);
+  return problems.map((message) => ({ level: "warning", line: 1, message }));
 }
 
 export async function printExamples(kind: string | undefined): Promise<void> {
@@ -58,24 +77,25 @@ export async function printExamples(kind: string | undefined): Promise<void> {
 
 export async function printIcons(isJson: boolean): Promise<void> {
   const { iconItems } = await loadSketch();
-  const items = iconItems();
+  const items = iconItems((await iconsFor(process.cwd())).icons);
   if (isJson) return printJson({ icons: items });
   const width = Math.max(...items.map(({ name }) => name.length));
   for (const { name, use, also } of items) print(`${name.padEnd(width)}  ${use}${also.length ? ` (${also.join(", ")})` : ""}`);
   print("\nPut one in front of a label: A[sketch:lock Sign in]");
 }
 
-async function sourcesOf(file: string): Promise<DiagramSource[]> {
+async function sourcesOf(file: string): Promise<{ root: string; sources: DiagramSource[] }> {
   const isDoc = extname(file).toLowerCase() === ".md";
   if (!isDoc && ![".mmd", ".mermaid"].includes(extname(file).toLowerCase())) throw new UsageError(`"galley draw" reads Markdown docs (.md) and Mermaid files (.mmd), not "${basename(file)}".`);
   if (isDoc) {
     const { root, path } = locate(file, process.cwd());
     const sources = diagramsIn((await (await DocStore.open(root)).read(path)).markdown);
     if (!sources.length) throw new UsageError(`${file} has no diagram. Add one in a \`\`\`mermaid block. "galley draw --example" shows how.`);
-    return sources;
+    return { root, sources };
   }
   const { root, path } = locateFile(file, process.cwd());
-  return [{ code: (await (await DocStore.open(root)).readFile(path)).toString("utf8").replace(/^\uFEFF/, ""), line: 1 }];
+  const code = (await (await DocStore.open(root)).readFile(path)).toString("utf8").replace(/^\uFEFF/, "");
+  return { root, sources: [{ code, line: 1 }] };
 }
 
 function outputFor(file: string, out: string | undefined, index: number, amount: number): string {
@@ -96,13 +116,14 @@ async function assertOurs(file: string): Promise<void> {
 }
 
 export async function draw(file: string, out: string | undefined, isJson: boolean): Promise<void> {
-  const sources = await sourcesOf(file);
+  const { root, sources } = await sourcesOf(file);
   const targets = sources.map((_, index) => outputFor(file, out, index, sources.length));
   for (const target of targets) await assertOurs(target);
   const { checkDiagram, svgFile } = await loadSketch();
+  const icons = await iconsFor(root);
   const diagrams: Drawn[] = [];
   for (const [index, { code, line }] of sources.entries()) {
-    const { drawing, findings } = await checkDiagram(code);
+    const { drawing, findings } = await checkDiagram(code, icons);
     const problems = inFile(findings, line);
     const target = targets[index]!;
     if (drawing) await writeFile(target, svgFile(drawing));

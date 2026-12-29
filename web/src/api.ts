@@ -11,6 +11,7 @@ import type {
   SearchResult,
   Template,
 } from "../../src/core/types";
+import type { IconFile } from "../../src/sketch/own-icons";
 import { accessKey, unlockAssets, unlockFiles, withKey } from "./access";
 
 export interface State {
@@ -128,6 +129,7 @@ export const api = {
         templates: array(shape<Template>({ id: string, name: string, description: string })),
       }),
     ),
+  icons: () => request("icons", shape({ icons: array(shape<IconFile>({ name: string, source: string })) })),
   tree: () => request("tree", shape({ docs: array(shape<DocSummary>(summary)) })),
   doc: (path: string) => requestDoc("doc?path=" + encodeURIComponent(path)),
   save: (path: string, markdown: string, baseHash: string) =>

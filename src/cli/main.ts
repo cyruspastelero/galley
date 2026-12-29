@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildCopy } from "../core/document.js";
 import { guide } from "../core/guide.js";
@@ -11,7 +11,7 @@ import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, importPages, list, move, publish, push } from "./confluence.js";
-import { diagramNotes, draw, printExamples, printIcons } from "./draw.js";
+import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
@@ -28,7 +28,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and three skills
   galley skills               Install the skills for every project, in ~/.claude and ~/.agents
   galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
-  galley check <file.md>...   List what will not survive a paste. Exits 1 on warnings
+  galley check <file.md>...   List what will not survive a paste, and mistakes in diagrams. Exits 1 on warnings
+                              Also checks an icon you made: assets/icons/<name>.svg
   galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures  --out <file.svg>
                               --example [kind] prints a diagram to start from  --icons lists the icons
   galley list [folder]        List the docs, and which of them are Confluence pages
@@ -91,9 +92,16 @@ async function check(files: string[], isJson: boolean): Promise<void> {
   let warnings = 0;
   const results = [];
   for (const file of files) {
+    if (extname(file).toLowerCase() === ".svg") {
+      const notes = await iconNotes(file);
+      warnings += notes.length;
+      results.push({ file, notes, pictures: 0 });
+      if (!isJson) print(notes.length ? notes.map(({ message }) => `${file}: ${message}`).join("\n") : `${file}: ready.`);
+      continue;
+    }
     const { root, path } = locate(file, process.cwd());
     const { notes: found, assets, markdown } = await (await DocStore.open(root)).read(path);
-    const notes = [...found, ...(await diagramNotes(markdown))];
+    const notes = [...found, ...(await diagramNotes(markdown, root))];
     warnings += notes.filter((note) => note.level === "warning").length;
     results.push({ file, notes, pictures: assets.length });
     if (isJson) continue;

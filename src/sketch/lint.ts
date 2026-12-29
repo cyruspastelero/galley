@@ -1,5 +1,6 @@
 import { drawDiagram, type Drawing, type SyntaxNode } from "./engine.js";
-import { builtInIcons, closestNames, type IconSet } from "./icons.js";
+import { builtInIcons, closestNames } from "./icons.js";
+import type { OwnIcons } from "./own-icons.js";
 import { SCREENS, isScreen } from "./labels.js";
 
 /** Something wrong with a diagram, or that makes it hard to read. */
@@ -45,12 +46,12 @@ interface SyntaxProblem {
 const isSyntaxProblem = (error: unknown): error is Error & SyntaxProblem => error instanceof Error && "shortMessage" in error && "code" in error;
 
 /** Draws a diagram and says what is wrong with it, in words that say how to fix it. */
-export async function checkDiagram(code: string, icons: IconSet = builtInIcons): Promise<CheckedDiagram> {
+export async function checkDiagram(code: string, { icons, refused }: OwnIcons = { icons: builtInIcons, refused: {} }): Promise<CheckedDiagram> {
   const lines = code.split(/\r?\n/);
   const at = (line: number): string => (lines[line - 1] ?? "").trim();
   try {
     const drawing = await drawDiagram(code, { icons });
-    const findings = drawing.isSketch ? advice(code, lines, drawing, icons) : [];
+    const findings = drawing.isSketch ? advice(code, lines, drawing, { icons, refused }) : [];
     return { drawing, findings: findings.map((finding) => ({ ...finding, source: at(finding.line) })) };
   } catch (error: unknown) {
     if (!isSyntaxProblem(error)) throw error;
@@ -136,13 +137,13 @@ const labelOf = (node: SyntaxNode): string => {
 };
 
 /** What to improve, the most important first. */
-function advice(code: string, lines: string[], drawing: Drawing, icons: IconSet): Advice[] {
+function advice(code: string, lines: string[], drawing: Drawing, own: OwnIcons): Advice[] {
   const nodes = nodesOf(drawing.tree);
   const lineOf = (node: SyntaxNode): number => code.slice(0, node.range?.start ?? 0).split("\n").length;
   const first = Math.max(1, lines.findIndex((line) => DESCRIBED.test(line)) + 1);
   return [
     ...splitNames(lines, drawing.kind),
-    ...unknownIcons(lines, icons),
+    ...unknownIcons(lines, own),
     ...tooMuch(nodes, first),
     ...unlabelledExits(nodes, lineOf),
     ...answers(code, nodes, lineOf),
@@ -218,11 +219,12 @@ function unlabelledExits(nodes: SyntaxNode[], lineOf: (node: SyntaxNode) => numb
   });
 }
 
-function unknownIcons(lines: string[], icons: IconSet): Advice[] {
+function unknownIcons(lines: string[], { icons, refused }: OwnIcons): Advice[] {
   const names = { ...Object.fromEntries(Object.entries(icons).map(([name, { also }]) => [name, also])), ...Object.fromEntries(Object.keys(SCREENS).map((name) => [name, []])) };
   return lines.flatMap((text, index) =>
     [...text.matchAll(/\bsketch:([\w-]*)|\bfa[bdklrs]?:(?:fa-)?([\w-]+)|\bicon:\s*"(?!sketch:)([^"]+)"/g)].flatMap(([written, sketch, awesome, bare]): Advice[] => {
       const name = sketch ?? awesome ?? bare ?? "";
+      if (awesome === undefined && Object.hasOwn(refused, name)) return [warn(index + 1, `Your icon "${name}" cannot be used. ${refused[name]!}`, `Run: galley check assets/icons/${name}.svg`)];
       if ((sketch !== undefined || bare !== undefined) && (Object.hasOwn(icons, name) || (sketch !== undefined && isScreen(name)))) return [];
       const close = closestNames(name.replace(/^.*:/, ""), names);
       const fix = close.length ? `Closest: ${close.map((found) => `sketch:${found}`).join(", ")}.` : "`galley draw --icons` lists every name.";

@@ -3,4 +3,5 @@ export { iconItems } from "./catalogue.js";
 export { examples } from "./examples.js";
 export { builtInIcons, type IconSet } from "./icons.js";
 export { checkDiagram, type CheckedDiagram, type Finding } from "./lint.js";
+export { checkIcon, withOwnIcons, type OwnIcons } from "./own-icons.js";
 export { svgFile } from "./svg-file.js";
