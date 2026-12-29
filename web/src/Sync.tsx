@@ -181,8 +181,14 @@ const results: Record<ImportedPage["result"], string> = {
   skipped: "Skipped",
 };
 
-export function ImportDialog({ close, connect }: { close: () => void; connect: () => void }) {
-  const [source, setSource] = useState<"mine" | "link">("mine");
+interface ImportProps {
+  close: () => void;
+  connect: () => void;
+  /** The personal space is already here, so only other pages can come in. */
+  hasMirror: boolean;
+}
+export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
+  const [source, setSource] = useState<"mine" | "link">(hasMirror ? "link" : "mine");
   const [pages, setPages] = useState<ImportedPage[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; code?: string }>();
@@ -226,14 +232,20 @@ export function ImportDialog({ close, connect }: { close: () => void; connect: (
             void submit(new FormData(event.currentTarget));
           }}
         >
-          <p>Copies pages into this folder. Nothing changes in Confluence.</p>
-          <label>
-            Pages
-            <select value={source} onChange={(event) => setSource(event.target.value === "mine" ? "mine" : "link")}>
-              <option value="mine">My personal space</option>
-              <option value="link">Another space or page</option>
-            </select>
-          </label>
+          <p>
+            {hasMirror
+              ? "Copies pages from another space into My docs. Nothing changes in Confluence, and your copy stays on this computer."
+              : "Copies pages into this folder. Nothing changes in Confluence."}
+          </p>
+          {!hasMirror && (
+            <label>
+              Pages
+              <select value={source} onChange={(event) => setSource(event.target.value === "mine" ? "mine" : "link")}>
+                <option value="mine">My personal space</option>
+                <option value="link">Another space or page</option>
+              </select>
+            </label>
+          )}
           {source === "link" && (
             <label>
               Address

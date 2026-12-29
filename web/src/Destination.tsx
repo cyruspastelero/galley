@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { confluence, type Destination, type PageInfo } from "./confluence";
 import { message } from "./model";
 
-interface Option {
+export interface Option {
   id: string;
   label: string;
   detail?: string;
@@ -17,7 +17,7 @@ interface PickerProps {
   select: (option: Option) => void;
 }
 
-function Picker({ name, label, options, selected, select }: PickerProps) {
+export function Picker({ name, label, options, selected, select }: PickerProps) {
   const list = useId();
   const [query, setQuery] = useState<string>();
   const [index, setIndex] = useState(0);
@@ -34,7 +34,10 @@ function Picker({ name, label, options, selected, select }: PickerProps) {
     setIndex(0);
   }
   function navigate(event: React.KeyboardEvent) {
-    if (event.key === "Escape") setQuery(undefined);
+    if (open && event.key === "Escape") {
+      event.preventDefault(); // In a dialog, Escape would close that too.
+      setQuery(undefined);
+    }
     if (open && event.key === "Enter" && matches[index]) {
       event.preventDefault();
       choose(matches[index]);

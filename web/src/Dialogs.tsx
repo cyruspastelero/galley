@@ -56,11 +56,15 @@ interface OperationProps {
   mode: Operation;
   path: string;
   state: State;
+  /** Where a new doc goes, unless the reader changes it. */
+  folder?: string;
+  /** Asks for the place in another way than by folder. It must hold an input named "folder". */
+  place?: ReactNode;
   close: () => void;
   complete: (path: string) => void;
 }
 
-export function FileDialog({ mode, path, state, close, complete }: OperationProps) {
+export function FileDialog({ mode, path, state, folder = folderOf(path), place, close, complete }: OperationProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [template, setTemplate] = useState(state.templates.find((t) => t.id === "blank")?.id ?? "");
@@ -104,7 +108,15 @@ export function FileDialog({ mode, path, state, close, complete }: OperationProp
             restore it from that folder.
           </p>
         ) : (
-          <FileFields mode={mode} path={path} state={state} template={template} setTemplate={setTemplate} />
+          <FileFields
+            mode={mode}
+            path={path}
+            state={state}
+            folder={mode === "new" ? folder : folderOf(path)}
+            place={place}
+            template={template}
+            setTemplate={setTemplate}
+          />
         )}
         {error && <p role="alert">{error}</p>}
         <div className="actions">
@@ -129,6 +141,9 @@ export function Shortcuts({ close }: { close: () => void }) {
         ["Copy for Confluence", "⌘ ⇧ C"],
         ["Next change", "N"],
         ["Previous change", "P"],
+        ["Switch between Confluence and My docs", "V"],
+        ["Sync with Confluence now", "S"],
+        ["Review changes for Confluence", "R"],
         ["Keyboard shortcuts", "?"],
       ].map(([label, key]) => (
         <p className="row" key={key}>
@@ -147,11 +162,13 @@ export interface Action {
 }
 export function Palette({
   docs,
+  place,
   actions,
   open,
   close,
 }: {
   docs: DocSummary[];
+  place: (path: string) => string;
   actions: Action[];
   open: (path: string) => void;
   close: () => void;
@@ -159,9 +176,9 @@ export function Palette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const items = [
-    ...docs.map((doc) => ({ label: doc.title, path: doc.path, run: () => open(doc.path) })),
-    ...actions.map((action) => ({ ...action, path: "" })),
-  ].filter((item) => (item.label + " " + item.path).toLowerCase().includes(query.toLowerCase()));
+    ...docs.map((doc) => ({ label: doc.title, path: doc.path, place: place(doc.path), run: () => open(doc.path) })),
+    ...actions.map((action) => ({ ...action, path: "", place: "" })),
+  ].filter((item) => (item.label + " " + item.place).toLowerCase().includes(query.toLowerCase()));
   function run(action?: Action) {
     if (action) {
       close();
@@ -206,7 +223,7 @@ export function Palette({
           >
             {item.path && <FileText />}
             <span>{item.label}</span>
-            {item.path && <small translate="no">{item.path}</small>}
+            {item.path && <small translate="no">{item.place}</small>}
           </button>
         ))}
       </div>
@@ -218,9 +235,11 @@ function FileFields({
   mode,
   path,
   state,
+  folder,
+  place,
   template,
   setTemplate,
-}: Pick<OperationProps, "mode" | "path" | "state"> & {
+}: Pick<OperationProps, "mode" | "path" | "state" | "folder" | "place"> & {
   template: string;
   setTemplate: (template: string) => void;
 }) {
@@ -235,10 +254,12 @@ function FileFields({
           defaultValue={mode === "rename" ? path.split("/").pop() : ""}
         />
       </label>
-      <label>
-        Folder
-        <input translate="no" name="folder" placeholder="Root folder" defaultValue={folderOf(path)} />
-      </label>
+      {place ?? (
+        <label>
+          Folder
+          <input translate="no" name="folder" placeholder="Root folder" defaultValue={folder} />
+        </label>
+      )}
       {mode === "new" && (
         <label>
           Template

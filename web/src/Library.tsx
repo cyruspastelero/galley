@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  ChevronRight,
   CloudDownload,
   CloudUpload,
-  FileText,
-  Folder,
-  FolderOpen,
   Keyboard,
   Moon,
   PanelLeft,
@@ -13,37 +9,21 @@ import {
   Search,
   Sun,
 } from "lucide-react";
-import type { DocSummary, SearchResult } from "../../src/core/types";
+import type { SearchResult } from "../../src/core/types";
 import { api, type State } from "./api";
+import { DocTree, type Mark } from "./DocTree";
+import { docsIn, placeOf } from "./mirror";
 import { link, message } from "./model";
-import { unread } from "./proof";
-
-interface FolderNode {
-  page?: DocSummary;
-  folders: Map<string, FolderNode>;
-  files: DocSummary[];
-}
-function tree(docs: DocSummary[]) {
-  const root: FolderNode = { folders: new Map(), files: [] };
-  for (const doc of docs) {
-    let node = root;
-    for (const part of doc.path.split("/").slice(0, -1)) {
-      const child: FolderNode = node.folders.get(part) ?? { folders: new Map(), files: [] };
-      node.folders.set(part, child);
-      node = child;
-    }
-    node.files.push(doc);
-  }
-  attachPages(root, "");
-  return root;
-}
+import { SpaceHeader, SpaceSetup, ViewTabs } from "./Space";
+import { tree } from "./tree";
+import type { Views } from "./useViews";
 
 interface Props {
   state?: State;
-  docs: DocSummary[];
+  views: Views;
   path: string;
   hide: () => void;
-  select: () => void;
+  select: (path: string) => void;
   create: () => void;
   bring: () => void;
   push: () => void;
@@ -52,92 +32,8 @@ interface Props {
   help: () => void;
 }
 
-function attachPages(node: FolderNode, prefix: string) {
-  for (const [name, child] of node.folders) {
-    const path = prefix + name;
-    const sibling = node.files.find((file) => file.path === path + ".md");
-    const index = child.files.find((file) => file.path === path + "/index.md");
-    child.page = sibling ?? index;
-    if (sibling) node.files = node.files.filter((file) => file !== sibling);
-    else if (index) child.files = child.files.filter((file) => file !== index);
-    attachPages(child, path + "/");
-  }
-}
-
-function PageLink({ doc, props }: { doc: DocSummary; props: Props }) {
-  const current = props.path === doc.path;
-  return (
-    <a
-      href={link(doc.path)}
-      title={doc.path}
-      onClick={props.select}
-      aria-current={current ? "page" : undefined}
-    >
-      <FileText />
-      <span>{doc.title}</span>
-      {!current && unread(props.state?.root ?? "", doc.path, doc.modifiedAt) && (
-        <i aria-label="Unread" role="img" />
-      )}
-    </a>
-  );
-}
-
-interface TreeProps {
-  node: FolderNode;
-  props: Props;
-  prefix: string;
-}
-
-function Branch({ node, props, prefix, name }: TreeProps & { name: string }) {
-  const [open, setOpen] = useState(true);
-  const path = prefix + name + "/";
-  useEffect(() => {
-    if (props.path.startsWith(path) && props.path !== node.page?.path) setOpen(true);
-  }, [props.path, path, node.page?.path]);
-  const toggle = () => setOpen(!open);
-  const hasChildren = node.files.length > 0 || node.folders.size > 0;
-  const label = (open ? "Collapse " : "Expand ") + (node.page?.title ?? name);
-  return (
-    <div>
-      {node.page ? (
-        <div className="folder-page">
-          {hasChildren && (
-            <button onClick={toggle} aria-expanded={open} aria-label={label}>
-              <ChevronRight />
-            </button>
-          )}
-          <PageLink props={props} doc={node.page} />
-        </div>
-      ) : (
-        <button aria-expanded={open} onClick={toggle}>
-          <ChevronRight />
-          {open ? <FolderOpen /> : <Folder />}
-          <span translate="no">{name}</span>
-        </button>
-      )}
-      {open && hasChildren && (
-        <div className="branch">
-          <Tree node={node} props={props} prefix={path} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Tree({ node, props, prefix }: TreeProps) {
-  return (
-    <>
-      {[...node.folders].map(([name, child]) => (
-        <Branch key={name} name={name} node={child} props={props} prefix={prefix} />
-      ))}
-      {node.files.map((doc) => (
-        <PageLink key={doc.path} props={props} doc={doc} />
-      ))}
-    </>
-  );
-}
-
-function Results({ query, select, docs }: Pick<Props, "select" | "docs"> & { query: string }) {
+function Results({ query, select, views }: Pick<Props, "select" | "views"> & { query: string }) {
+  const { docs, mirror } = views;
   const [results, setResults] = useState<SearchResult[]>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -165,12 +61,59 @@ function Results({ query, select, docs }: Pick<Props, "select" | "docs"> & { que
   return (
     <>
       {results.map((result) => (
-        <a className="result" key={result.path} href={link(result.path)} onClick={select}>
+        <a className="result" key={result.path} href={link(result.path)} onClick={() => select(result.path)}>
           <span>{result.title}</span>
-          <small translate="no">{result.path}</small>
+          <small translate="no">{placeOf(result.path, mirror)}</small>
           {result.matches[0] && <small>{result.matches[0].text}</small>}
         </a>
       ))}
+    </>
+  );
+}
+
+function SpaceView({ props }: { props: Props }) {
+  const { views, path, select, state } = props;
+  const { mirror, docs } = views;
+  if (!mirror) return <SpaceSetup views={views} />;
+  const marks = new Map<string, Mark>(mirror.changes.map((change) => [change.path, "changed"]));
+  for (const conflict of mirror.conflicts) marks.set(conflict.path, "conflict");
+  const items = tree(docsIn("confluence", docs, mirror), { ...mirror, prefix: mirror.folder + "/" });
+  return (
+    <>
+      <SpaceHeader views={views} review={props.push} create={props.create} />
+      <nav aria-label="Documents">
+        <DocTree items={items} root={state?.root ?? ""} path={path} select={select} marks={marks} />
+      </nav>
+    </>
+  );
+}
+
+function OwnView({ props }: { props: Props }) {
+  const { views, path, select, state } = props;
+  const { mirror } = views;
+  const docs = docsIn("mine", views.docs, mirror);
+  return (
+    <>
+      <div className="row folder-title">
+        <strong translate="no" title={state?.root}>
+          {state?.name || "Library"}
+        </strong>
+        <button aria-label="Import from Confluence" title="Import from Confluence" onClick={props.bring}>
+          <CloudDownload />
+        </button>
+        {!mirror && (
+          <button aria-label="Push to Confluence" title="Push to Confluence" onClick={props.push}>
+            <CloudUpload />
+          </button>
+        )}
+        <button aria-label="New document" title="New document" onClick={props.create}>
+          <Plus />
+        </button>
+      </div>
+      <nav aria-label="Documents">
+        {mirror && !docs.length && <p>Docs you make here stay on this computer.</p>}
+        <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} select={select} />
+      </nav>
     </>
   );
 }
@@ -198,25 +141,24 @@ export function Library(props: Props) {
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
-      <div className="row folder-title">
-        <strong translate="no" title={props.state?.root}>{props.state?.name || "Library"}</strong>
-        <button aria-label="Import from Confluence" title="Import from Confluence" onClick={props.bring}>
-          <CloudDownload />
-        </button>
-        <button aria-label="Push to Confluence" title="Push to Confluence" onClick={props.push}>
-          <CloudUpload />
-        </button>
-        <button aria-label="New document" title="New document" onClick={props.create}>
-          <Plus />
-        </button>
-      </div>
-      <nav aria-label="Documents">
+      <ViewTabs
+        view={props.views.view}
+        show={(view) => {
+          setQuery("");
+          props.views.showView(view);
+        }}
+      />
+      <div className="view" id="library-view" role="tabpanel" aria-labelledby={"view-" + props.views.view}>
         {query.trim() ? (
-          <Results key={query} query={query.trim()} docs={props.docs} select={props.select} />
+          <nav aria-label="Search results">
+            <Results key={query} query={query.trim()} views={props.views} select={props.select} />
+          </nav>
+        ) : props.views.view === "confluence" ? (
+          <SpaceView props={props} />
         ) : (
-          <Tree node={tree(props.docs)} props={props} prefix="" />
+          <OwnView props={props} />
         )}
-      </nav>
+      </div>
       <footer className="row">
         <button onClick={props.help}>
           <Keyboard />

@@ -1,0 +1,168 @@
+import type { ServerResponse } from "node:http";
+import { titleFromPath } from "../../src/core/templates";
+import type { Doc } from "../../src/core/types";
+import type { Mirror, MirrorChange } from "./mirror";
+
+export interface Desk {
+  files: Map<string, Doc>;
+  write: (path: string, markdown: string) => Doc;
+  remove: (path: string) => void;
+  changed: () => void;
+}
+
+const FOLDER = "confluence";
+const site = "example.atlassian.net";
+const top = FOLDER + "/Overview";
+const pages: [path: string, title: string, text: string][] = [
+  [top + ".md", "Overview", "Notes and plans I keep for myself."],
+  [top + "/Weekly notes.md", "Weekly notes", "One page for each week."],
+  [top + "/Weekly notes/Week 52.md", "Week 52", "Finished the retry work."],
+  [top + "/Weekly notes/Week 51.md", "Week 51", "Reviewed the ledger export."],
+  [top + "/Projects/Payment retries.md", "Payment retries", "We retry a failed payment three times."],
+  [top + "/Projects/Ledger export.md", "Ledger export", "Finance downloads the ledger every Monday."],
+  [top + "/Reading list.md", "Reading list", "Articles to read next."],
+];
+
+let mirror: Omit<Mirror, "changes"> | null = null;
+/** What each page said at the last sync. */
+const synced = new Map<string, string>();
+
+function changes(files: Map<string, Doc>): MirrorChange[] {
+  const conflicts = new Set(mirror?.conflicts.map(({ path }) => path));
+  const here = [...files.values()].filter(({ path }) => path.startsWith(FOLDER + "/") && !conflicts.has(path));
+  return [
+    ...here
+      .filter(({ path, hash }) => synced.get(path) !== hash)
+      .map(({ path, title }) => ({ path, title, kind: synced.has(path) ? ("edited" as const) : ("new" as const) })),
+    ...[...synced.keys()]
+      .filter((path) => !files.has(path))
+      .map((path) => ({ path, title: titleFromPath(path), kind: "deleted" as const })),
+  ];
+}
+
+const current = ({ files }: Desk) => ({ mirror: mirror && { ...mirror, changes: changes(files) } });
+
+function start({ write }: Desk) {
+  for (const [path, title, text] of pages) synced.set(path, write(path, `# ${title}\n\n${text}\n`).hash);
+  mirror = {
+    folder: FOLDER,
+    site,
+    spaceName: "Alex Morgan",
+    spaceUrl: `https://${site}/wiki/spaces/~alex`,
+    isSynced: true,
+    isRunning: false,
+    lastSyncedAt: new Date().toISOString(),
+    error: null,
+    order: pages.map(([path]) => path),
+    folders: { [top + "/Projects"]: "Projects 2026", [top + "/Archive"]: "Old plans" },
+    conflicts: [],
+  };
+}
+
+/** What the reader would find on arrival. Tests and screenshots ask for one by name. */
+export type Scene = "none" | "synced" | "changed" | "unsynced" | "syncing" | "conflict" | "error";
+export function setScene(scene: Scene, desk: Desk) {
+  for (const path of [...desk.files.keys()]) if (path.startsWith(FOLDER + "/")) desk.remove(path);
+  synced.clear();
+  mirror = null;
+  if (scene !== "none") {
+    start(desk);
+    mirror = { ...mirror!, lastSyncedAt: new Date(Date.now() - 2.5 * 60_000).toISOString() };
+    if (scene !== "synced" && scene !== "syncing") {
+      desk.write(top + "/Reading list.md", "# Reading list\n\nArticles and books to read next.\n");
+      desk.write(top + "/Projects/Refunds.md", "# Refunds\n\nA first draft.\n");
+    }
+    if (scene === "conflict") {
+      const path = top + "/Weekly notes/Week 52.md";
+      desk.write(path, "# Week 52\n\nFinished the retry work, and wrote it up.\n");
+      mirror.conflicts = [{ path, title: "Week 52", reason: "Edited here and in Confluence." }];
+    }
+    if (scene === "unsynced") mirror.isSynced = false;
+    if (scene === "syncing") mirror.isRunning = true;
+    if (scene === "error") mirror.error = "Could not reach example.atlassian.net. Check your connection.";
+  }
+  desk.changed();
+}
+
+export const isMirrored = (path: string) => mirror !== null && path.startsWith(FOLDER + "/");
+export const hasMirror = () => mirror !== null;
+
+export function mirrorPage(path: string, files: Map<string, Doc>) {
+  const index = mirror?.order.indexOf(path) ?? -1;
+  const page = { url: `https://${site}/wiki/pages/${500 + index}`, isCurrent: synced.get(path) === files.get(path)?.hash };
+  return { page: index >= 0 ? page : null, suggestedParent: null };
+}
+
+export function mirrorPlan(files: Map<string, Doc>) {
+  const actions = { new: "create", edited: "update", moved: "move", deleted: "delete" } as const;
+  const steps = changes(files).map(({ path, title, kind }) => ({
+    action: actions[kind],
+    path,
+    title,
+    url: mirrorPage(path, files).page?.url ?? "",
+    detail: "",
+    notes: [],
+  }));
+  return { approval: "mirror-" + steps.map(({ path }) => path).join(), steps };
+}
+
+export function mirrorPush(approval: unknown, desk: Desk, response: ServerResponse) {
+  const plan = mirrorPlan(desk.files);
+  if (approval !== plan.approval) {
+    response.statusCode = 409;
+    return { code: "plan-changed", error: "Something changed. Check the changes again." };
+  }
+  for (const { path } of plan.steps) {
+    const file = desk.files.get(path);
+    if (!file) {
+      synced.delete(path);
+      continue;
+    }
+    synced.set(path, file.hash);
+    if (!mirror!.order.includes(path)) mirror!.order.push(path);
+  }
+  desk.changed();
+  return { done: plan.steps, failed: null };
+}
+
+export function mockMirror(
+  action: string,
+  data: Record<string, unknown>,
+  connected: boolean,
+  desk: Desk,
+  response: ServerResponse,
+) {
+  const refuse = (status: number, code: string, error: string) => {
+    response.statusCode = status;
+    return { code, error };
+  };
+  if (action === "mirror") return current(desk);
+  const file = desk.files.get(String(data.path));
+  const needsNetwork = action !== "mirror/add" && action !== "mirror/copy" && data.isSynced !== false;
+  if (needsNetwork && !connected) return refuse(409, "not-connected", "Connect to Confluence first.");
+  if (action === "mirror/start") start(desk);
+  if (!mirror) return refuse(409, "no-mirror", "Copy your personal space here first.");
+  if (action === "mirror/synced") mirror.isSynced = data.isSynced === true;
+  if (needsNetwork && !mirror.isSynced) return refuse(409, "unsynced", "Turn syncing on first.");
+  if (needsNetwork) {
+    mirror.lastSyncedAt = new Date().toISOString();
+    mirror.error = null;
+  }
+  if (action === "mirror/copy" || action === "mirror/add") {
+    if (!file) return;
+    const name = file.path.split("/").pop()!;
+    const under = typeof data.under === "string" ? data.under.replace(/\.md$/, "") : FOLDER;
+    const path = action === "mirror/add" ? under + "/" + name : name;
+    if (desk.files.has(path)) return refuse(409, "exists", `"${path}" already exists. Choose another name.`);
+    desk.write(path, file.markdown);
+    if (action === "mirror/add") desk.remove(file.path);
+    desk.changed();
+    return { path };
+  }
+  if (action === "mirror/resolve" && file) {
+    mirror.conflicts = mirror.conflicts.filter(({ path }) => path !== file.path);
+    synced.set(file.path, desk.write(file.path, `# ${file.title}\n\nThe text from Confluence.\n`).hash);
+  }
+  desk.changed();
+  return current(desk);
+}

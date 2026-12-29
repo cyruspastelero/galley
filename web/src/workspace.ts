@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocEvent, DocSummary } from "../../src/core/types";
 import { api, connect, type State } from "./api";
+import { firstDoc, lastChoice, mirrorApi, type Mirror } from "./mirror";
 import { link, route } from "./model";
 
 export function useMedia(query: string) {
@@ -39,6 +40,7 @@ export function useTheme() {
 export function useWorkspace() {
   const [state, setState] = useState<State>();
   const [docs, setDocs] = useState<DocSummary[]>([]);
+  const [mirror, setMirror] = useState<Mirror | null>(null);
   const [offline, setOffline] = useState(false);
   const [revision, setRevision] = useState(0);
   const [path, setPath] = useState(() => route(location.hash));
@@ -47,12 +49,14 @@ export function useWorkspace() {
     // File changes must survive a newer, unrelated tree refresh.
     if (event?.path === route(location.hash)) setRevision((r) => r + 1);
     const id = ++sequence.current;
-    const [info, tree] = await Promise.all([api.state(), api.tree()]);
+    const [info, tree, copy] = await Promise.all([api.state(), api.tree(), mirrorApi.read()]);
     if (sequence.current !== id) return;
     setState(info);
     setDocs(tree.docs);
+    setMirror(copy.mirror);
     const current = route(location.hash);
-    if (!current && tree.docs[0]) history.replaceState(null, "", link(tree.docs[0].path));
+    const first = firstDoc(lastChoice(info.root)?.view ?? "mine", tree.docs, copy.mirror);
+    if (!current && first) history.replaceState(null, "", link(first));
     setPath(route(location.hash));
     if (!event || !current) setRevision((r) => r + 1);
   }, []);
@@ -73,5 +77,12 @@ export function useWorkspace() {
     setPath(next);
     void sync().catch(() => setOffline(true));
   }
-  return { state, docs, path, revision, offline, complete };
+  const refresh = () => sync().catch(() => setOffline(true));
+  /** Goes along when the doc at `from` has moved. Its new place is a guess, so it falls back to the first doc. */
+  async function follow(from: string, to: string) {
+    const { docs } = await api.tree();
+    const exists = (path: string) => docs.some((doc) => doc.path === path);
+    if (!exists(from)) complete(exists(to) ? to : "");
+  }
+  return { state, docs, mirror, path, revision, offline, complete, refresh, follow };
 }
