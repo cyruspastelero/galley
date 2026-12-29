@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { type Claim, endClaim, isAlive, newClaim } from "./claims.js";
 import type { Attachment } from "./client.js";
 import { configFolder } from "./config-folder.js";
 import type { SavedDiagram } from "./drawio.js";
 import type { FormerPage } from "./fresh-links.js";
+import { withConfigLock } from "./moves-lock.js";
 import { type Originals, pack, unpack } from "./originals.js";
 
 /** A new page that is taking the place of an old one. Kept until the new one has the title. */
@@ -82,10 +82,6 @@ type Entries = Record<string, Entry>;
 
 const isLink = (entry: Entry | undefined): entry is PageLink => entry !== undefined && !("isAdded" in entry);
 
-const LOCK_ATTEMPTS = 100;
-const LOCK_WAIT_MS = 50;
-const STALE_LOCK_MS = 10_000;
-
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
@@ -110,7 +106,6 @@ export class PageLinks {
   private readonly folder = configFolder();
   private readonly file = join(this.folder, "pages.json");
   private readonly originalsFolder = join(this.folder, "originals");
-  private readonly lock = join(this.folder, "pages.lock");
   private readonly busyFile = join(this.folder, "busy.json");
 
   /** `root` is the real path of the docs folder. */
@@ -168,15 +163,17 @@ export class PageLinks {
     if (!isMine) return null;
     return async () => {
       endClaim(claim);
-      await this.changeBusy(({ [key]: _, ...rest }) => rest, claim);
+      await this.changeBusy((claims) => {
+        if (claims[key]?.id !== claim.id) return claims;
+        const { [key]: _, ...rest } = claims;
+        return rest;
+      }, claim);
     };
   }
 
   /** Says whether the claim is in the list afterwards. Claims of Galleys that crashed go. */
   private async changeBusy(update: (claims: Record<string, Claim>) => Record<string, Claim>, { id }: Claim): Promise<boolean> {
-    await mkdir(this.folder, { recursive: true, mode: 0o700 });
-    await this.acquire();
-    try {
+    return withConfigLock("pages", async () => {
       const claims = await readFile(this.busyFile, "utf8").then(readClaims, (error: unknown) => {
         if (hasCode(error, "ENOENT")) return {};
         throw error;
@@ -184,9 +181,7 @@ export class PageLinks {
       const after = update(Object.fromEntries(Object.entries(claims).filter(([, one]) => isAlive(one))));
       await this.replace(this.busyFile, JSON.stringify(after));
       return Object.values(after).some((one) => one.id === id);
-    } finally {
-      await rm(this.lock, { recursive: true, force: true });
-    }
+    }, this.folder);
   }
 
   /** `originals` are saved together with the link. Without them the link keeps the ones it names. */
@@ -288,9 +283,7 @@ export class PageLinks {
   }
 
   private async change(update: (links: Entries) => Entries, saved: { id: string; text: string } | null = null): Promise<void> {
-    await mkdir(this.folder, { recursive: true, mode: 0o700 });
-    await this.acquire();
-    try {
+    return withConfigLock("pages", async () => {
       const before = await this.read();
       const after = update(before);
       if (after === before) return;
@@ -301,9 +294,7 @@ export class PageLinks {
       }
       await this.replace(this.file, `${JSON.stringify(after, null, 2)}\n`);
       await this.forgetUnused(before, after);
-    } finally {
-      await rm(this.lock, { recursive: true, force: true });
-    }
+    }, this.folder);
   }
 
   private async replace(file: string, text: string): Promise<void> {
@@ -321,22 +312,6 @@ export class PageLinks {
       throw error;
     });
     for (const file of files) if (!used.has(file.replace(/\.json$/, ""))) await rm(join(this.originalsFolder, file), { force: true });
-  }
-
-  /** The app and the command line can publish at the same time. Creating a folder is an atomic lock on every system. */
-  private async acquire(): Promise<void> {
-    for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
-      try {
-        await mkdir(this.lock);
-        return;
-      } catch (error: unknown) {
-        if (!hasCode(error, "EEXIST")) throw error;
-      }
-      const age = await stat(this.lock).then((info) => Date.now() - info.mtimeMs, () => 0);
-      if (age > STALE_LOCK_MS) await rm(this.lock, { recursive: true, force: true });
-      else await sleep(LOCK_WAIT_MS);
-    }
-    throw new Error(`Another Galley is holding ${this.lock}. Close it, or delete that folder if none is running.`);
   }
 }
 

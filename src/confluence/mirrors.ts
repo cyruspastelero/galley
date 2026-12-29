@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Claim, endClaim, isAlive, newClaim } from "./claims.js";
 import { configFolder } from "./config-folder.js";
+import { withConfigLock } from "./moves-lock.js";
 import { PublishError } from "./publish.js";
 import type { SpaceNode } from "./space-tree.js";
 
@@ -52,9 +53,6 @@ export interface FoundMirror {
 }
 
 export const DEFAULT_FOLDER = "confluence";
-const LOCK_ATTEMPTS = 200;
-const LOCK_WAIT_MS = 25;
-const STALE_LOCK_MS = 10_000;
 const CLAIM_WAIT_MS = 200;
 
 function hasCode(error: unknown, code: string): boolean {
@@ -83,7 +81,6 @@ export function isRunning({ running }: Pick<MirrorRecord, "running">): boolean {
 export class Mirrors {
   private readonly folder = configFolder();
   private readonly file = join(this.folder, "mirrors.json");
-  private readonly lock = join(this.folder, "mirrors.lock");
 
   /** By the real path of the docs root. */
   async all(): Promise<Records> {
@@ -115,9 +112,7 @@ export class Mirrors {
 
   /** `update` gets the record as it is now, and may return it unchanged. Null removes it. */
   async change(root: string, update: (record: MirrorRecord | null) => MirrorRecord | null): Promise<MirrorRecord | null> {
-    await mkdir(this.folder, { recursive: true, mode: 0o700 });
-    await this.acquire();
-    try {
+    return withConfigLock("mirrors", async () => {
       const all = await this.all();
       const before = Object.hasOwn(all, root) ? (all[root] ?? null) : null;
       const after = update(before);
@@ -126,9 +121,7 @@ export class Mirrors {
       await writeFile(temporary, `${JSON.stringify(Object.fromEntries([...Object.entries(all).filter(([key]) => key !== root), ...(after ? [[root, after]] : [])]))}\n`, { mode: 0o600 });
       await rename(temporary, this.file);
       return after;
-    } finally {
-      await rm(this.lock, { recursive: true, force: true });
-    }
+    }, this.folder);
   }
 
   async update(root: string, values: Partial<MirrorRecord>): Promise<void> {
@@ -158,21 +151,6 @@ export class Mirrors {
   private async release(root: string, claim: SyncClaim): Promise<void> {
     endClaim(claim);
     await this.change(root, (record) => (record?.running?.id === claim.id ? { ...record, running: null } : record));
-  }
-
-  private async acquire(): Promise<void> {
-    for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
-      try {
-        await mkdir(this.lock);
-        return;
-      } catch (error: unknown) {
-        if (!hasCode(error, "EEXIST")) throw error;
-      }
-      const age = await stat(this.lock).then((info) => Date.now() - info.mtimeMs, () => 0);
-      if (age > STALE_LOCK_MS) await rm(this.lock, { recursive: true, force: true });
-      else await sleep(LOCK_WAIT_MS);
-    }
-    throw new Error(`Another Galley is holding ${this.lock}. Close it, or delete that folder if none is running.`);
   }
 }
 
