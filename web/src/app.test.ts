@@ -49,14 +49,21 @@ test("a gutter opens the Markdown source and Cmd+E returns to reading", async ()
   await waitFor(() => expect(document.querySelector(".cm-content")).toBeNull());
 });
 
-test("strict Mermaid produces an SVG with intrinsic dimensions for PNG export", async () => {
-  const source = await diagram("flowchart LR\nA-->B");
-  const svg = decodeURIComponent(source.split(",")[1]!);
-  expect(svg).toMatch(/width="\d+"/);
-  expect(svg).toMatch(/height="\d+"/);
-  expect(svg).toContain("15px");
+const svgOf = async (code: string) => decodeURIComponent((await diagram(code)).split(",")[1]!);
+
+test("diagrams are drawn by hand and carry their own size and lettering", async () => {
+  const svg = await svgOf("flowchart LR\nA-->B");
+  expect(svg).toMatch(/^<svg(?=[^>]* width="[\d.]+")(?=[^>]* height="[\d.]+")/);
+  expect(svg).toContain("Patrick Hand");
+  expect(svg).toContain("data:font/woff2;base64,");
+});
+
+test("a diagram that asks for the classic look is set in the app's own font", async () => {
+  const svg = await svgOf("---\nconfig:\n  look: classic\n---\nflowchart LR\nA-->B");
+  expect(svg).toMatch(/^<svg(?=[^>]* width="[\d.]+")(?=[^>]* height="[\d.]+")/);
   expect(svg).toContain("Geist Variable, system-ui, sans-serif");
   expect(svg).toContain("data:font/woff2;base64,");
+  expect(svg).not.toContain("Patrick Hand");
 });
 
 test("the visible block stays at its offset when a paragraph is inserted above it", async () => {

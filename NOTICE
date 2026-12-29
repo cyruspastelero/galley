@@ -5,6 +5,14 @@ This product bundles the Geist Sans and Geist Mono fonts.
 Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
 Licensed under the SIL Open Font License 1.1: see licenses/Geist-OFL.txt
 
+Diagrams are lettered in the Patrick Hand font.
+Copyright (c) 2010-2012 Patrick Wagesreiter
+Licensed under the SIL Open Font License 1.1: see licenses/PatrickHand-OFL.txt
+
+Diagrams are read and laid out by Mermaid.
+Copyright (c) 2014-2026 Knut Sveidqvist (https://github.com/mermaid-js/mermaid)
+Licensed under the MIT License: see licenses/mermaid-MIT.txt
+
 The writing checks in skills/galley-write are adapted from humanizer.
 Copyright (c) 2025 Siqi Chen (https://github.com/blader/humanizer)
 Licensed under the MIT License: see licenses/humanizer-MIT.txt

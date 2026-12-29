@@ -1,42 +1,29 @@
 import type { Asset } from "../../src/core/types";
+import type { DrawOptions } from "../../src/sketch/engine";
 
-export async function diagram(code: string) {
-  const [{ default: mermaid }, { default: geist }] = await Promise.all([
-    import("mermaid"),
+/** The app's own font, for diagrams that opt out of the sketch with `look: classic`. */
+async function plainLook(): Promise<NonNullable<DrawOptions["plain"]>> {
+  const [{ plainLook: look }, { default: geist }] = await Promise.all([
+    import("../../src/sketch/engine"),
     import("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline"),
   ]);
   await document.fonts?.load('400 15px "Geist Variable"');
-  // Both clipboard and published images use the light palette, including in dark mode.
-  mermaid.initialize({
-    securityLevel: "strict",
-    startOnLoad: false,
-    theme: "base",
-    themeVariables: {
-      background: "#ffffff",
-      primaryColor: "#f2f2f2",
-      primaryTextColor: "#171717",
-      primaryBorderColor: "#a8a8a8",
-      secondaryColor: "#fafafa",
-      secondaryBorderColor: "#c9c9c9",
-      tertiaryColor: "#ffffff",
-      lineColor: "#4d4d4d",
-      edgeLabelBackground: "#ffffff",
-      fontSize: "15px",
-      fontFamily: "Geist Variable, system-ui, sans-serif",
-    },
-    flowchart: { nodeSpacing: 28, rankSpacing: 32, padding: 10 },
-  });
-  const { svg } = await mermaid.render("galley" + crypto.randomUUID(), code);
-  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
-  const [, , width, height] = root.getAttribute("viewBox")?.split(/[ ,]+/).map(Number) ?? [];
-  if (!width || !height) throw new Error("Check the diagram size.");
-  // A data-URI image cannot see the page's fonts when decoded for the canvas.
-  const style = document.createElementNS(root.namespaceURI, "style");
-  style.textContent = `@font-face{font-family:"Geist Variable";src:url("${geist}") format("woff2")}`;
-  root.prepend(style);
-  root.setAttribute("width", String(width));
-  root.setAttribute("height", String(height));
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+  const themeVariables = { ...look.config.themeVariables, fontFamily: "Geist Variable, system-ui, sans-serif" };
+  return {
+    config: { ...look.config, themeVariables },
+    // A data-URI image cannot see the page's fonts when decoded for the canvas.
+    fontFace: `@font-face{font-family:"Geist Variable";src:url("${geist}") format("woff2")}`,
+  };
+}
+
+/** The finished SVG. Its boxes, arrows and groups keep Mermaid's `data-id` and `data-ast`. */
+export async function diagramSvg(code: string): Promise<string> {
+  const { drawDiagram } = await import("../../src/sketch/engine");
+  return (await drawDiagram(code, { plain: await plainLook() })).svg;
+}
+
+export async function diagram(code: string) {
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(await diagramSvg(code));
 }
 
 export async function png(asset: Asset) {
