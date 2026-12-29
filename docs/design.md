@@ -125,7 +125,10 @@ A missing source is reported and never stops the import.
 20,000 parts, no document type or entities, and labels become plain words in a template that runs nothing. It reports what it
 could not read instead of guessing. `mermaid.ts` drafts a flowchart, and `compare.ts` finds boxes again by words, then by id.
 
-`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync.
+`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync. With `--authors`
+it also asks who is listed on each page, through `authors.ts`: only reads, six pages at a time, with the account of each page's
+own site. `pace.ts` makes all of them wait together when Confluence answers 429, as long as `Retry-After` says. It gives up when
+that is over ten minutes or after six refusals in a row, and the pages it did not reach are reported.
 
 ## Keeping what nobody edited
 

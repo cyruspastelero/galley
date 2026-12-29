@@ -40,8 +40,10 @@ export async function startFakeConfluence() {
   const trash = new Map<string, FakePage>();
   /**
    * Who the token belongs to, whether a file has another id on every page and titles are unique, as in Confluence, and how many items a list holds before it goes on in the next one. */
-  const settings = { accountId: "me-1", personalSpace: "7", listSize: 250, ownFiles: false, uniqueTitles: false };
+  const settings = { accountId: "me-1", personalSpace: "7", listSize: 250, ownFiles: false, uniqueTitles: false, retryAfter: "" };
   const names = new Map([["me-1", "Sam Reyes"]]);
+  /** Which of them are apps. */
+  const apps = new Set<string>();
   const filesOf = (id: string) => (attachments.get(id) ?? []).map((title) => ({ id: `att-${title}`, title, fileId: settings.ownFiles ? `file-${id}-${title}` : `file-${title}` }));
   /** Confluence shows nothing for a file of another page, and refuses a second page with the same title. */
   const refusal = (id: string, input: { title: string; body: { value: string } }, spaceId: string): string | null => {
@@ -88,7 +90,7 @@ export async function startFakeConfluence() {
     const hook = hooks.findIndex(({ method, path: pattern }) => method === request.method && pattern.test(path));
     if (hook !== -1) hooks.splice(hook, 1)[0]?.change();
     const send = (status: number, body: unknown): void => {
-      response.writeHead(status, { "content-type": "application/json" });
+      response.writeHead(status, { "content-type": "application/json", ...(status === 429 && settings.retryAfter ? { "retry-after": settings.retryAfter } : {}) });
       response.end(JSON.stringify(body));
     };
     const query = new URL(request.url ?? "", "http://localhost").searchParams;
@@ -107,7 +109,7 @@ export async function startFakeConfluence() {
     if (path === "/wiki/rest/api/user/current") return send(200, { type: "known", accountId: settings.accountId, displayName: "Sam Reyes", personalSpace: { key: settings.personalSpace } });
     if (path === "/wiki/rest/api/user") {
       const accountId = query.get("accountId") ?? "";
-      return names.has(accountId) ? send(200, { type: "known", accountId, displayName: names.get(accountId) }) : send(404, {});
+      return names.has(accountId) ? send(200, { type: "known", accountId, accountType: apps.has(accountId) ? "app" : "atlassian", displayName: names.get(accountId) }) : send(404, {});
     }
     if (request.method === "POST" && path === "/wiki/api/v2/pages") {
       const input = JSON.parse(raw) as { title: string; spaceId: string; parentId?: string; body: { value: string } };
@@ -196,6 +198,7 @@ export async function startFakeConfluence() {
     trash,
     settings,
     names,
+    apps,
     homes,
     failures,
     hooks,

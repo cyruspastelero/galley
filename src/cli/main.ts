@@ -44,6 +44,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley list [folder]        List the docs, and which of them are Confluence pages
   galley survey [folder]      List what needs work before a cleanup: draw.io diagrams left, parts only Confluence has,
                               empty, double, deep, long and old pages, broken links, and names. Changes nothing
+                              --authors also asks Confluence who else is listed on each page. "galley replace" takes
+                              such a name off
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Show the connected sites, and connect one more (the token goes in the macOS Keychain)
@@ -173,6 +175,7 @@ async function main(): Promise<void> {
       against: { type: "string" },
       icons: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
+      authors: { type: "boolean", default: false },
       anyway: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
@@ -210,7 +213,7 @@ async function main(): Promise<void> {
     case "list":
       return list(rest[0] ?? ".", values.json);
     case "survey":
-      return surveyCommand(rest[0] ?? ".", values.json);
+      return surveyCommand(rest[0] ?? ".", values.json, values.authors);
     case "import":
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], site: values.site, isJson: values.json });

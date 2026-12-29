@@ -3,17 +3,19 @@ import { posix, resolve } from "node:path";
 import { type PageFacts, pageFacts } from "../core/page-facts.js";
 import { DocStore, StoreError } from "../server/store.js";
 import type { AdfNode } from "./adf.js";
+import { type Authors, pageKey, readAuthors } from "./authors.js";
 import { isDrawioName } from "./drawio.js";
 import { type PageLink, PageLinks } from "./links.js";
 import { folderOf } from "./mirror-docs.js";
 import { isWithin, mirrorAbove, type MirrorRecord } from "./mirrors.js";
+import type { Waiting } from "./pace.js";
 import { listAccounts } from "./settings.js";
 
 /** From where on a page counts as long, deep or old. Printed with the survey, so nobody has to guess. */
 export const LIMITS = { longWords: 3000, deepLevels: 4, oldDays: 365 };
 
 /** In the order to look at them. */
-export const NEEDS = ["draw.io", "kept-parts", "empty", "stub", "same-title", "same-text", "deep", "alone-at-top", "long", "old", "broken-links", "names", "unreadable"] as const;
+export const NEEDS = ["draw.io", "kept-parts", "empty", "stub", "same-title", "same-text", "deep", "alone-at-top", "long", "old", "broken-links", "names", "authors", "unreadable"] as const;
 export type Need = (typeof NEEDS)[number];
 
 export interface SurveyPage {
@@ -41,6 +43,8 @@ export interface SurveyPage {
   newestDate: string | null;
   /** Mentioned people and email addresses, without the connected person. */
   people: string[];
+  /** Everybody else Confluence lists on the page. Missing when nobody asked, without a page, and when it could not be read. */
+  authors?: string[];
   needs: Need[];
 }
 export interface Survey {
@@ -56,6 +60,15 @@ export interface Survey {
   singles: { folder: string; isPage: boolean; only: string }[];
   /** Folders in Confluence with nothing in them, by title. */
   emptyFolders: string[];
+  /** Only when Confluence was asked who is listed on the pages. */
+  authors?: SurveyAuthors;
+}
+export interface SurveyAuthors {
+  /** How many pages Galley asked about. */
+  asked: number;
+  /** Everybody but the connected person, those on the most pages first. */
+  people: { name: string; isApp: boolean; pages: number }[];
+  unread: { path: string; reason: string }[];
 }
 interface Source {
   path: string;
@@ -64,8 +77,8 @@ interface Source {
   link: PageLink | undefined;
 }
 
-/** Facts about every page, from what is on this computer. In a folder with a synced space, it looks at that space. */
-export async function survey(folder: string, now = new Date()): Promise<Survey> {
+/** Facts about every page, from what is on this computer. Only with `waiting` it asks Confluence who is listed on each. In a folder with a synced space, it looks at that space. */
+export async function survey(folder: string, now = new Date(), waiting?: Waiting): Promise<Survey> {
   const opened = await DocStore.open(folder);
   const mirror = await mirrorAbove(opened.root);
   const store = mirror && isWithin(mirror.folder, opened.root) ? await DocStore.open(mirror.folder) : opened;
@@ -90,8 +103,10 @@ export async function survey(folder: string, now = new Date()): Promise<Survey> 
     tree,
     oldest: new Date(now.getTime() - LIMITS.oldDays * 86_400_000).toISOString().slice(0, 10),
   };
+  const linked = sources.flatMap(({ path, link }) => (link ? [{ path, link }] : []));
+  const listed = waiting ? await readAuthors(linked.map(({ link }) => link), waiting) : null;
   const pages: SurveyPage[] = [];
-  for (const source of sources) pages.push(await describe(source, facts.get(source.path)!, context));
+  for (const source of sources) pages.push(await describe(source, facts.get(source.path)!, context, listed));
   const rank = ({ needs }: SurveyPage): string => needs.map((need) => String.fromCharCode(65 + NEEDS.indexOf(need))).join("") || "~";
   pages.sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
   const nodes = record?.nodes ?? [];
@@ -105,6 +120,23 @@ export async function survey(folder: string, now = new Date()): Promise<Survey> 
     sameText,
     singles: [...tree.children].filter(([place, inside]) => place !== "" && inside.size === 1).map(([place, inside]) => ({ folder: place, isPage: tree.pages.has(place), only: tree.pages.get([...inside][0]!) ?? [...inside][0]! })),
     emptyFolders: nodes.filter(({ kind, id }) => kind === "folder" && !parents.has(id)).map(({ title }) => title),
+    ...(listed ? { authors: summarize(linked, listed) } : {}),
+  };
+}
+
+function summarize(linked: { path: string; link: PageLink }[], listed: ReadonlyMap<string, Authors>): SurveyAuthors {
+  const people = new Map<string, SurveyAuthors["people"][number]>();
+  for (const authors of listed.values()) {
+    if ("reason" in authors) continue;
+    for (const { accountId, name, isApp } of authors.people) people.set(accountId, { name, isApp, pages: (people.get(accountId)?.pages ?? 0) + 1 });
+  }
+  return {
+    asked: listed.size,
+    people: [...people.values()].sort((a, b) => b.pages - a.pages || a.name.localeCompare(b.name)),
+    unread: linked.flatMap(({ path, link }) => {
+      const authors = listed.get(pageKey(link))!;
+      return "reason" in authors ? [{ path, reason: authors.reason }] : [];
+    }),
   };
 }
 
@@ -159,7 +191,7 @@ interface Context {
   oldest: string;
 }
 
-async function describe({ path, title, markdown, link }: Source, facts: PageFacts, context: Context): Promise<SurveyPage> {
+async function describe({ path, title, markdown, link }: Source, facts: PageFacts, context: Context, listed: ReadonlyMap<string, Authors> | null): Promise<SurveyPage> {
   const { store, tree, isSame, oldest } = context;
   const place = folderOf(path);
   const isHome = path === context.home;
@@ -179,6 +211,8 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
   const isAtTop = !isHome && (above === "" || (context.home !== null && above === folderOf(context.home)));
   const siblings = tree.children.get(above);
   const isAlone = isAtTop && children === 0 && [...(siblings ?? [])].some((other) => other !== place && tree.children.has(other));
+  const answer = link && listed?.get(pageKey(link));
+  const authors = answer && "people" in answer ? answer.people.map(({ name }) => name) : null;
   const found: Record<Need, boolean> = {
     "draw.io": drawio > 0,
     "kept-parts": kept.length > 0,
@@ -192,6 +226,7 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
     old: last !== null && last < oldest,
     "broken-links": brokenLinks.length > 0,
     names: people.length > 0,
+    authors: authors !== null && authors.length > 0,
     unreadable: markdown === null || facts.content === "unknown",
   };
   return {
@@ -212,6 +247,7 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
     changedAt,
     newestDate: facts.newestDate,
     people,
+    ...(authors ? { authors } : {}),
     needs: NEEDS.filter((need) => found[need]),
   };
 }
