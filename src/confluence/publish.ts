@@ -10,6 +10,7 @@ import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "
 import { assertMaySend, type MirrorRecord } from "./mirrors.js";
 import { findParent, type PageLink, type PageLinks } from "./links.js";
 import { type Originals, summarizeLosses } from "./originals.js";
+import { replacesPage } from "./strays.js";
 import { type Draft, draftPage, type Finished } from "./page-body.js";
 import { adfToMarkdown } from "./to-markdown.js";
 
@@ -174,7 +175,8 @@ export class Publisher {
     if (!draft.isFormatted) {
       throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
     }
-    if (linked) this.assertAgreed(linked, all[request.path], draft.losses, request.overwrite);
+    const guess = linked && all[request.path]?.isGuess ? [replacesPage(linked.title)] : [];
+    if (linked) this.assertAgreed(linked, all[request.path], [...guess, ...draft.losses], request.overwrite);
     const existing = linked ?? (await this.findUnlinked(request, doc, all));
     if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
     // On a page that never had them, nothing is lost. The reader should still know that they are missing.

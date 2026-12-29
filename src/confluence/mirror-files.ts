@@ -1,14 +1,15 @@
-import { lstat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { basename, extname, join, posix } from "node:path";
 import { withoutKept } from "../core/kept.js";
 import { hashText } from "../core/parse.js";
 import { relink } from "../core/relink.js";
 import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, StoreError } from "../server/store.js";
-import { fileName } from "./import.js";
+import { fileName } from "./file-name.js";
 import { type Links, type PageLink, PageLinks } from "./links.js";
 import { folderOf } from "./mirror-docs.js";
 import { DEFAULT_FOLDER, isWithin, type MirrorRecord, Mirrors } from "./mirrors.js";
+import { findStrays, keepStrays } from "./strays.js";
 import { moveDoc, moveDocs, plannedMoves } from "./move-doc.js";
 
 /** For copies that must not become a page, or replace one. They are never tied to the page they came from. */
@@ -54,7 +55,7 @@ export async function moveByHand(store: DocStore, links: PageLinks, from: string
   }
   const doc = await moveDoc(store, links, from, to);
   for (const path of entering) {
-    await links.remove(path);
+    await links.add(path);
     await bringPictures(store, path, (await mirrorOf(path))!);
   }
   return entering.length ? store.read(doc.path) : doc;
@@ -115,18 +116,28 @@ export async function copyFromMirror(store: DocStore, links: PageLinks, record: 
 
 /** `confluence`, or the next name that is free. A folder with nothing in it but pages of this space is used as it is. */
 export async function chooseFolder(store: DocStore, links: PageLinks, space: Pick<MirrorRecord, "site" | "spaceId">): Promise<string> {
-  const [docs, all] = [(await store.list()).map(({ path }) => path), await links.all()];
+  const [docs, all, entries] = [(await store.list()).map(({ path }) => path), await links.all(), await readdir(store.root, { withFileTypes: true })];
   const isOwn = (path: string): boolean => all[path]?.site === space.site && all[path].spaceId === space.spaceId;
   for (let count = 1; ; count += 1) {
     const folder = count === 1 ? DEFAULT_FOLDER : `${DEFAULT_FOLDER}-${count}`;
-    const found = await lstat(join(store.root, folder)).catch(() => null);
+    // "Confluence" is the same folder on many disks, but its path is not the one that would be remembered.
+    const found = entries.find(({ name }) => foldCase(name) === folder);
     const isFree = docs.every((path) => foldCase(path) !== `${folder}.md` && (!foldCase(path).startsWith(`${folder}/`) || (path.startsWith(`${folder}/`) && isOwn(path))));
-    if (isFree && (!found || found.isDirectory())) return folder;
+    if (isFree && (!found || (found.isDirectory() && found.name === folder))) return folder;
   }
+}
+
+/** Docs that were moved without Galley keep their pages, when that is certain. */
+async function keepSure(store: DocStore, links: PageLinks): Promise<void> {
+  const [docs, all] = [await store.listHashed(), await links.all()];
+  const present = new Set(docs.map(({ path }) => path));
+  const missing = Object.entries(all).filter(([path]) => !present.has(path)).map(([path, link]) => ({ path, link, title: undefined }));
+  await keepStrays(links, (await findStrays(store, links, docs.filter(({ path }) => !all[path]), missing)).strays);
 }
 
 /** Docs that are pages of the space already move into the mirror, with their edits. So there is never a second copy. */
 export async function adoptLinked(store: DocStore, links: PageLinks, { folder, site, spaceId }: MirrorRecord): Promise<void> {
+  await keepSure(store, links);
   const present = new Map((await store.list()).map(({ path }) => [path, path.startsWith(`${folder}/`)]));
   const own = Object.entries(await links.all()).filter(([, link]) => link.site === site && link.spaceId === spaceId);
   // Docs in the mirror come first, so another doc with the same page becomes the plain one.

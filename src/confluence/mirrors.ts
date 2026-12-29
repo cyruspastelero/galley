@@ -123,7 +123,7 @@ export class Mirrors {
     return Object.hasOwn(all, root) ? (all[root] ?? null) : null;
   }
 
-  /** `update` gets the record as it is now, and may return it unchanged. */
+  /** `update` gets the record as it is now, and may return it unchanged. Null removes it. */
   async change(root: string, update: (record: MirrorRecord | null) => MirrorRecord | null): Promise<MirrorRecord | null> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
     await this.acquire();
@@ -131,9 +131,9 @@ export class Mirrors {
       const all = await this.all();
       const before = Object.hasOwn(all, root) ? (all[root] ?? null) : null;
       const after = update(before);
-      if (after === null || after === before) return after;
+      if (after === before) return after;
       const temporary = join(this.folder, `.mirrors-${randomUUID()}.tmp`);
-      await writeFile(temporary, `${JSON.stringify({ ...all, [root]: after })}\n`, { mode: 0o600 });
+      await writeFile(temporary, `${JSON.stringify(Object.fromEntries([...Object.entries(all).filter(([key]) => key !== root), ...(after ? [[root, after]] : [])]))}\n`, { mode: 0o600 });
       await rename(temporary, this.file);
       return after;
     } finally {
@@ -153,7 +153,8 @@ export class Mirrors {
     try {
       for (;;) {
         const record = await this.change(root, (current) => (current && !isRunning(current) ? { ...current, running: claim } : current));
-        if (record?.running?.id === claim.id) return () => this.release(root, claim.id);
+        if (!record) throw new PublishError("no-mirror", "This folder has no copy of your Confluence space yet.");
+        if (record.running?.id === claim.id) return () => this.release(root, claim.id);
         if (Date.now() >= until) break;
         await sleep(CLAIM_WAIT_MS);
       }
@@ -186,6 +187,11 @@ export class Mirrors {
   }
 }
 
+/** One that crashed before anything was copied has no say yet. Starting or syncing goes on with it. */
+export function isStarted(record: MirrorRecord): boolean {
+  return record.isReady || isRunning(record);
+}
+
 function toFound(root: string, record: MirrorRecord): FoundMirror {
   return { root, folder: join(root, record.folder), record };
 }
@@ -195,14 +201,14 @@ export async function mirrorAbove(file: string): Promise<FoundMirror | null> {
   const all = await new Mirrors().all();
   for (let folder = file; ; folder = dirname(folder)) {
     const record = Object.hasOwn(all, folder) ? all[folder] : undefined;
-    if (record) return toFound(folder, record);
+    if (record && isStarted(record)) return toFound(folder, record);
     if (folder === dirname(folder)) return null;
   }
 }
 
 /** Mirrors in folders inside this one. */
 export async function mirrorsBelow(folder: string): Promise<FoundMirror[]> {
-  return Object.entries(await new Mirrors().all()).flatMap(([root, record]) => (isWithin(root, folder) ? [toFound(root, record)] : []));
+  return Object.entries(await new Mirrors().all()).flatMap(([root, record]) => (isWithin(root, folder) && isStarted(record) ? [toFound(root, record)] : []));
 }
 
 /** Where a file is, both by its name and by where it leads when it is a link. */
