@@ -66,12 +66,14 @@ export function Words({ label, words, change, hint, isOneLine }: WordsProps) {
 
 interface BoxPanelProps extends PanelProps {
   box: string;
+  /** The doc's. Its folder may have icons of its own. */
+  path: string;
   connect: () => void;
 }
 
-export function BoxPanel({ flow, apply, box, connect }: BoxPanelProps) {
+export function BoxPanel({ flow, apply, box, path, connect }: BoxPanelProps) {
   const [isPicking, setPicking] = useState(false);
-  const icons = useIcons();
+  const icons = useIcons(path);
   const look = lookOf(flow, box);
   if (!look) return null;
   return (

@@ -57,6 +57,9 @@ Markdown on the left, the finished page on the right. Your changes save to the s
 
 ![The Markdown source of a plan next to the rendered page](docs/images/edit.png)
 
+Point at a diagram and choose **Edit diagram** to change it by clicking: words, shapes, icons, arrows and highlights.
+Galley writes the Mermaid text for you, and leaves the rest of it as it was.
+
 ### Publish as yourself
 
 Pick a space and a parent page once. Galley uploads the diagrams and pictures, and remembers which page belongs to which

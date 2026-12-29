@@ -21,13 +21,15 @@ import "./diagram.css";
 
 interface DiagramEditorProps {
   proof: Proof;
+  /** The doc's. */
+  path: string;
   opened: Target;
   close: () => void;
 }
 
 const isBlank = (text: string) => !text.replace(/^[ \t]*%%.*$/gm, "").trim();
 
-export default function DiagramEditor({ proof, opened, close }: DiagramEditorProps) {
+export default function DiagramEditor({ proof, path, opened, close }: DiagramEditorProps) {
   const [target, setTarget] = useState(opened);
   const history = useHistory(opened.code);
   const { text } = history;
@@ -40,7 +42,7 @@ export default function DiagramEditor({ proof, opened, close }: DiagramEditorPro
   const area = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const focusWords = useRef(false);
-  const drawing = useDrawing(text);
+  const drawing = useDrawing(text, path);
   const markdown = textOf(useSyncExternalStore(proof.subscribe, proof.snapshot));
   const place = useMemo(() => locate(markdown, target), [markdown, target]);
   const read = useMemo(() => (isFlowchart(text) ? readFlow(text) : null), [text]);
@@ -132,7 +134,7 @@ export default function DiagramEditor({ proof, opened, close }: DiagramEditorPro
     setBusy(true);
     setRefusal("");
     try {
-      const problem = await diagramSvg(text).then(() => null, (error: unknown) => problemIn(text, error));
+      const problem = await diagramSvg(text, path).then(() => null, (error: unknown) => problemIn(text, error));
       if (problem) return setRefusal(`Not saved. Line ${problem.line}: ${problem.message}`);
       const { state } = await saveDiagram(proof, target, text);
       if (state === "saved" || state === "pending") close();
@@ -202,7 +204,7 @@ export default function DiagramEditor({ proof, opened, close }: DiagramEditorPro
             )}
             {!isText && !isEmpty && flow && from === null && (
               <>
-                {current?.kind === "box" && <BoxPanel key={current.id} flow={flow} apply={apply} box={current.id} connect={() => (setFrom(current.id), area.current?.focus())} />}
+                {current?.kind === "box" && <BoxPanel key={current.id} flow={flow} apply={apply} box={current.id} path={path} connect={() => (setFrom(current.id), area.current?.focus())} />}
                 {current?.kind === "arrow" && <ArrowPanel key={current.id} flow={flow} apply={apply} arrow={current.id} />}
                 {current?.kind === "group" && <GroupPanel flow={flow} apply={apply} group={current.id} />}
                 {!current && <DiagramPanel flow={flow} apply={apply} />}

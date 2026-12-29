@@ -5,19 +5,19 @@ import { api } from "../api";
 import { findIcons, iconMarkup } from "./names";
 
 /** Our icons, and the ones the reader keeps beside the docs. */
-export function useIcons(): IconSet {
+export function useIcons(path: string): IconSet {
   const [icons, setIcons] = useState(builtInIcons);
   useEffect(() => {
     let isOpen = true;
     void (async () => {
-      const { icons: files } = await api.icons();
+      const { icons: files } = await api.icons(path);
       const { withOwnIcons } = await import("../../../src/sketch/own-icons");
       if (isOpen && files.length) setIcons(withOwnIcons(files).icons);
     })().catch((error: unknown) => console.warn("Could not load your own icons, so only the built-in ones are listed.", error));
     return () => {
       isOpen = false;
     };
-  }, []);
+  }, [path]);
   return icons;
 }
 

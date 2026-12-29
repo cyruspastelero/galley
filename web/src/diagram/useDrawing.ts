@@ -23,14 +23,14 @@ export async function problemIn(text: string, error: unknown): Promise<Problem> 
 const PAUSE = 120;
 
 /** Draws the text a moment after it changes. The last good drawing stays while the text has a problem. */
-export function useDrawing(text: string) {
+export function useDrawing(text: string, path: string) {
   const [drawing, setDrawing] = useState<{ text?: string; picture?: Picture; problem?: Problem }>({});
   useEffect(() => {
     let isCurrent = true;
     const timer = setTimeout(
       async () => {
         try {
-          const picture = measure(await diagramSvg(text));
+          const picture = measure(await diagramSvg(text, path));
           if (isCurrent) setDrawing({ text, picture });
         } catch (error) {
           const problem = await problemIn(text, error);
@@ -43,6 +43,6 @@ export function useDrawing(text: string) {
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [text]);
+  }, [text, path]);
   return { ...drawing, isCurrent: drawing.text === text };
 }

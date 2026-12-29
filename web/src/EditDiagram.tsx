@@ -37,7 +37,7 @@ export function useDiagramEditor(doc: Doc, proof: Proof) {
   }, [editing]);
   const dialog = editing && (
     <Suspense>
-      <DiagramEditor proof={proof} opened={editing.target} close={() => edit(undefined)} />
+      <DiagramEditor proof={proof} path={doc.path} opened={editing.target} close={() => edit(undefined)} />
     </Suspense>
   );
   return { open, dialog };
