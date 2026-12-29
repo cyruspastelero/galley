@@ -49,7 +49,8 @@ export function usePage(doc?: Doc) {
   return {
     path,
     info: info?.path === path ? info : undefined,
-    ready: !!info && info.path === path && info.hash === doc?.hash && info.attempt === attempt && !error,
+    ready: !!info && info.path === path && info.hash === doc?.hash && !error,
+    refreshing: info?.attempt !== attempt,
     error,
     reload: () => setAttempt((count) => count + 1),
   };

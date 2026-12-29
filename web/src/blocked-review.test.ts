@@ -61,6 +61,8 @@ test("a blocked change opens the right document and its comparison without sendi
   await blocked();
   expect(text()).not.toMatch(/Make \d/);
   button("Check again");
+  button("Done");
+  expect(text()).not.toContain("Cancel");
   button("Review changes for Week 52").click();
   await waitFor(() => expect(document.querySelector(".page-comparison")).toBeTruthy());
   expect(location.hash).toBe(link(path));

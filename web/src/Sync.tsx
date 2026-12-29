@@ -283,11 +283,6 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect, ope
       )}
       {progress && (current ? <Progress value={current} /> : <p role="status">{progress}</p>)}
       {error && <p role="alert">{error.text}</p>}
-      {sites.several && plan && !result && ready.length > 0 && (
-        <p className="on-site">
-          These changes go to <span translate="no">{plan.site}</span> only.
-        </p>
-      )}
     </>
   );
   return (
@@ -298,6 +293,11 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect, ope
       close={dismiss}
     >
       <div className="location-content">{content}</div>
+      {sites.several && plan && !result && ready.length > 0 && (
+        <p className="on-site">
+          These changes go to <span translate="no">{plan.site}</span> only.
+        </p>
+      )}
       <div className="actions">
         {isMissingSite(error?.code) && <button onClick={() => connect(error?.code === "wrong-site", folder)}>Connect</button>}
         {((error && !spaces) || result?.failed || blocked.length > 0) && (

@@ -26,7 +26,7 @@ export function useOutput(
     if (!pending) return;
     if (route(location.hash) !== pending.path) return reviewPage(undefined);
     if (path !== pending.path) return;
-    if (!page.ready && !page.error && !loadError) return;
+    if ((!page.ready || page.refreshing) && !page.error && !loadError) return;
     reviewPage(undefined);
     const source = page.info?.source ?? undefined;
     const url = source?.url ?? page.info?.page?.url;
@@ -35,7 +35,7 @@ export function useOutput(
       return notify(page.error || loadError || "The document or page changed. Check again before reviewing.");
     }
     openPanel(source, pending);
-  }, [pending, path, page.info, page.ready, page.error, loadError, canReview, dirty]);
+  }, [pending, path, page.info, page.ready, page.refreshing, page.error, loadError, canReview, dirty]);
 
   function notify(text: string) {
     clearTimeout(timer.current);

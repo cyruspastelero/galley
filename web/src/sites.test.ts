@@ -180,6 +180,6 @@ test("copying the personal space waits for the site, and says which one it copie
   await command("Review changes for Confluence");
   await waitFor(() => expect(text("dialog")).toContain("Confluence already matches this folder."));
   expect(document.querySelector('dialog select[name="site"]')).toBeNull();
-  button("Cancel").click();
+  button("Done").click();
   scene("none");
 });
