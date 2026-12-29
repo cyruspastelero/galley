@@ -4,7 +4,7 @@ import { summarize } from "../core/document.js";
 import type { Doc } from "../core/types.js";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
 import { type AdfNode, type PlacedFile, placeAssets } from "./adf.js";
-import { type ChildRef, type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
+import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import { saysTheSame } from "./compare.js";
 import type { PageLink, PageLinks } from "./links.js";
 import { PICTURE_TYPES, toPageBody } from "./publish.js";
@@ -70,6 +70,12 @@ export function parsePageLink(input: string, site: string): { pageId: string } |
   throw new ImportError("Use the address of a page or space, copied from the browser. Short links do not say which page they lead to.");
 }
 
+export async function personalSpaceLink(client: ConfluenceClient, site: string): Promise<string> {
+  const key = await client.personalSpace();
+  if (key === null) throw new ImportError("Your Confluence account has no personal space. Use the address of a page or space.");
+  return `https://${site}/wiki/spaces/${encodeURIComponent(key)}`;
+}
+
 function fileName(title: string): string {
   const name = title.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, MAX_NAME_LENGTH).replace(/^-+|-+$/g, "");
   return name || "page";
@@ -86,10 +92,10 @@ export class Importer {
 
   async run(page: string, options: ImportOptions): Promise<ImportedPage[]> {
     const target = parsePageLink(page, this.site);
-    const id = "pageId" in target ? target.pageId : await this.client.homePage(target.spaceKey);
-    const root = id === null ? null : await this.client.page(id);
-    if (!root) throw new ImportError("Confluence could not find that page, or your account cannot see it.");
-    const plan = await this.plan(root, options);
+    const roots = "pageId" in target ? [await this.client.page(target.pageId)] : await this.client.topPages(target.spaceKey);
+    const found = roots.filter((root) => root !== null);
+    if (found.length === 0) throw new ImportError("Confluence could not find that page, or your account cannot see it.");
+    const plan = await this.plan(options.children ? found : found.slice(0, 1), options);
     // Everything is read first. A page that cannot be read gets no file, so links to it must keep their web address.
     const read = new Map<string, Source | string>();
     for (const { id: pageId } of plan) read.set(pageId, await this.read(pageId));
@@ -117,12 +123,12 @@ export class Importer {
 
   private async knownPages(): Promise<[string, string][]> {
     return Object.entries(await this.links.all())
-      .filter(([, link]) => link.site === this.site)
+      .filter(([path, link]) => link.site === this.site && !path.startsWith(".galley/"))
       .map(([path, link]) => [link.pageId, path]);
   }
 
   /** Decides every path before anything is written, so links between the pages can be pointed at files. */
-  private async plan(root: ChildRef | Page, { folder, children }: ImportOptions): Promise<Planned[]> {
+  private async plan(roots: Pick<Page, "id" | "title">[], { folder, children }: ImportOptions): Promise<Planned[]> {
     const links = await this.links.all();
     const existing = new Set((await this.store.list()).map(({ path }) => path));
     const known = new Map(Object.entries(links).filter(([path, link]) => link.site === this.site && existing.has(path)).map(([path, link]) => [link.pageId, path]));
@@ -150,7 +156,7 @@ export class Importer {
         else if (child.type === "folder") await visit(child, "folders", base);
       }
     };
-    await visit(root, "pages", folder);
+    for (const root of roots) await visit(root, "pages", folder);
     return plan;
   }
 

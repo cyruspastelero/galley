@@ -5,13 +5,14 @@ import { buildCopy } from "../core/document.js";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { Access } from "./access.js";
+import { moveDoc } from "../confluence/move-doc.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, sendError, sendJson } from "./http.js";
 import { DocStore } from "./store.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));
 const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfies CopyTarget[];
 
@@ -60,14 +61,12 @@ const routes: Record<string, Handler> = {
   "POST /api/rename": async ({ store, confluence, request, response }) => {
     const body = await readJson(request);
     const [from, to] = [requireString(body, "from"), requireString(body, "to")];
-    const doc = await store.rename(from, to);
-    await confluence.updateLinks((links) => links.move(from, to));
-    sendJson(response, 200, doc);
+    sendJson(response, 200, await moveDoc(store, confluence.links, from, to));
   },
   "POST /api/trash": async ({ store, confluence, request, response }) => {
     const path = requireString(await readJson(request), "path");
     const trashedTo = await store.trash(path);
-    await confluence.updateLinks((links) => links.remove(path));
+    await confluence.updateLinks((links) => links.move(path, trashedTo));
     sendJson(response, 200, { trashedTo });
   },
   "GET /api/confluence": ({ confluence, response }) => confluence.status(response),
@@ -76,6 +75,9 @@ const routes: Record<string, Handler> = {
   "GET /api/confluence/spaces": ({ confluence, response }) => confluence.spaces(response),
   "GET /api/confluence/pages": ({ confluence, response, url }) => confluence.pages(requireQuery(url, "space"), response),
   "GET /api/confluence/page": ({ confluence, response, url }) => confluence.page(requireQuery(url, "path"), response),
+  "POST /api/confluence/import": async ({ confluence, request, response }) => confluence.import(await readJson(request), response),
+  "GET /api/confluence/push": ({ confluence, response, url }) => confluence.pushPlan(url.searchParams.get("space"), response),
+  "POST /api/confluence/push": async ({ confluence, request, response }) => confluence.push(await readJson(request, MAX_PUBLISH_BYTES), response),
   "POST /api/confluence/publish": async ({ confluence, request, response }) =>
     confluence.publish(await readJson(request, MAX_PUBLISH_BYTES), response),
 };

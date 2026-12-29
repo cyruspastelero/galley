@@ -26,6 +26,13 @@
   margin-bottom: 4px;
   color: var(--ink);
 }
+.folder-title strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .library nav {
   flex: 1;
   overflow: auto;

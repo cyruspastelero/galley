@@ -85,8 +85,26 @@ export function mockConfluence(
     }
     case "confluence/page":
       return pageInfo(url.searchParams.get("path") ?? "", files);
+    case "confluence/import":
+      if (!connected) break;
+      return { pages: [{ path: "overview.md", title: "Overview", result: "created", reason: "", lost: ["mentions"] }] };
+    case "confluence/push": {
+      if (!connected) break;
+      const step = { path: "old.md", title: "Old plan", url: urlFor("300"), detail: "", notes: [] };
+      const plan = [
+        { ...step, action: "move", path: "a.md", title: "Moved plan", detail: "Archive" },
+        { ...step, action: "delete" },
+        { ...step, action: "blocked", path: "b.md", title: "Edited plan", detail: "Someone edited this page." },
+      ];
+      if (!data.approval) return { approval: "plan-1", steps: plan };
+      return { done: data.approval === "plan-1" ? plan.slice(0, 2) : [], failed: null };
+    }
     case "confluence/publish":
       return publish(data, files, response);
+  }
+  if (action === "confluence/import" || action === "confluence/push") {
+    response.statusCode = 409;
+    return { code: "not-connected", error: "Connect to Confluence first." };
   }
   return connected ? { connected, site, personName } : { connected };
 }

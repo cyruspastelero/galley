@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   ChevronRight,
+  CloudDownload,
+  CloudUpload,
   FileText,
   Folder,
   FolderOpen,
@@ -43,6 +45,8 @@ interface Props {
   hide: () => void;
   select: () => void;
   create: () => void;
+  bring: () => void;
+  push: () => void;
   theme: () => void;
   dark: boolean;
   help: () => void;
@@ -196,6 +200,12 @@ export function Library(props: Props) {
       </label>
       <div className="row folder-title">
         <strong translate="no" title={props.state?.root}>{props.state?.name || "Library"}</strong>
+        <button aria-label="Import from Confluence" title="Import from Confluence" onClick={props.bring}>
+          <CloudDownload />
+        </button>
+        <button aria-label="Push to Confluence" title="Push to Confluence" onClick={props.push}>
+          <CloudUpload />
+        </button>
         <button aria-label="New document" title="New document" onClick={props.create}>
           <Plus />
         </button>

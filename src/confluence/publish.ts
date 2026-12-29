@@ -15,7 +15,7 @@ export interface PublishRequest {
   path: string;
   /** Needed the first time only. */
   spaceId: string | null;
-  /** Null puts the page under the nearest published parent folder, or the space's home page. */
+  /** Null puts the page under the nearest published parent folder. Empty leaves the place to Confluence. */
   parentId: string | null;
   /** The existing page this doc should become. Null finds it by the doc's own link, then by title. */
   pageId: string | null;
@@ -46,6 +46,7 @@ export class PublishError extends Error {
       | "page-exists"
       | "page-taken"
       | "busy"
+      | "plan-changed"
       | "cannot-format"
       | "wrong-site",
     message: string,
@@ -58,6 +59,7 @@ export class PublishError extends Error {
   }
 }
 
+export const NOT_A_PAGE_YET = "is not a Confluence page yet";
 export const PICTURE_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -103,6 +105,11 @@ export function toPageBody(
   return { adf: htmlToAdf(html), isFormatted, assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
 }
 
+/** Links to docs that are not pages. */
+export function countUnlinked(doc: Pick<Doc, "path" | "markdown">, isPage: (path: string) => boolean): number {
+  return toPageBody(doc, (path) => (isPage(path) ? "https://galley.invalid/" : null)).notes.filter(({ message }) => message.includes(NOT_A_PAGE_YET)).length;
+}
+
 export class Publisher {
   private readonly running = new Set<string>();
 
@@ -131,8 +138,11 @@ export class Publisher {
       throw new PublishError("changed-locally", "This doc changed after you opened it. Read the new version, then publish.");
     }
     const all = await this.links.all();
+    // A deleted file can leave a link behind, and its page may be deleted next.
+    const pages = new Map((await this.store.list()).flatMap(({ path }) => (all[path]?.site === this.site ? [[path, all[path].url] as const] : [])));
     const existing = await this.findPage(request, doc, all);
-    const { adf, isFormatted, assets, notes } = toPageBody(doc, (path) => (all[path]?.site === this.site ? all[path].url : null));
+    const { adf, isFormatted, assets, notes } = toPageBody(doc, (path) => pages.get(path) ?? null);
+    const unlinked = countUnlinked(doc, (path) => pages.has(path));
     if (!isFormatted) {
       throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
     }
@@ -142,13 +152,13 @@ export class Publisher {
     if (page === null) {
       page = await this.create(request, doc, adf, all);
       // Remembered at once, so a failure below cannot lead to a second page.
-      await this.remember(doc, page, uploads.size === 0);
+      await this.remember(doc, page, uploads.size === 0, unlinked);
     }
     // Pictures need a page to belong to, so a new page is filled in with a second write.
     if (existing !== null || uploads.size > 0) {
       const files = await this.upload(page.id, uploads, notes);
       page = await this.client.updatePage(page, { title: doc.title, body: JSON.stringify(placeAssets(adf, files)) });
-      await this.remember(doc, page, true);
+      await this.remember(doc, page, true, unlinked);
     }
     return {
       url: page.url,
@@ -255,7 +265,7 @@ export class Publisher {
     return placed;
   }
 
-  private remember(doc: Doc, page: Page, isComplete: boolean): Promise<void> {
+  private remember(doc: Doc, page: Page, isComplete: boolean, unlinked: number): Promise<void> {
     return this.links.set(doc.path, {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -263,6 +273,7 @@ export class Publisher {
       url: page.url,
       version: page.version,
       hash: isComplete ? doc.hash : "",
+      ...(unlinked ? { unlinked } : {}),
     });
   }
 }

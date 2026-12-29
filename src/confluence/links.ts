@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join, posix, relative, sep } from "node:path";
+import { dirname, join, posix, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { configFolder } from "./config-folder.js";
 
@@ -18,6 +18,12 @@ export interface PageLink {
   lost?: string[];
   /** The doc is exactly what an import wrote, so a newer import may replace it. */
   isImported?: boolean;
+  /** The page of the doc above this one when both last matched. Empty for none. A different one means the doc was moved. */
+  under?: string;
+  /** The folder Galley had open when it noted `under`. From another folder, "none" may only mean "outside this folder". */
+  seenFrom?: string;
+  /** How many links to other docs the page is missing, because those were not pages yet. */
+  unlinked?: number;
 }
 export type Links = Record<string, PageLink>;
 
@@ -43,7 +49,11 @@ export class PageLinks {
 
   /** The links of docs in this folder, by path relative to it. */
   async all(): Promise<Links> {
-    const inside = Object.entries(await this.read()).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
+    return this.inside(await this.read());
+  }
+
+  private inside(links: Links): Links {
+    const inside = Object.entries(links).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
     return Object.fromEntries(inside.filter(([path]) => !path.startsWith("../")));
   }
 
@@ -52,6 +62,7 @@ export class PageLinks {
     const own = this.key(except);
     for (const [file, link] of Object.entries(await this.read())) {
       if (file === own || link.site !== site || link.pageId !== pageId) continue;
+      if (file.split(sep).includes(".galley")) continue; // In the trash.
       if (!(await stat(file).then(() => true, () => false))) continue;
       const path = relative(this.root, file).split(sep).join("/");
       return path.startsWith("../") ? file : path;
@@ -60,7 +71,29 @@ export class PageLinks {
   }
 
   set(path: string, link: PageLink): Promise<void> {
-    return this.change((links) => ({ ...links, [this.key(path)]: link }));
+    return this.change((links) => {
+      const before = links[this.key(path)];
+      // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
+      const known = before?.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
+      const { under, seenFrom } = link.under === undefined ? known : link;
+      return { ...links, [this.key(path)]: { ...link, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }) } };
+    });
+  }
+
+  /** Notes that the page is now below this one. Empty for the top of its space. */
+  placeUnder(path: string, under: string): Promise<void> {
+    return this.change((links) => {
+      const link = links[this.key(path)];
+      return link ? { ...links, [this.key(path)]: { ...link, under, seenFrom: this.root } } : links;
+    });
+  }
+
+  /** The pages this whole folder belongs under, nearest first, when it is part of a bigger folder of docs. */
+  async above(site: string): Promise<PageLink[]> {
+    const links = await this.read();
+    const candidates = [`${this.root}.md`];
+    for (let folder = dirname(this.root); folder !== dirname(folder); folder = dirname(folder)) candidates.push(`${folder}.md`, join(folder, "index.md"));
+    return candidates.flatMap((file) => (links[file]?.site === site ? [links[file]] : []));
   }
 
   move(from: string, to: string): Promise<void> {

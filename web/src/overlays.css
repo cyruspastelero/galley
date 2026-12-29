@@ -126,6 +126,29 @@ dialog form label {
   gap: 6px;
   margin-top: 12px;
 }
+.steps h3 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.steps ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps a {
+  color: var(--link);
+}
+.steps a svg {
+  width: 12px;
+  height: 12px;
+}
+.steps small {
+  display: block;
+  color: var(--muted);
+}
 .actions {
   margin-top: 20px;
   justify-content: end;

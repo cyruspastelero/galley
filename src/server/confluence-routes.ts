@@ -1,7 +1,9 @@
 import type { ServerResponse } from "node:http";
 import { ConfluenceClient, type Person } from "../confluence/client.js";
 import { findParent, PageLinks } from "../confluence/links.js";
+import { Importer, personalSpaceLink } from "../confluence/import.js";
 import { Publisher } from "../confluence/publish.js";
+import { Pusher } from "../confluence/push.js";
 import { forgetCredentials, loadCredentials, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, sendJson } from "./http.js";
 import type { DocStore } from "./store.js";
@@ -11,6 +13,7 @@ interface Connection {
   person: Person;
   site: string;
   publisher: Publisher;
+  pusher: Pusher;
 }
 
 const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
@@ -78,6 +81,27 @@ export class ConfluenceRoutes {
     sendJson(response, 200, result);
   }
 
+  /** Copies pages here. Without a page, the connected person's own space. */
+  async import(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const { client, site } = await this.require();
+    const page = body["page"] === null ? await personalSpaceLink(client, site) : requireString(body, "page");
+    const pages = await new Importer(client, site, this.store, this.links).run(page, { folder: "", children: true });
+    sendJson(response, 200, { pages });
+  }
+
+  async pushPlan(spaceId: string | null, response: ServerResponse): Promise<void> {
+    sendJson(response, 200, await (await this.require()).pusher.plan({ spaceId: spaceId || null, canDraw: true }));
+  }
+
+  async push(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const { pusher } = await this.require();
+    const byPath = body["pictures"] ?? {};
+    if (typeof byPath !== "object") throw new HttpError(400, '"pictures" must be an object.');
+    const pictures = new Map(Object.entries(byPath).map(([path, drawn]) => [path, parsePictures(drawn)] as const));
+    const spaceId = typeof body["spaceId"] === "string" ? body["spaceId"] : "";
+    sendJson(response, 200, await pusher.apply(requireString(body, "approval"), { spaceId: spaceId || null, canDraw: true }, pictures));
+  }
+
   /** The file has already moved, so a problem with its page link must not look like a failed move. */
   async updateLinks(change: (links: PageLinks) => Promise<void>): Promise<void> {
     try {
@@ -103,12 +127,13 @@ export class ConfluenceRoutes {
   }
 
   private build(client: ConfluenceClient, person: Person, site: string): Connection {
-    return { client, person, site, publisher: new Publisher(client, person, site, this.store, this.links) };
+    const publisher = new Publisher(client, person, site, this.store, this.links);
+    return { client, person, site, publisher, pusher: new Pusher(client, site, this.store, this.links, publisher) };
   }
 
   private async require(): Promise<Connection> {
     const connection = await this.current();
-    if (!connection) throw new HttpError(409, "Connect to Confluence first.");
+    if (!connection) throw new HttpError(409, "Connect to Confluence first.", "not-connected");
     return connection;
   }
 }

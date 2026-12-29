@@ -22,8 +22,14 @@ export interface PageRef {
 export interface Page extends PageRef {
   spaceId: string;
   authorId: string;
+  parentId: string | null;
   version: number;
   url: string;
+}
+interface Owner {
+  accountId: string;
+  /** Their personal space. Empty when they have none. */
+  spaceId: string;
 }
 export interface ChildRef extends PageRef {
   /** "page", "folder", or something Galley does not read, such as "whiteboard". */
@@ -114,6 +120,11 @@ async function readFile(response: Response): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(Buffer.concat(chunks));
 }
 
+function whyNotOwn({ spaceId, authorId }: Pick<Page, "spaceId" | "authorId">, owner: Owner): string {
+  if (!owner.spaceId || spaceId !== owner.spaceId) return "Galley only deletes pages in your personal space, and this one is somewhere else.";
+  return owner.accountId && authorId === owner.accountId ? "" : "Galley only deletes pages you created, and you did not create this one.";
+}
+
 export class ConfluenceClient {
   /** `base` is replaced in tests. */
   constructor(
@@ -146,6 +157,13 @@ export class ConfluenceClient {
     const data = await this.call("GET", "/wiki/rest/api/user/current");
     if (data["type"] === "anonymous") throw new ConfluenceError(401, explain(401, ""));
     return { accountId: text(data, "accountId"), displayName: text(data, "displayName") };
+  }
+
+  /** The key of the connected person's own space. Null when they have none. */
+  async personalSpace(): Promise<string | null> {
+    const data = await this.call("GET", "/wiki/rest/api/user/current?expand=personalSpace");
+    const key = asRecord(data["personalSpace"])["key"];
+    return typeof key === "string" ? key : null;
   }
 
   async spaces(): Promise<Space[]> {
@@ -190,9 +208,54 @@ export class ConfluenceClient {
       .map((item) => ({ id: text(item, "id"), title: text(item, "title"), type: text(item, "type") }));
   }
 
-  async homePage(spaceKey: string): Promise<string | null> {
+  async space(id: string): Promise<{ name: string; homePageId: string | null }> {
+    const data = await this.call("GET", `/wiki/api/v2/spaces/${encodeURIComponent(id)}`);
+    return { name: text(data, "name"), homePageId: typeof data["homepageId"] === "string" ? data["homepageId"] : null };
+  }
+
+  /** Pages at the top of a space: usually its home page, and any that were put beside it. */
+  async topPages(spaceKey: string): Promise<PageRef[]> {
     const [space] = await this.list(`/wiki/api/v2/spaces?keys=${encodeURIComponent(spaceKey)}`);
-    return space && typeof space["homepageId"] === "string" ? space["homepageId"] : null;
+    if (!space) return [];
+    const items = await this.list(`/wiki/api/v2/spaces/${encodeURIComponent(text(space, "id"))}/pages?depth=root&status=current&limit=${PAGE_SIZE}`);
+    const pages = items.map((item) => ({ id: text(item, "id"), title: text(item, "title") }));
+    return pages.sort((a, b) => Number(b.id === space["homepageId"]) - Number(a.id === space["homepageId"]));
+  }
+
+  /** Puts the page, and the pages under it, below another page. */
+  async movePage(id: string, parentId: string): Promise<void> {
+    await this.call("PUT", `/wiki/rest/api/content/${encodeURIComponent(id)}/move/append/${encodeURIComponent(parentId)}`);
+  }
+
+  /** Galley deletes only pages the connected person created, in their own personal space. Empty when it may delete this one. */
+  async whyNotDelete(page: Pick<Page, "spaceId" | "authorId">): Promise<string> {
+    return whyNotOwn(page, await this.owner());
+  }
+
+  private async owner(): Promise<Owner> {
+    const [{ accountId }, key] = [await this.me(), await this.personalSpace()];
+    const spaces = key ? await this.list(`/wiki/api/v2/spaces?keys=${encodeURIComponent(key)}`) : [];
+    const own = spaces.find((space) => space["key"] === key);
+    return { accountId, spaceId: own ? text(own, "id") : "" };
+  }
+
+  /**
+   * The only call that deletes a page. It checks for itself, so no caller can skip the rule, and reads the page last, right
+   * before deleting it. `leaving` are pages that may still be listed under this one, but are on their way out.
+   * Confluence keeps the page in the trash of its space, where it can be restored.
+   */
+  async trashPage({ id, version }: Pick<Page, "id" | "version">, leaving: ReadonlySet<string>): Promise<void> {
+    const owner = await this.owner();
+    const staying = (await this.page(id)) ? (await this.children("pages", id)).filter((child) => !leaving.has(child.id)) : [];
+    const page = await this.page(id);
+    if (!page) return;
+    const reason =
+      whyNotOwn(page, owner) ||
+      (page.id === id && page.version === version ? "" : "Someone edited this page during the push, so it was not deleted.") ||
+      (staying.length ? `It was not deleted, because these pages are now under it: ${staying.map(({ title }) => title).join(", ")}.` : "");
+    if (reason) throw new ConfluenceError(409, reason);
+    const response = await this.request("DELETE", `/wiki/api/v2/pages/${encodeURIComponent(id)}`);
+    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
   }
 
   async createPage(spaceId: string, parentId: string | null, { title, body }: PageInput): Promise<Page> {
@@ -263,6 +326,7 @@ export class ConfluenceClient {
       title: text(data, "title"),
       spaceId: text(data, "spaceId"),
       authorId: text(data, "authorId"),
+      parentId: typeof data["parentId"] === "string" ? data["parentId"] : null,
       url: `https://${this.credentials.site}/wiki${path}`,
     };
   }

@@ -1,0 +1,74 @@
+import { posix } from "node:path";
+import { relink } from "../core/relink.js";
+import type { Doc } from "../core/types.js";
+import { type DocStore, StoreError } from "../server/store.js";
+import type { PageLinks } from "./links.js";
+
+/**
+ * Moves a doc, and the docs in the folder of the same name, which are the pages under it. Their links, and links to them,
+ * keep leading to the same place, and every doc keeps its Confluence page.
+ */
+export async function moveDoc(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
+  const paths = (await store.list()).map(({ path }) => path);
+  const moved = plannedMoves(paths, from, to);
+  if (moved.size > 1 && foldCase(from) === foldCase(to)) {
+    throw new StoreError("invalid", `"${from}" has docs under it, so Galley cannot change only the letter case of its name. Choose another name.`);
+  }
+  // Everything is checked first, ignoring letter case as Macs and Windows do, so a move never stops halfway.
+  const staying = new Set(paths.filter((path) => !moved.has(path)).map(foldCase));
+  const taken = [...moved.values()].find((path) => staying.has(foldCase(path)));
+  if (taken) throw new StoreError("exists", `"${taken}" already exists. Choose another name.`);
+  await renameAll(store, links, inSafeOrder(moved));
+  const back = new Map([...moved].map(([source, target]) => [target, source]));
+  for (const path of new Set([...moved.values(), ...paths.filter((item) => !moved.has(item))])) {
+    await updateLinks(store, links, path, back.get(path) ?? path, moved);
+  }
+  return store.read(to);
+}
+
+/** A doc can move into a folder below its own. Then the deepest docs go first, to make room for the others. */
+function inSafeOrder(moved: ReadonlyMap<string, string>): [string, string][] {
+  const goesDeeper = [...moved].some(([source, target]) => target.length > source.length);
+  return [...moved].sort(([a], [b]) => (goesDeeper ? b.length - a.length : a.length - b.length));
+}
+
+async function renameAll(store: DocStore, links: PageLinks, moves: [string, string][]): Promise<void> {
+  const done: [string, string][] = [];
+  try {
+    for (const [source, target] of moves) {
+      await store.rename(source, target);
+      done.push([source, target]);
+      await links.move(source, target);
+    }
+  } catch (error: unknown) {
+    for (const [source, target] of done.reverse()) {
+      await store.rename(target, source);
+      await links.move(target, source);
+    }
+    throw error;
+  }
+}
+
+function foldCase(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+function plannedMoves(paths: string[], from: string, to: string): Map<string, string> {
+  const [folder, target] = [from, to].map((path) => `${path.replace(/\.md$/i, "")}/`) as [string, string];
+  const isParent = posix.basename(from).toLowerCase() !== "index.md" && folder !== target;
+  const children = isParent ? paths.filter((path) => path.startsWith(folder) && path !== to) : [];
+  return new Map([[from, to], ...children.map((path) => [path, target + path.slice(folder.length)] as const)]);
+}
+
+async function updateLinks(store: DocStore, links: PageLinks, path: string, before: string, moved: ReadonlyMap<string, string>): Promise<void> {
+  const doc = await store.read(path).catch((error: unknown) => {
+    if (error instanceof StoreError) return null; // Unreadable, so there is nothing to update in it.
+    throw error;
+  });
+  const markdown = doc ? relink(doc.markdown, before, path, moved) : "";
+  if (!doc || markdown === doc.markdown) return;
+  const saved = await store.save(path, markdown, doc.hash);
+  // The page says the same as before, so the doc must not start to look edited.
+  const link = (await links.all())[path];
+  if (link?.hash === doc.hash) await links.set(path, { ...link, hash: saved.hash });
+}

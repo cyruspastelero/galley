@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Copy, Plus } from "lucide-react";
+import { CloudDownload, Copy, Plus } from "lucide-react";
 import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
 import { rememberKey } from "./access";
 import { Library } from "./Library";
 import { useOutput } from "./output";
 import { Reader } from "./Reader";
+import { ImportDialog, PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
 import { link } from "./model";
 import { useProof } from "./proof";
@@ -22,7 +23,7 @@ import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type Modal = Operation | "commands" | "help" | "drawer";
+type Modal = Operation | "import" | "push" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
 
@@ -81,6 +82,8 @@ function useDesk() {
     toggleLibrary: () => (mobile ? show("drawer") : hide(!hidden)),
     close: () => show(undefined),
     create: () => show("new"),
+    bring: () => show("import"),
+    push: () => show("push"),
     help: () => show("help"),
     commands: () => show("commands"),
   };
@@ -104,6 +107,8 @@ function paletteActions(desk: Desk) {
   } = desk;
   const actions: Action[] = [
     { label: "New document", run: create },
+    { label: "Import from Confluence", run: desk.bring },
+    { label: "Push all changes to Confluence", run: desk.push },
     { label: "Keyboard shortcuts", run: help },
     { label: theme.dark ? "Use light mode" : "Use dark mode", run: theme.toggle },
   ];
@@ -194,6 +199,10 @@ function Surface({ desk }: { desk: Desk }) {
             <Plus />
             New document
           </button>
+          <button onClick={desk.bring}>
+            <CloudDownload />
+            Import from Confluence
+          </button>
         </section>
       ) : (
         !loadError && !offline && <p className="empty">Opening library…</p>
@@ -273,6 +282,22 @@ function Header({ desk }: { desk: Desk }) {
   );
 }
 
+function SyncDialog({ desk, modal }: { desk: Desk; modal: "import" | "push" }) {
+  const Panel = modal === "import" ? ImportDialog : PushDialog;
+  return (
+    <Panel
+      close={() => {
+        desk.close();
+        desk.page.reload();
+      }}
+      connect={() => {
+        desk.close();
+        desk.publish();
+      }}
+    />
+  );
+}
+
 function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
   const { workspace, modal, close } = desk;
   const { docs, path, state } = workspace;
@@ -295,6 +320,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
           }}
         />
       )}
+      {(modal === "import" || modal === "push") && <SyncDialog desk={desk} modal={modal} />}
       {state && (modal === "new" || modal === "rename" || modal === "trash") && (
         <FileDialog
           mode={modal}
@@ -326,6 +352,8 @@ function App() {
       theme={theme.toggle}
       dark={theme.dark}
       create={create}
+      bring={desk.bring}
+      push={desk.push}
       help={help}
     />
   );

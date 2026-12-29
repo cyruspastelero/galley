@@ -7,6 +7,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     env: { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "galley-config-")) },
+    setupFiles: ["test/own-config-folder.ts"],
     // Atlassian's schema and jsdom are slow to load on a busy machine.
     testTimeout: 30_000,
     maxWorkers: 3,

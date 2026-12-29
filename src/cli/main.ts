@@ -10,7 +10,7 @@ import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
-import { connect, importPages, list, move, publish } from "./confluence.js";
+import { connect, importPages, list, move, publish, push } from "./confluence.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
@@ -29,18 +29,21 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
   galley check <file.md>...   List what will not survive a paste. Exits 1 on warnings
   galley list [folder]        List the docs, and which of them are Confluence pages
-  galley move <from> <to>     Move or rename a doc and keep its Confluence page
+  galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Connect your Confluence account (the token goes in the macOS Keychain)
   galley publish <file.md>    Create or update the Confluence page, as you
                               --space KEY  --parent <page id>  --page <page link>  --overwrite <approval>
-  galley import <page link>   Save a Confluence page and the pages under it as docs
-                              --into <folder>  --no-children
+  galley import <link>        Copy a Confluence page and the pages under it, or a whole space, as docs
+                              --mine (your personal space)  --into <folder>  --no-children
+  galley push [folder]        Show what would change in Confluence: new, moved, edited and deleted docs
+                              --apply <approval> makes exactly those changes  --space KEY for new docs
+                              Deletes only pages you created in your personal space
   galley guide                Print the writing guide for an agent
 
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, list, move, publish and import
+  --json            Print one JSON object. Works with new, check, list, move, publish, import and push
   --version, --help
 `;
 
@@ -129,6 +132,8 @@ async function main(): Promise<void> {
       parent: { type: "string" },
       page: { type: "string" },
       overwrite: { type: "string" },
+      mine: { type: "boolean", default: false },
+      apply: { type: "string" },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -159,8 +164,10 @@ async function main(): Promise<void> {
     case "list":
       return list(rest[0] ?? ".", values.json);
     case "import":
-      if (rest[0] === undefined) throw new UsageError('"galley import" needs the address of a Confluence page or space.');
-      return importPages(rest[0], { into: values.into, children: !values["no-children"], isJson: values.json });
+      if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
+      return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], isJson: values.json });
+    case "push":
+      return push(rest[0] ?? ".", { space: values.space, apply: values.apply, isJson: values.json });
     case "copy":
       return copy(needFile(), values.to);
     case "connect":

@@ -3,9 +3,11 @@ import { relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { ConfluenceClient, type Person } from "../confluence/client.js";
-import { ImportError, type ImportedPage, Importer, parsePageLink } from "../confluence/import.js";
+import { ImportError, type ImportedPage, Importer, parsePageLink, personalSpaceLink } from "../confluence/import.js";
 import { PageLinks } from "../confluence/links.js";
+import { moveDoc } from "../confluence/move-doc.js";
 import { Publisher } from "../confluence/publish.js";
+import { type PushAction, Pusher, type PushStep } from "../confluence/push.js";
 import { loadCredentials, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { DocStore } from "../server/store.js";
 import { count, locate } from "./locate.js";
@@ -94,12 +96,13 @@ interface ImportFlags {
   isJson: boolean;
 }
 
-export async function importPages(page: string, { into, children, isJson }: ImportFlags): Promise<void> {
+/** Null brings in the connected person's own space. */
+export async function importPages(page: string | null, { into, children, isJson }: ImportFlags): Promise<void> {
   const { client, site } = await openSession();
   await mkdir(into, { recursive: true });
   const store = await DocStore.open(into);
   const importer = new Importer(client, site, store, new PageLinks(store.root));
-  const pages = await importer.run(page, { folder: "", children, onPage: isJson ? undefined : printPage });
+  const pages = await importer.run(page ?? (await personalSpaceLink(client, site)), { folder: "", children, onPage: isJson ? undefined : printPage });
   if (isJson) return printJson({ folder: store.root, pages });
   const partial = pages.filter(({ lost }) => lost.length > 0).length;
   print(`${count(pages.length, "page", "pages")} in ${store.root}.`);
@@ -110,13 +113,53 @@ function printPage({ result, path, reason, lost }: ImportedPage): void {
   print(`${result.padEnd(9)} ${path}${reason ? `: ${reason}` : ""}${lost.length ? ` (not included: ${lost.join(", ")})` : ""}`);
 }
 
+interface PushFlags {
+  space: string | undefined;
+  apply: string | undefined;
+  isJson: boolean;
+}
+
+const VERBS: Record<PushAction, string> = { create: "create", move: "move", update: "update", delete: "delete", blocked: "BLOCKED" };
+
+/** Without `apply` it only shows what would change. */
+export async function push(folder: string, flags: PushFlags): Promise<void> {
+  const { client, person, site } = await openSession();
+  const store = await DocStore.open(folder);
+  const links = new PageLinks(store.root);
+  const pusher = new Pusher(client, site, store, links, new Publisher(client, person, site, store, links));
+  const options = { spaceId: flags.space === undefined ? null : await findSpace(client, flags.space), canDraw: false };
+  if (flags.apply !== undefined) {
+    const result = await pusher.apply(flags.apply, options);
+    if (result.failed) process.exitCode = 1;
+    if (flags.isJson) return printJson(result);
+    for (const step of result.done) printStep(step);
+    if (result.failed) print(`Stopped at "${result.failed.title}": ${result.failed.reason} Nothing after it was changed.`);
+    return print(`${count(result.done.length, "change", "changes")} made in Confluence.`);
+  }
+  const plan = await pusher.plan(options);
+  if (flags.isJson) return printJson(plan);
+  if (plan.steps.length === 0) return print("Confluence already matches this folder.");
+  for (const step of plan.steps) printStep(step);
+  if (plan.steps.every(({ action }) => action === "blocked")) return;
+  print(`\nNothing has changed yet. Deleted pages go to Confluence's trash.\nTo make these changes: galley push ${quote(folder)}${flags.space === undefined ? "" : ` --space ${quote(flags.space)}`} --apply ${plan.approval}`);
+}
+
+/** So the printed command can be pasted, whatever the folder is called. */
+function quote(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+function printStep({ action, path, title, detail, notes }: PushStep): void {
+  print(`${VERBS[action].padEnd(8)} ${title}  (${path})${detail ? `${action === "blocked" ? ": " : ", under "}${detail}` : ""}`);
+  for (const note of notes) print(`         ${note}`);
+}
+
 /** Keeps the Confluence page, which a plain file move would lose. */
 export async function move(from: string, to: string, isJson: boolean): Promise<void> {
   const source = locate(from, process.cwd());
   const store = await DocStore.open(source.root);
   const target = relative(source.root, resolve(to)).split(sep).join("/");
-  const doc = await store.rename(source.path, target);
-  await new PageLinks(store.root).move(source.path, doc.path);
+  const doc = await moveDoc(store, new PageLinks(store.root), source.path, target);
   if (isJson) return printJson({ from: source.path, path: doc.path });
   print(`Moved ${source.path} to ${doc.path}.`);
 }

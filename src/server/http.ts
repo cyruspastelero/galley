@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ConfluenceError } from "../confluence/client.js";
+import { ImportError } from "../confluence/import.js";
 import { PublishError } from "../confluence/publish.js";
 import { SettingsError } from "../confluence/settings.js";
 import { StoreError, type StoreErrorCode } from "./store.js";
@@ -14,6 +15,7 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code = "",
   ) {
     super(message);
     this.name = "HttpError";
@@ -75,7 +77,8 @@ export function sendError(response: ServerResponse, error: unknown): void {
     response.destroy();
     return;
   }
-  if (error instanceof HttpError) return sendJson(response, error.status, { error: error.message });
+  if (error instanceof HttpError) return sendJson(response, error.status, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+  if (error instanceof ImportError) return sendJson(response, 400, { error: error.message });
   if (error instanceof StoreError) {
     return sendJson(response, STATUS[error.code], { error: error.message, ...(error.current ? { current: error.current } : {}) });
   }
