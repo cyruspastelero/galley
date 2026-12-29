@@ -4,6 +4,7 @@ import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { buildDoc, summarize } from "../core/document.js";
 import { hashText } from "../core/parse.js";
+import { matchDoc, rankResults } from "../core/search.js";
 import type { Doc, DocSummary, DocVersion, SearchResult, Writer } from "../core/types.js";
 import { History } from "./history.js";
 
@@ -23,8 +24,6 @@ export class StoreError extends Error {
 
 /** Written for agents, not readers, so they stay out of the library. */
 const AGENT_FILES = new Set(["agents.md", "claude.md", "gemini.md"]);
-const MAX_MATCHES_PER_DOC = 5;
-const MAX_RESULTS = 50;
 export const ICON_FOLDER = "assets/icons";
 const MAX_ICONS = 500;
 /** More than an icon may have, so a file that is cut off here is still refused for its size. */
@@ -353,10 +352,7 @@ export class DocStore {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
     const results = await Promise.all((await this.list()).map((doc) => this.searchDoc(doc, needle)));
-    return results
-      .filter((result) => result !== null)
-      .sort((a, b) => Number(b.title.toLowerCase().includes(needle)) - Number(a.title.toLowerCase().includes(needle)))
-      .slice(0, MAX_RESULTS);
+    return rankResults(results, needle);
   }
 
   /** Contents of a picture or other file in the folder. */
@@ -442,13 +438,7 @@ export class DocStore {
       if (error instanceof StoreError) return { markdown: "" }; // Removed or unreadable since it was listed.
       throw error;
     });
-    const matches = loaded.markdown
-      .split("\n")
-      .map((text, index) => ({ line: index + 1, text: text.trim().slice(0, 200) }))
-      .filter(({ text }) => text.toLowerCase().includes(needle))
-      .slice(0, MAX_MATCHES_PER_DOC);
-    const inName = `${doc.title} ${doc.path}`.toLowerCase().includes(needle);
-    return matches.length || inName ? { path: doc.path, title: doc.title, matches } : null;
+    return matchDoc(doc, loaded.markdown, needle);
   }
 
   private async load(file: string, path: string): Promise<{ markdown: string; modifiedAt: string }> {

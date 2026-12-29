@@ -5,6 +5,7 @@ import { isReplaceScene, setReplaceScene } from "./mockReplace";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
 import { showDrawings } from "../../src/core/dialects/preview";
+import { matchDoc, rankResults } from "../../src/core/search";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core/templates";
 import type { Doc, DocEvent, DocVersion, Writer } from "../../src/core/types";
 
@@ -158,12 +159,10 @@ function read(action: string, params: URLSearchParams) {
   const docs = [...files.values()];
   if (action === "tree") return { docs: docs.map((d) => summarize(d.path, d.markdown, d.modifiedAt)) };
   if (action === "search") {
-    const q = params.get("q")?.toLowerCase() ?? "";
-    return {
-      results: docs
-        .filter((d) => (d.path + d.title + d.markdown).toLowerCase().includes(q))
-        .map(({ path, title }) => ({ path, title, matches: [] })),
-    };
+    const needle = params.get("q")?.trim().toLowerCase();
+    if (!needle) return { results: [] };
+    docs.sort((a, b) => a.path.localeCompare(b.path));
+    return { results: rankResults(docs.map((doc) => matchDoc(doc, doc.markdown, needle)), needle) };
   }
   const doc = files.get(params.get("path") ?? "");
   if (doc && action === "copy") {
