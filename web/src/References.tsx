@@ -1,12 +1,13 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, FileText, Folder, Link2, RefreshCw } from "lucide-react";
+import { ArrowUp, Copy, FileText, Folder, Link2, RefreshCw } from "lucide-react";
 import { localId } from "../../src/core/local-link";
 import type { State } from "./api";
 import { Dialog } from "./Dialogs";
-import { link, localLink } from "./model";
+import { folderOf, link, localLink } from "./model";
 import { tree, type TreeItem } from "./tree";
 import type { Views } from "./useViews";
+import "./references.css";
 
 interface Props {
   state: State;
@@ -108,18 +109,30 @@ export function ReferenceDialog({ state, item, views, close }: Props) {
 /** A folder link opens its contents directly, including when it has no parent document. */
 export function FolderView({ path, views }: { path: string; views: Views }) {
   const { docs, mirror } = views;
-  const inside = docs.filter((doc) => doc.path.startsWith(path));
-  const parent = path.slice(0, -1);
-  const page = docs.find((doc) => doc.path === parent + ".md");
-  const name = mirror?.folders[parent] ?? page?.title ?? parent.split("/").pop();
-  const items = tree(inside, { ...mirror, prefix: path });
-  const exists = items.length || page || mirror?.folders[parent];
+  function describe(folder: string) {
+    // The personal space is a separate tree. A local doc beside it cannot be its parent page.
+    if (folder === mirror?.folder) return { title: `Confluence · ${mirror.spaceName}`, page: undefined };
+    const page = docs.find((doc) => doc.path === folder + ".md") ?? docs.find((doc) => doc.path === folder + "/index.md");
+    return { title: page?.title ?? mirror?.folders[folder], page };
+  }
+  const folder = path.slice(0, -1);
+  const missing = mirror?.errorCode === "missing" && path.startsWith(mirror.folder + "/");
+  const above = missing ? "" : folderOf(folder);
+  const { page, title } = describe(folder);
+  const inside = docs.filter((doc) => doc.path.startsWith(path) && doc !== page);
+  const items = missing ? [] : tree(inside, { ...mirror, prefix: path });
+  const exists = !missing && (items.length > 0 || title !== undefined);
   return (
     <section className="folder-view" aria-label="Folder contents">
+      {above && (
+        <a className="folder-up" href={link(above + "/")} title={above + "/"}>
+          <ArrowUp />Up to {describe(above).title ?? above.split("/").pop()}
+        </a>
+      )}
       <small translate="no">{path}</small>
-      <h1>{name}</h1>
+      <h1>{title ?? folder.split("/").pop()}</h1>
       {exists && <SyncFolder views={views} path={path} />}
-      {page && <a href={link(page.path)}><FileText />Open parent page</a>}
+      {exists && page && <a href={link(page.path)}><FileText />Open parent page</a>}
       {!items.length && <p>{exists ? "This folder is empty." : "This folder is no longer here. Choose a folder in the library."}</p>}
       {items.map((item) => (
         <a key={item.path} href={link(item.folder || item.path)}>
