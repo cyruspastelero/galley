@@ -20,7 +20,13 @@ const fresh = () => [...kit.fake.pages.values()].find(({ id, title }) => !["201"
 /** The doc follows its page to another place. */
 const pathOf = async (): Promise<string> => (await kit.docs()).find((path) => path.endsWith("/plans.md"))!;
 const planOf = async (): Promise<ReplacePlan> => (await kit.ask<ReplacePlan>("GET", `/api/confluence/replace?path=${encodeURIComponent(await pathOf())}`)).body;
-const apply = async (approval: string): Promise<ReplaceResult> => (await kit.ask<ReplaceResult>("POST", "/api/confluence/replace", { path: await pathOf(), approval, pictures: {} })).body;
+/** What each try answered, for a case that fails once in a thousand. */
+let answers: string[] = [];
+async function apply(approval: string): Promise<ReplaceResult> {
+  const { status, body } = await kit.ask<ReplaceResult & { error?: string }>("POST", "/api/confluence/replace", { path: await pathOf(), approval, pictures: {} });
+  answers.push(`${status} ${body.error ?? body.failed ?? "finished"}`);
+  return body;
+}
 const upload = (id: string, name: string): void => void kit.fake.attachments.set(id, [...new Set([...(kit.fake.attachments.get(id) ?? []), name])]);
 
 interface Change {
@@ -116,6 +122,7 @@ async function goOn(): Promise<"done" | "stopped"> {
 }
 
 async function check(isContinuing: boolean, moment: number, change: Change): Promise<void> {
+  answers = [];
   await prepare(isContinuing);
   const { sent, isMade } = await applyWith((await planOf()).approval, moment, change.make);
   if (!isMade) return;
@@ -155,7 +162,7 @@ describe.each([["the first run", false], ["going on", true]] as const)("somebody
         try {
           await check(isContinuing, moment, change);
         } catch (error: unknown) {
-          wrong.push(`${moment} of ${total}, before ${sent[moment - 1]}: somebody ${change.name}. ${error instanceof Error ? error.message.slice(0, 600) : String(error)}`);
+          wrong.push(`${moment} of ${total}, before ${sent[moment - 1]}: somebody ${change.name}. Answers: ${answers.join(" | ")}. ${error instanceof Error ? error.message.slice(0, 600) : String(error)}`);
         }
       }
     }
