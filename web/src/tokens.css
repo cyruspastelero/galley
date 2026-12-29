@@ -162,6 +162,7 @@
   --change: var(--blue-700);
   --unread: var(--blue-700);
   --link: var(--blue-900);
+  --live: var(--green-900);
   --danger: var(--red-800);
   --on-danger: var(--background-100);
   --diagram-paper: var(--background-100);

@@ -11,6 +11,7 @@ import type {
   SearchResult,
   Template,
 } from "../../src/core/types";
+import { isLine, isLiveEdit, MAX_LIVE_EDITS } from "../../src/core/live";
 import { stages, type SyncProgress } from "../../src/core/progress";
 import type { IconFile } from "../../src/sketch/own-icons";
 import { accessKey, unlockAssets, unlockFiles, withKey } from "./access";
@@ -62,6 +63,7 @@ export const extras = {
 };
 export const blockCheck = shape<Block>({
   key: string, html: string, line: number,
+  end: (v): v is number | undefined => v === undefined || isLine(v),
   targets: (v): v is string[] | undefined => v === undefined || array(string)(v),
 });
 export const documentCheck = shape<Doc>({
@@ -81,8 +83,11 @@ const progressCheck = shape<SyncProgress>({
   path: string,
 });
 const eventCheck = shape<DocEvent>({
-  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" || v === "mirror" || v === "history" || v === "progress",
+  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" ||
+    v === "mirror" || v === "history" || v === "progress" || v === "activity",
   path: string,
+  activity: (v): v is DocEvent["activity"] => v === undefined ||
+    (Array.isArray(v) && v.length <= MAX_LIVE_EDITS && v.every(isLiveEdit)),
   message: (v): v is string | undefined => v === undefined || string(v),
   progress: (v): v is DocEvent["progress"] => v === undefined || v === null || (progressCheck(v) &&
     (v.completed <= v.total || (v.total === 0 && (v.phase === "listing" || v.phase === "checking")))),
@@ -186,13 +191,13 @@ export const api = {
     ).then((result) => ({ ...result, assets: unlockAssets(result.assets) })),
 };
 
-export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (value: boolean) => void) {
+export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (value: boolean) => void, workspace?: string) {
   let stream: EventSource;
   let timer: number | undefined;
   let delay = 800;
   let stopped = false;
-  function retry() {
-    if (stopped || timer !== undefined) return;
+  function retry(current: EventSource) {
+    if (stopped || current !== stream || timer !== undefined) return;
     stream.close();
     offline(true);
     timer = window.setTimeout(start, delay);
@@ -200,20 +205,27 @@ export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (val
   }
   function start() {
     timer = undefined;
-    stream = new EventSource(withKey(endpoint + "events"));
-    stream.onerror = retry;
+    const url = withKey(endpoint + "events") + (workspace ? "&workspace=" + encodeURIComponent(workspace) : "");
+    const current = new EventSource(url);
+    stream = current;
+    const failed = () => retry(current);
+    stream.onerror = failed;
     stream.onopen = () => {
       sync().then(() => {
+        if (stopped || stream !== current || timer !== undefined) return;
         delay = 800;
         offline(false);
-      }, retry);
+      }, failed);
     };
     stream.onmessage = (event) => {
+      if (stopped || stream !== current || timer !== undefined) return;
       try {
         const data: unknown = JSON.parse(event.data);
-        if (eventCheck(data)) void sync(data).catch(retry);
+        if (!eventCheck(data)) return;
+        if (data.type === "activity" && (!workspace || data.path !== "" || !data.activity)) return;
+        void sync(data).catch(failed);
       } catch {
-        retry();
+        failed();
       }
     };
   }

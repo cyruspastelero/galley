@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocEvent, DocSummary } from "../../src/core/types";
 import { arrived, askToLeave, isHeld, onceFree } from "./address";
 import { api, connect, type State } from "./api";
+import { useActivity } from "./live";
 import { docsIn, firstDoc, lastChoice, mirrorApi, type Mirror } from "./mirror";
 import { link, route } from "./model";
 import { carry, noteCopy } from "./proof";
@@ -47,6 +48,7 @@ export function useWorkspace() {
   const [docs, setDocs] = useState<DocSummary[]>([]);
   const [mirror, setMirror] = useState<Mirror | null>(null);
   const [offline, setOffline] = useState(false);
+  const { activity, update } = useActivity();
   const [progress, setProgress] = useState<DocEvent["progress"]>(null);
   const [revision, setRevision] = useState(0);
   const [path, setPath] = useState(() => route(location.hash));
@@ -63,6 +65,8 @@ export function useWorkspace() {
   const looksAgain = useRef(false);
   const last = useRef<Known>({ pageIds: {}, isCopied: true, waiting: "" });
   const sync = useCallback((event?: DocEvent): Promise<void> => {
+    if (event) update(event);
+    if (event?.type === "activity") return Promise.resolve();
     if (event?.type === "progress") {
       setProgress(event.progress);
       return Promise.resolve();
@@ -78,7 +82,7 @@ export function useWorkspace() {
       else setRevision((r) => r + 1);
     }
     return refreshOnce(!event);
-  }, []);
+  }, [update]);
   /** Hundreds of files can come in at once. One request at a time is enough, and one more after it sees all of them. */
   function refreshOnce(isFull: boolean): Promise<void> {
     if (queued.current) {
@@ -156,11 +160,19 @@ export function useWorkspace() {
   }, [docs, path]);
   useEffect(() => {
     void sync().catch(() => setOffline(true));
-    return connect(sync, (lost) => {
-      if (lost) setProgress(null);
-      setOffline(lost);
-    });
   }, [sync]);
+  // Wait for the verified workspace ID. If the initial read fails, use the stream to retry.
+  const ready = !!state || offline;
+  useEffect(() => {
+    if (!ready) return;
+    return connect(sync, (lost) => {
+      if (lost) {
+        setProgress(null);
+        update();
+      }
+      setOffline(lost);
+    }, state?.workspace);
+  }, [sync, ready, state?.workspace, update]);
   function complete(next: string) {
     onceFree(() => {
       history.replaceState(null, "", link(next));
@@ -169,5 +181,5 @@ export function useWorkspace() {
     });
   }
   const refresh = () => sync().catch(() => setOffline(true));
-  return { state, docs, mirror, path, revision, offline, progress, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
+  return { state, docs, mirror, path, revision, offline, progress, activity, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
 }

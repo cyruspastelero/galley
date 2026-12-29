@@ -6,7 +6,7 @@ import { GoTo } from "./GoTo";
 import { rememberKey } from "./access";
 import type { State } from "./api";
 import { DesktopLibrary, Library } from "./Library";
-import { useSearchJump } from "./LibrarySearch";
+import { useReaderJump } from "./LibrarySearch";
 import { trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
@@ -222,7 +222,8 @@ function Surface({ desk }: { desk: Desk }) {
     return sessionFor(state.root, movedTo);
   }
   if (path.endsWith("/") && state) return <FolderView path={path} views={desk.views} />;
-  const sentence = "Write the document as a Markdown file in " + state?.root + " so I can review it in Galley.";
+  const sentence = "Run `galley guide`, then write the document as a Markdown file in " + state?.root +
+    ". Follow the Live edits instructions so I can see where you’re working.";
   return (
     <>
       {doc ? (
@@ -232,7 +233,8 @@ function Surface({ desk }: { desk: Desk }) {
               <Editor value={draft?.text ?? doc.markdown} onChange={proof.type} cursor={cursor} />
             </Suspense>
           )}
-          <Reader proof={proof} proofNow={proofNow} doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
+          <Reader proof={proof} proofNow={proofNow} doc={doc} marks={marks} step={step} jump={(line) => edit({ line })}
+            live={draft ? undefined : desk.workspace.activity.live} />
           {kit}
         </div>
       ) : !path && state ? (
@@ -329,6 +331,7 @@ function Header({ desk }: { desk: Desk }) {
       copyLink={desk.copyLink}
       path={doc || path.endsWith("/") ? path : ""}
       show={visible ? undefined : toggleLibrary}
+      liveCount={desk.workspace.activity.live.length}
       count={marks.length}
       position={step?.index}
       step={move}
@@ -432,10 +435,12 @@ function App() {
   useKeys(desk);
   const { workspace, visible, close, mobile, toggleLibrary, theme, create, help, toast } = desk;
   const { state, path } = workspace;
-  const jump = useSearchJump(path, desk.session.doc);
+  const jump = useReaderJump(path, desk.session, workspace.activity.live, desk.notify);
   const library = (
     <Library
       state={state}
+      activity={workspace.activity}
+      offline={workspace.offline}
       views={desk.views}
       path={path}
       select={(target, match) => {

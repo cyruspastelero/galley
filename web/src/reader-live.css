@@ -1,0 +1,47 @@
+/* Use the space above the block. Activity coming and going must not move the text. */
+.reader .block[data-live] {
+  scroll-margin-top: 24px;
+}
+.reader .block[data-live]::before {
+  content: "";
+  position: absolute;
+  inset: -4px auto 0 -6px;
+  border-left: 2px solid var(--live, #137960);
+  pointer-events: none;
+}
+.live-marker {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font: 500 12px/14px var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+.live-marker::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: var(--live, #137960);
+}
+.live-person {
+  display: flex;
+  min-width: 0;
+  gap: 5px;
+}
+.live-person + .live-person::before {
+  content: "·";
+}
+.live-person bdi {
+  color: var(--live, var(--ink));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

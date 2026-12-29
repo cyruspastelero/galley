@@ -1,8 +1,11 @@
-import { Component, createRef, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, createRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { LiveEdit } from "../../src/core/live";
 import type { Block, Doc } from "../../src/core/types";
 import { addEditButtons, useDiagramEditor } from "./EditDiagram";
 import { diagram } from "./images";
+import { liveBlocks, LiveMarker } from "./LiveMarker";
 import type { Proof } from "./proof";
+export { revealLiveLine } from "./LiveMarker";
 
 /** `isFixed` is for a text that cannot be edited where it is shown. */
 export const Content = memo(function Content({ html, doc, isFixed }: { html: string; doc: string; isFixed?: boolean }) {
@@ -31,6 +34,7 @@ export const Content = memo(function Content({ html, doc, isFixed }: { html: str
 
 interface ReaderProps {
   doc: Doc;
+  live?: readonly LiveEdit[];
   marks: number[];
   step?: { index: number };
   jump: (line: number) => void;
@@ -76,19 +80,22 @@ class Page extends Component<ReaderProps, object, Anchor | null> {
   }
 }
 
-function Blocks({ doc, marks, step, jump }: ReaderProps) {
+function Blocks({ doc, live, marks, step, jump }: ReaderProps) {
+  const editing = useMemo(() => liveBlocks(doc, live), [doc, live]);
   const counts = new Map<string, number>();
   function row(block: Block, index: number) {
     const count = counts.get(block.key) ?? 0;
     counts.set(block.key, count + 1);
     const mark = marks.indexOf(index);
     const current = step && marks[step.index] === index;
+    const positions = editing.get(index);
     return (
       <section
         key={block.key + ":" + count}
         className="block"
         data-block={index}
         data-current={current || undefined}
+        data-live={positions ? true : undefined}
       >
         <button
           className={"gutter" + (mark >= 0 ? " marked" : "")}
@@ -99,6 +106,7 @@ function Blocks({ doc, marks, step, jump }: ReaderProps) {
           <span>{mark >= 0 ? mark + 1 : block.line}</span>
         </button>
         <Content html={block.html} doc={doc.path} />
+        {positions && <LiveMarker positions={positions} />}
       </section>
     );
   }
@@ -162,6 +170,8 @@ export function Reader({ proof, proofNow, ...props }: ReaderProps & { proof: Pro
     <div
       className="reader"
       ref={ref}
+      data-path={doc.path}
+      data-hash={doc.hash}
       tabIndex={0}
       aria-label="Document"
       onClick={(event) => {

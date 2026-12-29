@@ -8,7 +8,7 @@ import { hashText, parseDoc, type ParsedDoc, plainDoc } from "./parse.js";
 import { renderDoc } from "./render.js";
 import { leftoverNote } from "./templates.js";
 import { withinLimit } from "./time-limit.js";
-import type { Asset, CopyResult, CopyTarget, Doc, DocSummary, Note } from "./types.js";
+import type { Asset, Block, CopyResult, CopyTarget, Doc, DocSummary, Note } from "./types.js";
 
 /** When a doc took too long, by its hash. It is tried again later, because the computer may only have been busy. */
 const tooSlow = new Map<string, number>();
@@ -62,11 +62,13 @@ export function buildDoc(path: string, markdown: string, modifiedAt: string): Do
 function docFrom(parsed: ParsedDoc, path: string, markdown: string, modifiedAt: string): Doc {
   const rendered = renderDoc(parsed, path, preview);
   const summary = summaryOf(parsed, path, modifiedAt);
-  const blocks = parsed.blocks
-    .map(({ key, line }, index) => {
+  const blocks: Block[] = parsed.blocks
+    .map(({ key, line, end }, index) => {
       const html = rendered.blocks[index] ?? "";
       const targets = rendered.blockTargets[index];
-      return targets?.length ? { key: `${key}-${hashText(JSON.stringify(targets))}`, line, html, targets } : { key, line, html };
+      // The plain-text fallback represents the whole file, including blanked-out metadata.
+      const range = parsed.isFormatted ? { line, end } : { line };
+      return targets?.length ? { key: `${key}-${hashText(JSON.stringify(targets))}`, ...range, html, targets } : { key, ...range, html };
     })
     .filter((block) => block.html);
   if (summary.status !== null) {

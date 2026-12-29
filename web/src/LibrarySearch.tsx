@@ -1,19 +1,19 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, CornerDownLeft, Search, X } from "lucide-react";
 import { matchRange, MAX_SEARCH_RESULTS, searchExcerpt } from "../../src/core/search";
+import type { LiveEdit } from "../../src/core/live";
 import type { Doc, DocSummary, SearchResult } from "../../src/core/types";
 import { api } from "./api";
 import { CopyButton } from "./DocTree";
 import { viewNames, viewOf, type Mirror } from "./mirror";
 import { link, message } from "./model";
+import { revealLiveLine } from "./Reader";
+import { sessionFor, type useProof } from "./proof";
 import type { TreeItem } from "./tree";
 import type { Views } from "./useViews";
 import "./library-search.css";
 
-interface Match {
-  line: number;
-  needle: string;
-}
+type Match = { line: number; needle: string } | { line: number; agent: string };
 export type SelectDocument = (path: string, match?: Match) => void;
 
 /** A single paragraph can fill several screens. Locate the word without rewriting the rendered Markdown. */
@@ -42,29 +42,46 @@ function revealPassage(block: Element, needle: string) {
   }
 }
 
-/** Keep the local URL stable. Only the click that opened a body hit scrolls the reader. */
-export function useSearchJump(path: string, doc?: Doc): SelectDocument {
-  const [target, jump] = useState<Match & { from: string; to: string }>();
+/** Only an explicit choice scrolls the reader. A local link stays valid after the session ends. */
+export function useReaderJump(
+  path: string,
+  { proof, doc, draft, loadError }: ReturnType<typeof useProof>,
+  live: readonly LiveEdit[],
+  notify: (text: string) => void,
+): SelectDocument {
+  const [target, jump] = useState<Match & { from: string; to: string; cached?: Doc }>();
   const clear = useRef<() => void>(undefined);
   // A cached page is fetched again on open, even when its content has not changed.
   useLayoutEffect(() => () => clear.current?.(), [doc?.path, doc?.hash]);
   useLayoutEffect(() => {
     if (!target) return;
+    if ("agent" in target && !live.some((item) =>
+      item.path === target.to && item.agent === target.agent && item.line === target.line && item.expiresAt > Date.now())) {
+      return jump(undefined);
+    }
     if (path !== target.to) {
       if (path !== target.from) jump(undefined);
       return;
     }
-    if (doc?.path !== path) return;
+    if (loadError) return jump(undefined);
+    if (doc?.path !== path || doc === target.cached) return;
     jump(undefined);
+    if ("agent" in target) {
+      if (draft) notify("Save your draft to see the agent’s position.");
+      else if (!revealLiveLine(doc, target.line)) notify("Line " + target.line + " isn’t visible in the saved document.");
+      return;
+    }
     const line = doc.markdown.split("\n", target.line)[target.line - 1];
     if (!line?.toLowerCase().includes(target.needle)) return;
     const block = doc.blocks.findLastIndex((item) => item.line <= target.line);
     const element = document.querySelector(`.reader article > [data-block="${block}"]`);
     if (element) clear.current = revealPassage(element, target.needle);
-  }, [target, path, doc]);
+  }, [target, path, doc, draft, loadError, live, notify]);
   return (to, match) => {
     clear.current?.();
-    jump(match && { from: path, to, ...match });
+    // Opening another doc paints its previous version first. Wait for useProof's fresh read.
+    const cached = match && path !== to && proof.root ? sessionFor(proof.root, to).snapshot().doc : undefined;
+    jump(match && { from: path, to, cached, ...match });
   };
 }
 
@@ -107,7 +124,7 @@ function useResults(query: string, docs: DocSummary[]) {
 }
 
 /** Follow the same parent page conventions as the document tree. */
-function parents(path: string, docs: Map<string, DocSummary>, mirror: Mirror | null) {
+export function parents(path: string, docs: Map<string, DocSummary>, mirror: Mirror | null) {
   const parts = path.split("/");
   const file = parts.pop();
   if (file === "index.md" && !docs.has(parts.join("/") + ".md")) parts.pop();

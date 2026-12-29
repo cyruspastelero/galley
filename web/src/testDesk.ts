@@ -42,10 +42,11 @@ export async function transport(url: string, init?: RequestInit) {
 export const clipboard: Record<string, Promise<Blob>>[] = [];
 export class Events {
   static stream: Events;
-  constructor() {
+  constructor(readonly url: string) {
     Events.stream = this;
   }
   onmessage?: (event: { data: string }) => void;
+  onerror?: () => void;
   close() {}
   change() {
     this.onmessage?.({ data: JSON.stringify({ path, type: "changed" }) });

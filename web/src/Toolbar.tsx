@@ -104,6 +104,7 @@ interface Props {
   copyLink?: () => void;
   path: string;
   show?: () => void;
+  liveCount: number;
   count: number;
   position?: number;
   step: (delta: number) => void;
@@ -126,7 +127,8 @@ export function Toolbar(p: Props) {
   return (
     <header>
       {p.show && (
-        <button aria-label="Show library" onClick={p.show}>
+        <button aria-label="Show library" onClick={p.show} className={p.liveCount ? "has-live-edits" : undefined}
+          aria-description={p.liveCount ? p.liveCount + (p.liveCount === 1 ? " live edit" : " live edits") : undefined}>
           <PanelLeft />
         </button>
       )}

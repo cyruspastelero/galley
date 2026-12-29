@@ -1,0 +1,173 @@
+.has-live-edits {
+  position: relative;
+}
+.has-live-edits::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  background: var(--live);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--page);
+}
+.live-edits {
+  flex: none;
+  border-top: 1px solid var(--rule);
+  padding: 4px 0;
+}
+.live-edits > button {
+  width: 100%;
+  color: var(--ink);
+  padding-inline: 12px 8px;
+  min-height: max(36px, var(--small));
+}
+.live-edits > button span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.live-edits > button svg {
+  color: var(--muted);
+}
+.live-edits[data-active] > button span,
+.live-edits[data-active] button svg:first-child {
+  color: var(--live);
+}
+.live-edits button[aria-expanded="false"] svg:last-child {
+  transform: rotate(-90deg);
+}
+.live-list {
+  max-height: min(35dvh, 340px);
+  padding: 2px 4px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.live-list p {
+  margin: 4px 8px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.library .live-list a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 7px 8px;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 18px;
+}
+.live-list strong {
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+}
+.live-list small, .live-by, .live-recent > div {
+  font-size: 12px;
+}
+.live-list a[aria-current="page"] {
+  background: var(--hover);
+}
+.live-entry + .live-entry {
+  margin-top: 3px;
+}
+.live-list a[aria-disabled] {
+  cursor: default;
+}
+.live-list a[href]:hover {
+  background: var(--selected);
+}
+.live-by, .live-recent > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.live-by {
+  margin-bottom: 2px;
+}
+.live-by b {
+  color: var(--live);
+  font-weight: 600;
+  margin-right: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-align: left;
+}
+.live-by::before {
+  content: "";
+  flex: none;
+  background: var(--live);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.live-recent > div {
+  padding: 6px 8px 2px;
+}
+.live-recent svg {
+  width: 14px;
+  height: 14px;
+}
+.live-entry + .live-recent {
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+@media (max-height: 640px) {
+  .live-list {
+    max-height: clamp(82px, 100dvh - 450px, 35dvh);
+  }
+}
+/* A phone on its side has room for one list. Leave the toggle visible in both views. */
+.library:has(.live-edits[data-full]) > :is(.search, .views, #library-view) {
+  display: none;
+}
+.live-edits[data-full] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.live-edits[data-full] .live-list {
+  max-height: none;
+}
+@media (max-height: 520px) {
+  .library .brand.row {
+    margin-bottom: 0;
+    height: max(44px, var(--target));
+  }
+  .library .search {
+    margin: 4px 4px 8px;
+  }
+  .library .views {
+    margin-bottom: 4px;
+  }
+  .library footer.row {
+    padding: 2px 0;
+    margin-bottom: 0;
+  }
+  .live-edits {
+    padding-block: 1px;
+  }
+}
+@media (max-height: 360px) {
+  .library:not(:has(.live-edits[data-full])) {
+    position: relative;
+    & .brand {
+      position: absolute;
+      top: 4px;
+      right: 12px;
+      padding: 0;
+      font-size: 0;
+    }
+    & .brand > svg {
+      display: none;
+    }
+    & .search {
+      margin-right: calc(var(--small) + 8px);
+    }
+  }
+}

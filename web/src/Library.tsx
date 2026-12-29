@@ -12,6 +12,8 @@ import {
 import type { State } from "./api";
 import { DocTree, type Mark } from "./DocTree";
 import { LibrarySearch, type SelectDocument } from "./LibrarySearch";
+import { LiveEdits } from "./LiveEdits";
+import type { Activity } from "./live";
 import { docsIn } from "./mirror";
 import { isCopyNoted } from "./proof";
 import { SpaceHeader, SpaceSetup, ViewTabs } from "./Space";
@@ -105,6 +107,8 @@ export function DesktopLibrary({ children }: { children: ReactNode }) {
 
 interface Props {
   state?: State;
+  activity: Activity;
+  offline: boolean;
   views: Views;
   path: string;
   hide: () => void;
@@ -195,6 +199,7 @@ export function Library(props: Props) {
           )}
         </div>
       </LibrarySearch>
+      <LiveEdits activity={props.activity} views={props.views} path={props.path} select={props.select} offline={props.offline} />
       {props.state && target && <ReferenceDialog state={props.state} item={target} views={props.views} close={() => reference(undefined)} />}
       <footer className="row">
         <button className="go-trigger" aria-keyshortcuts="Meta+k Control+k" aria-haspopup="dialog" title="Go to a folder or file" onClick={props.goTo}>
