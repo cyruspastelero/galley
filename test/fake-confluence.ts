@@ -62,7 +62,7 @@ export async function startFakeConfluence() {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request as AsyncIterable<Buffer>) chunks.push(chunk);
-    const raw = Buffer.concat(chunks).toString("latin1");
+    const raw = Buffer.concat(chunks).toString("utf8");
     const path = (request.url ?? "").split("?")[0] ?? "";
     requests.push({ method: request.method ?? "", path, authorization: request.headers.authorization ?? "" });
     const hook = hooks.findIndex(({ method, path: pattern }) => method === request.method && pattern.test(path));

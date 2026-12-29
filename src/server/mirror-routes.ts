@@ -13,6 +13,7 @@ export class MirrorRoutes {
   constructor(
     private readonly mirror: Mirror,
     private readonly connect: () => Promise<Session>,
+    private readonly onError: (error: unknown) => void = () => undefined,
   ) {}
 
   async read(response: ServerResponse): Promise<void> {
@@ -70,6 +71,7 @@ export class MirrorRoutes {
       });
       if (session) await this.mirror.sync(session, 0);
     } catch (error: unknown) {
+      this.onError(error);
       // The mirror keeps the reason for the app to show. Being busy only means that another sync is doing the work.
       if (error instanceof PublishError && ["busy", "unsynced", "damaged"].includes(error.code)) return;
       process.stderr.write(`galley: syncing with Confluence failed: ${error instanceof Error ? error.message : String(error)}\n`);

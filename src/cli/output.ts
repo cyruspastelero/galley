@@ -32,7 +32,7 @@ export function describeError(error: unknown): Problem {
   if (error instanceof PublishError) return { code: error.code, message, ...(error.url ? { url: error.url } : {}), ...(error.approval ? { approval: error.approval } : {}) };
   if (error instanceof StoreError || error instanceof UsageError) return { code: error.code, message };
   if (error instanceof ImportError || error instanceof SettingsError) return { code: "usage", message };
-  if (error instanceof ConfluenceError) return { code: "confluence", message };
+  if (error instanceof ConfluenceError) return { code: error.code, message };
   const code = error instanceof Error && "code" in error ? String(error.code) : "";
   if (code === "ENOENT") return { code: "missing", message: "That file or folder does not exist." };
   return { code: code.startsWith("ERR_PARSE_ARGS") ? "usage" : "failed", message };
