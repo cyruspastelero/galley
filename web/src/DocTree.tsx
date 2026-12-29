@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, FileText, Folder, FolderOpen, Link2, PencilLine, TriangleAlert } from "lucide-react";
 import type { DocSummary } from "../../src/core/types";
 import { link } from "./model";
@@ -9,11 +9,16 @@ export type Mark = "changed" | "conflict";
 interface TreeProps {
   root: string;
   path: string;
+  /** Reopen the selected branch even on a second visit to the same route. */
+  visit?: { path: string };
   select: (path: string) => void;
   reference: (item: TreeItem) => void;
   marks?: Map<string, Mark>;
   /** While a space is being copied, nothing in it is news. */
   isQuiet?: boolean;
+}
+interface LevelProps extends TreeProps {
+  reveal: (item: HTMLElement | null) => void;
 }
 
 function MarkIcon({ mark }: { mark: Mark }) {
@@ -25,11 +30,12 @@ function MarkIcon({ mark }: { mark: Mark }) {
   );
 }
 
-function PageLink({ doc, props }: { doc: DocSummary; props: TreeProps }) {
+function PageLink({ doc, props }: { doc: DocSummary; props: LevelProps }) {
   const current = props.path === doc.path;
   const mark = props.marks?.get(doc.path);
   return (
     <a
+      ref={current ? props.reveal : undefined}
       href={link(doc.path)}
       title={doc.path}
       onClick={() => props.select(doc.path)}
@@ -51,25 +57,26 @@ export function CopyButton({ item, reference }: { item: TreeItem; reference: Tre
   );
 }
 
-function Branch({ item, props }: { item: TreeItem; props: TreeProps }) {
+function Branch({ item, props }: { item: TreeItem; props: LevelProps }) {
   const [open, setOpen] = useState(true);
   const { page, folder, title, children } = item;
+  const selected = props.path === folder;
   useEffect(() => {
     if (props.path.startsWith(folder) && props.path !== page?.path) setOpen(true);
-  }, [props.path, folder, page?.path]);
+  }, [props.path, props.visit, folder, page?.path]);
   const toggle = () => setOpen(!open);
   return (
-    <div>
-      <div className="tree-row" data-selected={props.path === folder || undefined}>
+    <li>
+      <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined}>
         {page ? (
-          <div className="folder-page">
-            <button onClick={toggle} aria-expanded={open} aria-label={(open ? "Collapse " : "Expand ") + title}>
+          <>
+            <button className="tree-disclosure" onClick={toggle} aria-expanded={open} aria-label={(open ? "Collapse " : "Expand ") + title}>
               <ChevronRight />
             </button>
             <PageLink props={props} doc={page} />
-          </div>
+          </>
         ) : (
-          <button aria-expanded={open} onClick={toggle} title={title}>
+          <button className="tree-folder" aria-expanded={open} onClick={toggle} title={title}>
             <ChevronRight />
             {open ? <FolderOpen /> : <Folder />}
             <span translate="no">{title}</span>
@@ -77,33 +84,46 @@ function Branch({ item, props }: { item: TreeItem; props: TreeProps }) {
         )}
         <CopyButton item={item} reference={props.reference} />
       </div>
-      {open && (
-        <div className="branch">
-          <DocTree items={children} {...props} />
-        </div>
-      )}
-    </div>
+      {open && <Level items={children} {...props} />}
+    </li>
   );
 }
 
-export function DocTree({ items, ...props }: TreeProps & { items: TreeItem[] }) {
+function Level({ items, ...props }: LevelProps & { items: TreeItem[] }) {
   return (
-    <>
+    <ul className="doc-tree">
       {items.map((item) => {
         if (item.children.length) return <Branch key={item.folder} item={item} props={props} />;
+        const selected = !!item.folder && props.path === item.folder;
         return (
-          <div className="tree-row" key={item.path} data-selected={props.path === item.folder || undefined}>
-            {item.page ? <PageLink props={props} doc={item.page} /> : (
-              <p className="empty-folder">
-                <Folder />
-                <span>{item.title}</span>
-                <small>Empty</small>
-              </p>
-            )}
-            <CopyButton item={item} reference={props.reference} />
-          </div>
+          <li key={item.path}>
+            <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined}>
+              {item.page ? <PageLink props={props} doc={item.page} /> : (
+                <p className="empty-folder">
+                  <Folder />
+                  <span>{item.title}</span>
+                  <small>Empty</small>
+                </p>
+              )}
+              <CopyButton item={item} reference={props.reference} />
+            </div>
+          </li>
         );
       })}
-    </>
+    </ul>
   );
+}
+
+export function DocTree(props: TreeProps & { items: TreeItem[] }) {
+  // A collapsed ancestor may open later. Reveal the row when it appears, once per route.
+  const visit = props.visit?.path === props.path ? props.visit : undefined;
+  const reveal = useMemo(() => {
+    let pending = !!props.path;
+    return (item: HTMLElement | null) => {
+      if (!item || !pending) return;
+      pending = false;
+      item.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+  }, [props.path, visit]);
+  return <Level {...props} visit={visit} reveal={reveal} />;
 }

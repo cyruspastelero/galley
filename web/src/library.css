@@ -61,6 +61,7 @@
 }
 .library nav {
   flex: 1;
+  container-type: inline-size;
   overflow: auto;
   padding: 4px;
   overscroll-behavior: contain;
@@ -75,19 +76,98 @@ nav button, .library a {
   padding: 0 8px;
   font-weight: 400;
 }
-.library nav button > svg:first-child {
-  width: 12px;
+.doc-tree {
+  --indent: 20px;
+  --guide: color-mix(in srgb, var(--rule-hover) 60%, var(--rule-active));
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.doc-tree .doc-tree {
+  padding-inline-start: var(--indent);
+}
+.doc-tree li {
+  position: relative;
+  min-width: min(100cqi, 2 * var(--target) + 108px);
+}
+/* Give deep branches room to read the selected name when scrolling them into view. */
+:where(.doc-tree .doc-tree .doc-tree .doc-tree) .doc-tree li {
+  min-width: min(100cqi, 2 * var(--target) + var(--deep-name, 176px));
 }
 .tree-row {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--target) minmax(0, 1fr) var(--target);
   align-items: center;
   border-radius: 6px;
 }
 .tree-row[data-selected] {
   background: var(--selected);
 }
-.tree-row > :first-child {
-  flex: 1;
+/* Each guide continues past the whole subtree until it meets the last sibling. */
+.doc-tree .doc-tree > li:not(:last-child)::before,
+.doc-tree .doc-tree > li > .tree-row::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--target) / 2 - var(--indent));
+  top: 0;
+  pointer-events: none;
+}
+.doc-tree .doc-tree > li:not(:last-child)::before {
+  bottom: 0;
+  border-inline-start: 1px solid var(--guide);
+}
+.doc-tree .doc-tree > li > .tree-row::before {
+  height: 50%;
+  width: calc(var(--indent) - 9px);
+  border-bottom: 1px solid var(--guide);
+}
+.doc-tree .doc-tree > li:last-child > .tree-row::before {
+  border-inline-start: 1px solid var(--guide);
+  border-end-start-radius: 4px;
+}
+.doc-tree .doc-tree > li > .tree-row:not(:has(> [aria-expanded]))::before {
+  width: calc(var(--indent) + var(--target) / 2 - 2px);
+}
+/* A leaf keeps the same space for the disclosure as a folder with children. */
+.library nav .tree-row > :is(a, .empty-folder) {
+  grid-column: 2;
+  min-width: 0;
+  padding-inline: 4px;
+  gap: 6px;
+}
+.library nav .tree-disclosure {
+  justify-content: center;
+  padding: 0;
+  min-width: 0;
+}
+.library nav .tree-folder {
+  grid-column: 1 / 3;
+  display: grid;
+  grid-template-columns: var(--target) 20px minmax(0, 1fr);
+  gap: 0;
+  padding: 0 4px 0 0;
+}
+.tree-folder > svg:nth-child(2) {
+  justify-self: end;
+}
+.tree-folder span {
+  margin-left: 6px;
+}
+.tree-row [aria-expanded] > svg:first-child {
+  justify-self: center;
+  width: 14px;
+  height: 14px;
+}
+.tree-row [aria-expanded="true"] > svg:first-child {
+  transform: rotate(90deg);
+}
+.tree-row > :focus-visible {
+  box-shadow: inset 0 0 0 2px var(--change);
+  outline-offset: -2px;
+}
+.tree-row .copy-reference {
+  grid-column: 3;
   min-width: 0;
 }
 .library nav .copy-reference {
@@ -166,30 +246,6 @@ dialog.reference [role="status"] {
   padding-block: 12px;
   border-bottom: 1px solid var(--rule);
 }
-.library [aria-expanded="true"] > svg:first-child {
-  transform: rotate(90deg);
-}
-.folder-page {
-  display: flex;
-  align-items: center;
-}
-.library .folder-page button[aria-expanded] {
-  width: var(--target);
-  min-width: var(--target);
-  justify-content: start;
-  padding: 0 0 0 8px;
-  flex-shrink: 0;
-}
-/* The page icon lines up with the folder icons above and below it. */
-.library nav .folder-page a {
-  min-width: 0;
-  padding-left: 4px;
-}
-.branch {
-  margin-left: 12px;
-  padding-left: 8px;
-  border-left: 1px solid var(--rule);
-}
 .library nav a[aria-current] {
   color: var(--ink);
   background: var(--selected);
@@ -215,13 +271,6 @@ dialog.reference [role="status"] {
   padding-block: 4px;
 }
 @media (pointer: coarse) {
-  .library .folder-page button[aria-expanded] {
-    justify-content: center;
-    padding: 0;
-  }
-  .library nav .folder-page a > svg {
-    display: none;
-  }
   .library-divider {
     inset: calc(50% - 32px) -28px auto auto;
     width: 44px;
