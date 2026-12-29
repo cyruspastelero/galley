@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { desktopEnvironment } from "../confluence/environment.js";
 import { escapeHtml } from "../core/html.js";
 
 export interface Launcher {
@@ -23,5 +24,7 @@ export function openBrowser(file: string): void {
   const [command, args] =
     process.platform === "darwin" ? ["open", [file]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", file]] : ["xdg-open", [file]];
   // The private file is also available by hand on machines without a browser.
-  spawn(command as string, args as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+  const child = spawn(command as string, args as string[], { stdio: "ignore", detached: true, env: desktopEnvironment() });
+  child.once("error", () => process.stderr.write("galley: Could not open the browser. Open the private launcher file by hand.\n"));
+  child.unref();
 }

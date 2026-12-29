@@ -1,13 +1,14 @@
 import { spawn } from "node:child_process";
+import { desktopEnvironment } from "../confluence/environment.js";
+import { UsageError } from "./usage.js";
 
 function run(command: string, args: string[], input: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "ignore", "pipe"] });
-    let errors = "";
-    child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`${command} failed: ${errors.trim() || `exit code ${code}`}`))));
-    child.stdin.on("error", reject);
+    const child = spawn(command, args, { stdio: ["pipe", "ignore", "ignore"], env: desktopEnvironment() });
+    const failed = () => reject(new UsageError(`Could not use ${command} to write to the clipboard. Use the copy button in the app instead.`));
+    child.on("error", failed);
+    child.on("close", (code) => (code === 0 ? resolve() : failed()));
+    child.stdin.on("error", failed);
     child.stdin.end(input);
   });
 }
@@ -36,5 +37,5 @@ export async function writeClipboard(html: string, text: string): Promise<void> 
       : (["xclip", ["-selection", "clipboard", "-t", type]] as const);
     return run(command, [...args], html || text);
   }
-  throw new Error("Copying from the terminal works on macOS and Linux. Use the copy button in the app instead.");
+  throw new UsageError("Copying from the terminal works on macOS and Linux. Use the copy button in the app instead.");
 }

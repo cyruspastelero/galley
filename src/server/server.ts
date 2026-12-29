@@ -16,6 +16,7 @@ import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireStri
 import { MirrorRoutes } from "./mirror-routes.js";
 import { createFromTemplate } from "./new-doc.js";
 import { DocStore, StoreError } from "./store.js";
+import { warn } from "./warnings.js";
 
 export const VERSION = "0.7.0";
 /** A stable label for links, never a credential. The root is the canonical path from DocStore. */
@@ -229,7 +230,7 @@ export async function startServer(folder: string, port: number, { syncEveryMs, i
   const store = await DocStore.open(folder);
   const noted = (work: Promise<void>): void => {
     work.catch((error: unknown) => {
-      if (!(error instanceof StoreError)) process.stderr.write(`galley: a change was not noted in the history: ${String(error)}\n`);
+      if (!(error instanceof StoreError)) warn("change", error);
     });
   };
   const settings = ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name));
@@ -253,7 +254,7 @@ export async function startServer(folder: string, port: number, { syncEveryMs, i
   let isClosing = false;
   try {
     const actualPort = await listen(server, port);
-    const looking = store.noteAll(() => isClosing).catch((error: unknown) => void process.stderr.write(`galley: the docs were not all noted in the history: ${String(error)}\n`));
+    const looking = store.noteAll(() => isClosing).catch((error: unknown) => warn("scan", error));
     if (syncEveryMs) mirror.schedule(syncEveryMs);
     // Not "localhost": that can also mean ::1, where another account's program may be listening for the key.
     const url = `http://127.0.0.1:${actualPort}`;

@@ -8,10 +8,11 @@ import { localId, localLink } from "../core/local-link.js";
 import { writeWhole } from "../server/history-files.js";
 import { startServer, workspaceId, type RunningServer } from "../server/server.js";
 import { DocStore, isDocPath } from "../server/store.js";
+import { warn } from "../server/warnings.js";
 import { openBrowser, writeLauncher } from "./browser.js";
 import { quote } from "./confluence.js";
 import { localPath } from "./locate.js";
-import { print, printJson, printable } from "./output.js";
+import { print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 
 export const DEFAULT_PORT = 4517;
@@ -114,7 +115,7 @@ async function start(root: string, port: number | null): Promise<OpenFolder> {
       process.off("SIGINT", close);
       process.off("SIGTERM", close);
       void withConfigLock("open", shutdown).then(() => process.exit(0), (error: unknown) => {
-        process.stderr.write(`galley: could not close Galley: ${printable(String(error))}\n`);
+        warn("shutdown", error);
         process.exit(1);
       });
     };

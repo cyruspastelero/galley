@@ -5,6 +5,7 @@ import type { DocVersion, Fate, Writer } from "../core/types.js";
 import { DOC_FOLDER, isPrivate, isReallyIn, makeFolder, namesIn, readFrom, realFolder, remove, TEMPORARY_FILE, TEXT_FILE, VERSION_FILE, writeWhole } from "./history-files.js";
 import { foldCase, isDocPath, isSameFile } from "./store.js";
 import { drop, type Entry, thin } from "./history-limits.js";
+import { warningText } from "./warnings.js";
 
 const TIDY_EVERY_MS = 24 * 60 * 60_000;
 /** Within this time, a change seen on disk and one that says who made it are the same change. */
@@ -91,7 +92,7 @@ function parseEntry(id: string, text: string | null): Stored | null {
 const told = new Set<string>();
 /** A command can open the same folder more than once. */
 function tellOnce(message: string): void {
-  if (!told.has(message)) process.stderr.write(`galley: ${message}\n`);
+  if (!told.has(message)) process.stderr.write(`galley: warning: ${message}\n`);
   told.add(message);
 }
 
@@ -245,7 +246,7 @@ export class History {
       return await work();
     } catch (error: unknown) {
       if (this.problem === null) {
-        this.problem = `Old versions of your docs cannot be kept in .galley/history. Saving still works. ${error instanceof Error ? error.message : String(error)}`;
+        this.problem = warningText("history", error);
         this.onProblem(this.problem);
       }
       return null;

@@ -182,30 +182,33 @@ function isAtlassianHost({ protocol, hostname }: URL): boolean {
   return protocol === "https:" && /\.(atlassian\.com|atlassian\.net)$/.test(hostname);
 }
 
-function explain(status: number, detail: string): string {
+function explain(status: number): string {
   if (status === 401) return "Confluence did not accept the email and API token. Connect again with a current token.";
   if (status === 403) return "Your Confluence account is not allowed to do that here.";
   if (status === 404) return "Confluence could not find that, or your account cannot see it.";
   if (status === 409) return "The page changed in Confluence at the same moment. Try again.";
   if (status === 413) return "The document is too large for Confluence. The limit is 5 MB.";
   if (status === 429) return "Confluence is limiting requests. Wait a minute and try again.";
-  return `Confluence answered ${status}${detail ? `: ${detail}` : "."}`;
+  return `Confluence answered ${status}.`;
 }
 
-async function readDetail(response: Response): Promise<string> {
-  const body = await response.text();
+/** Error responses can echo page content. Only the status is safe to show. */
+async function rejectResponse(response: Response): Promise<never> {
+  const error = new ConfluenceError(response.status, explain(response.status));
+  await response.body?.cancel().catch(() => { throw error; });
+  throw error;
+}
+
+async function readJson(response: Response): Promise<Json> {
   try {
-    const data = asRecord(JSON.parse(body));
-    const first = Array.isArray(data["errors"]) ? asRecord(data["errors"][0]) : {};
-    const detail = first["detail"] ?? first["title"] ?? data["message"];
-    return typeof detail === "string" ? detail.slice(0, 300) : "";
+    return asRecord(await response.json());
   } catch {
-    return ""; // An HTML error page says nothing the status does not.
+    throw new ConfluenceError(502, "Confluence sent an unreadable response.");
   }
 }
 
 async function readFile(response: Response): Promise<Uint8Array<ArrayBuffer>> {
-  if (!response.ok || !response.body) throw new ConfluenceError(response.status, explain(response.status, ""));
+  if (!response.ok || !response.body) return rejectResponse(response);
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -234,6 +237,11 @@ export class ConfluenceClient {
     private readonly pace: Pace | null = null,
   ) {}
 
+  /** The CLI or another app window can replace the login while this client is still connected. */
+  usesCredentials({ site, email, token }: Credentials): boolean {
+    return this.credentials.site === site && this.credentials.email === email && this.credentials.token === token;
+  }
+
   /** Tokens limited to scopes are refused on the site itself and only work through Atlassian's gateway. */
   static async connect(credentials: Credentials, pace: Pace | null = null): Promise<{ client: ConfluenceClient; person: Person }> {
     const direct = new ConfluenceClient(credentials, undefined, undefined, undefined, pace);
@@ -248,14 +256,14 @@ export class ConfluenceClient {
 
   private async throughGateway(): Promise<ConfluenceClient> {
     const response = await fetch(`${this.base}/_edge/tenant_info`, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
-    const cloudId = response.ok ? asRecord(await response.json())["cloudId"] : undefined;
-    if (typeof cloudId !== "string") throw new ConfluenceError(401, explain(401, ""));
+    const cloudId = response.ok ? (await readJson(response))["cloudId"] : undefined;
+    if (typeof cloudId !== "string") throw new ConfluenceError(401, explain(401));
     return new ConfluenceClient(this.credentials, `${this.gateway}/ex/confluence/${encodeURIComponent(cloudId)}`, undefined, undefined, this.pace);
   }
 
   async me(): Promise<Person> {
     const data = await this.call("GET", "/wiki/rest/api/user/current");
-    if (data["type"] === "anonymous") throw new ConfluenceError(401, explain(401, ""));
+    if (data["type"] === "anonymous") throw new ConfluenceError(401, explain(401));
     return { accountId: text(data, "accountId"), displayName: text(data, "displayName") };
   }
 
@@ -360,8 +368,15 @@ export class ConfluenceClient {
     if (data["status"] !== "current") throw new ConfluenceError(404, "The page is no longer in its space.");
     const page = this.toPage(data);
     if (page.id !== id) throw new ConfluenceError(502, "Confluence answered about another page.");
-    const body: unknown = JSON.parse(text(asRecord(asRecord(data["body"])["atlas_doc_format"]), "value"));
-    if (!isDocument(body)) throw new ConfluenceError(502, "Confluence sent a page without a readable document body.");
+    const source = text(asRecord(asRecord(data["body"])["atlas_doc_format"]), "value");
+    const unreadable = new ConfluenceError(502, "Confluence sent a page without a readable document body.");
+    let body: unknown;
+    try {
+      body = JSON.parse(source);
+    } catch {
+      throw unreadable;
+    }
+    if (!isDocument(body)) throw unreadable;
     return { page, body };
   }
 
@@ -475,7 +490,7 @@ export class ConfluenceClient {
     if (reason) throw new ConfluenceError(409, reason);
     await checks.beforeDelete?.(page);
     const response = await this.request("DELETE", `/wiki/api/v2/pages/${encodeURIComponent(id)}`);
-    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
+    if (!response.ok) return rejectResponse(response);
   }
 
   /** Without a parent, Confluence puts the page under the home page of the space, unless it `isTopLevel`. */
@@ -581,7 +596,7 @@ export class ConfluenceClient {
 
   async classify(pageId: string, level: string): Promise<void> {
     const response = await this.request("PUT", `/wiki/api/v2/pages/${encodeURIComponent(pageId)}/classification-level`, { id: level, status: "current" });
-    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
+    if (!response.ok) return rejectResponse(response);
   }
 
   /** Confluence answers with the address of the file, which already grants access. The token is not sent there. */
@@ -636,8 +651,8 @@ export class ConfluenceClient {
 
   private async call(method: string, path: string, body?: Json | readonly Label[] | FormData): Promise<Json> {
     const response = await this.request(method, path, body);
-    if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
-    return asRecord(await response.json());
+    if (!response.ok) return rejectResponse(response);
+    return readJson(response);
   }
 
   private request(method: string, path: string, body?: Json | readonly Label[] | FormData, redirect: "error" | "manual" = "error"): Promise<Response> {

@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Mirror, Session } from "../confluence/mirror.js";
 import { PublishError } from "../confluence/publish.js";
 import { HttpError, requireString, sendJson } from "./http.js";
+import { warn } from "./warnings.js";
 
 /** Closing Galley does not wait longer than this for an answer from Confluence. */
 const CLOSE_WAIT_MS = 3_000;
@@ -82,7 +83,7 @@ export class MirrorRoutes {
       this.onError(error);
       // The mirror keeps the reason for the app to show. Being busy only means that another sync is doing the work.
       if (error instanceof PublishError && ["busy", "unsynced", "damaged"].includes(error.code)) return;
-      process.stderr.write(`galley: syncing with Confluence failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      warn("sync", error);
     }
   }
 

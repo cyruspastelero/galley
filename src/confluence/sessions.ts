@@ -1,5 +1,5 @@
 import type { DocStore } from "../server/store.js";
-import { ConfluenceClient, parseSite } from "./client.js";
+import { ConfluenceClient, type Credentials, parseSite } from "./client.js";
 import { findParent, PageLinks } from "./links.js";
 import type { Session } from "./mirror.js";
 import { mirrorAbove } from "./mirrors.js";
@@ -7,13 +7,18 @@ import type { Pace } from "./pace.js";
 import { PublishError } from "./publish.js";
 import { listAccounts, loadCredentials } from "./settings.js";
 
-/** Connects with the account of exactly this site. Null when nothing is connected at all. */
-export async function openSessionOn(site: string, pace: Pace | null = null): Promise<Session | null> {
+/** The saved login for exactly this site. Null when nothing is connected at all. */
+export async function credentialsOn(site: string): Promise<Credentials | null> {
   const credentials = await loadCredentials(site);
-  if (credentials && credentials.site === site) return { ...(await ConfluenceClient.connect(credentials, pace)), site };
+  if (credentials && credentials.site === site) return credentials;
   const others = (await listAccounts()).map((account) => account.site).filter((other) => other !== site);
   if (others.length === 0) return null;
   throw new PublishError("wrong-site", `This belongs to ${site}, but you are connected to ${others.join(" and ")}. Connect ${site} too. The others stay connected.`);
+}
+
+export async function openSessionOn(site: string, pace: Pace | null = null): Promise<Session | null> {
+  const credentials = await credentialsOn(site);
+  return credentials && { ...(await ConfluenceClient.connect(credentials, pace)), site };
 }
 
 /** The site a page or space address is on. Null for a page number. */

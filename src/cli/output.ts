@@ -48,5 +48,8 @@ export function describeError(error: unknown): Problem {
   if (error instanceof ConfluenceError) return { code: error.code, message };
   const code = error instanceof Error && "code" in error ? String(error.code) : "";
   if (code === "ENOENT") return { code: "missing", message: "That file or folder does not exist." };
-  return { code: code.startsWith("ERR_PARSE_ARGS") ? "usage" : "failed", message };
+  if (code.startsWith("ERR_PARSE_ARGS")) return { code: "usage", message: "Check the command options. Run galley --help for usage." };
+  if (code === "EACCES" || code === "EPERM") return { code: "failed", message: "Permission denied. Check file and folder permissions." };
+  if (code === "EADDRINUSE") return { code: "failed", message: "The requested port is already in use." };
+  return { code: "failed", message: "Galley could not finish that command." };
 }

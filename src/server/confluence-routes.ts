@@ -12,9 +12,10 @@ import { Publisher, PublishError, type PublishRequest } from "../confluence/publ
 import { ReplaceCanceller } from "../confluence/replace-cancel.js";
 import { Replacer } from "../confluence/replace.js";
 import { Pusher, type PushOptions } from "../confluence/push.js";
-import { openSessionOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
+import { credentialsOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
 import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, sendJson } from "./http.js";
+import { warn } from "./warnings.js";
 import { folderSession, importedFolders, importPages, syncImportedFolder } from "./imported-folders.js";
 import type { SyncProgress } from "../core/progress.js";
 import type { Doc } from "../core/types.js";
@@ -36,7 +37,7 @@ const PNG_SIGNATURE = "89504e470d0a1a0a";
 export class ConfluenceRoutes {
   readonly links: PageLinks;
   /** One for each site, so a token only ever goes to its own. */
-  private readonly connections = new Map<string, Promise<Connection | null>>();
+  private readonly connections = new Map<string, Promise<Connection>>();
 
   constructor(
     private readonly store: DocStore,
@@ -259,7 +260,7 @@ export class ConfluenceRoutes {
       const links = new PageLinks(this.store.root, "inclusive");
       return await withDrawings(doc, (await links.all())[doc.path], (link) => links.originals(link), this.store);
     } catch (error: unknown) {
-      process.stderr.write(`galley: the draw.io pictures of ${doc.path} are not shown: ${String(error)}\n`);
+      warn("drawings", error);
       return doc;
     }
   }
@@ -360,7 +361,7 @@ export class ConfluenceRoutes {
     try {
       await change(this.links);
     } catch (error: unknown) {
-      process.stderr.write(`galley: the Confluence page link was not updated: ${String(error)}\n`);
+      warn("link", error);
     }
   }
 
@@ -371,15 +372,20 @@ export class ConfluenceRoutes {
 
   private async current(site: string | null): Promise<Connection | null> {
     if (site === null) return null;
+    // Check the saved login once per Confluence operation. A different account can have the same site.
+    const credentials = await credentialsOn(site);
+    if (!credentials) {
+      this.connections.delete(site);
+      return null;
+    }
     const known = this.connections.get(site);
-    if (known && (await connectedSites()).includes(site)) return known; // It may have been disconnected on the command line.
-    const opening = openSessionOn(site).then((session) => session && this.build(session));
+    if (known && (await known).client.usesCredentials(credentials)) return known;
+    const opening = ConfluenceClient.connect(credentials).then((session) => this.build({ ...session, site }));
     this.connections.set(site, opening);
-    const forget = (): void => {
+    // Keep a failed login from blocking a later attempt.
+    opening.catch(() => {
       if (this.connections.get(site) === opening) this.connections.delete(site);
-    };
-    // Try again next time: the network or the Keychain may be back, or "galley connect" was run meanwhile.
-    opening.then((connection) => connection ?? forget(), forget);
+    });
     return opening;
   }
 

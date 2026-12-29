@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { desktopEnvironment } from "./environment.js";
 import type { Account } from "./settings.js";
 
 /** The only place that touches the macOS Keychain. Tests replace this whole file. */
@@ -10,7 +11,7 @@ const nameOf = ({ email, site }: Account): string => `${email}@${site}`;
 
 function security(args: string[], input = ""): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn("/usr/bin/security", args, { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn("/usr/bin/security", args, { stdio: ["pipe", "pipe", "ignore"], env: desktopEnvironment() });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
     child.on("error", reject);

@@ -4,6 +4,7 @@ import { ImportError } from "../confluence/import.js";
 import { PublishError } from "../confluence/publish.js";
 import { SettingsError } from "../confluence/settings.js";
 import { StoreError, type StoreErrorCode } from "./store.js";
+import { warn } from "./warnings.js";
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 /** Publishing sends the pictures along with the request. */
@@ -87,6 +88,6 @@ export function sendError(response: ServerResponse, error: unknown): void {
   if (error instanceof PublishError) return sendJson(response, 409, { error: error.message, code: error.code, url: error.url, ...(error.approval ? { approval: error.approval } : {}) });
   if (error instanceof ConfluenceError) return sendJson(response, 502, { error: error.message, code: error.code });
   if (error instanceof SettingsError) return sendJson(response, 400, { error: error.message });
-  process.stderr.write(`galley: request failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
-  sendJson(response, 500, { error: "Galley could not finish that. The terminal running it has the details." });
+  warn("request", error);
+  sendJson(response, 500, { error: "Galley could not finish that request. Try again." });
 }

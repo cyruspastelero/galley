@@ -7,6 +7,7 @@ import type { SyncProgress } from "../core/progress.js";
 import { SECURITY_HEADERS } from "./http.js";
 import { liveFile, readLiveEdits } from "./live.js";
 import { type DocStore, isDocPath } from "./store.js";
+import { warn } from "./warnings.js";
 
 const HEARTBEAT_MS = 25_000;
 const LOOK_EVERY_MS = 1_000;
@@ -61,7 +62,7 @@ export class DocEvents {
       if (type === "removed" && (events.expiry || events.reading)) events.refreshActivity();
     };
     watcher.on("add", forward("added")).on("change", forward("changed")).on("unlink", forward("removed"));
-    watcher.on("error", (error) => process.stderr.write(`galley: watching the folder failed: ${String(error)}\n`));
+    watcher.on("error", (error) => warn("watch", error));
     await new Promise<void>((resolve) => watcher.once("ready", resolve));
     return events;
   }
