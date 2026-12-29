@@ -15,9 +15,10 @@ Confluence gets it as a picture.
 
 1. The space must be copied here first: `galley sync --json`. If that answers `not-connected`, ask the reader to run
    `galley connect`. If anything was edited in Confluence or here since, sort that out before you start.
-2. Run `galley survey <folder> --json`. It lists what needs work: draw.io diagrams, empty pages, similar titles, untidy
-   folders, broken links and other names in the text. Add `--authors` to ask Confluence who else is listed on each page, such
-   as an AI connector. Look at `authors.unread` too: those pages were not checked.
+2. Run `galley survey <folder> --json`. It lists what needs work: empty pages, similar titles, untidy folders, broken links
+   and other names in the text. `diagrams.left` counts the old diagrams, and `diagrams.byTool` says which tools made them.
+   `diagrams.pictures` counts pictures: look at each one, because it may show a diagram. Add `--authors` to ask Confluence who
+   else is listed on each page, such as an AI connector. Look at `authors.unread` too: those pages were not checked.
 3. Read the pages, not only the survey. Folders and titles can be wrong about what is inside.
 
 ## 2. Agree on a plan before you change anything
