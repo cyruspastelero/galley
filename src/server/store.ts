@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { buildDoc, summarize } from "../core/document.js";
 import { hashText } from "../core/parse.js";
 import type { Doc, DocSummary, SearchResult } from "../core/types.js";
@@ -168,6 +168,18 @@ export class DocStore {
       await writeFile(target, bytes, { flag: "wx" });
       return trashedTo;
     });
+  }
+
+  /**
+   * Where a doc or folder really is, by the same rules as reading it, with links and the case of folder names followed. For
+   * deciding what may be done with it. It does not have to be there yet.
+   */
+  async locate(path: string): Promise<string> {
+    const file = path.toLowerCase().endsWith(".md") ? await this.resolveDoc(path) : await this.resolve(path);
+    const parent = dirname(file);
+    let existing = parent;
+    while (!(await lstat(existing).then(() => true, () => false))) existing = dirname(existing);
+    return join(await realpath(existing), relative(existing, parent), basename(file));
   }
 
   /** True when nothing has this name, not even something that cannot be shown. Only then was a doc really deleted. */

@@ -216,6 +216,12 @@ async function placesOf(root: string, path: string): Promise<string[]> {
   return [folder ? join(folder, basename(file)) : file, ...(real ? [real] : [])];
 }
 
+/** From the folder Galley has open, only a mirror inside it can be used, or the one it is in itself. */
+export function assertReachable(root: string, { folder, record }: FoundMirror): void {
+  if (isWithin(folder, root) || root === folder || isWithin(root, folder)) return;
+  throw new PublishError("local-only", `"${record.folder}" is outside the open folder.`);
+}
+
 export function assertAccount({ site, accountId, spaceName }: MirrorRecord, who: { site: string; accountId: string }): void {
   if (site !== who.site) throw new PublishError("wrong-site", `This folder copies "${spaceName}" on ${site}, but you are connected to ${who.site}.`);
   if (accountId !== who.accountId) {

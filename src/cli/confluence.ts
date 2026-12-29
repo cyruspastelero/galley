@@ -74,7 +74,7 @@ export async function publish(file: string, flags: PublishFlags): Promise<void> 
     pictures: new Map(),
     overwrite: flags.overwrite ?? null,
   };
-  const found = await mirrorOf(join(store.root, ...path.split("/")));
+  const found = await mirrorOf(await store.locate(path));
   const result = found
     ? await new Mirror(await DocStore.open(found.root)).publish({ ...request, path: found.path }, session)
     : await new Publisher(client, person, site, store, new PageLinks(store.root)).publish(request);

@@ -4,7 +4,7 @@ import { ConfluenceClient, type Person } from "../confluence/client.js";
 import { findParent, PageLinks } from "../confluence/links.js";
 import { personalSpaceLink } from "../confluence/import.js";
 import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
-import { isWithin, mirrorAbove } from "../confluence/mirrors.js";
+import { assertReachable, isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { moveByHand } from "../confluence/mirror-files.js";
 import { Publisher, PublishError, type PublishRequest } from "../confluence/publish.js";
 import { Pusher, type PushOptions } from "../confluence/push.js";
@@ -109,8 +109,9 @@ export class ConfluenceRoutes {
 
   /** The mirror this doc is in, which can belong to another docs folder than the open one. */
   private async placeInMirror(path: string): Promise<{ mirror: Mirror; root: string; path: string } | null> {
-    const found = await mirrorOf(join(this.store.root, ...path.split("/")));
+    const found = await mirrorOf(await this.store.locate(path));
     if (!found) return null;
+    assertReachable(this.store.root, found);
     const mirror = found.root === this.store.root ? this.mirror : new Mirror(await DocStore.open(found.root));
     return { mirror, root: found.root, path: found.path };
   }

@@ -8,6 +8,7 @@ import { Mirror } from "../src/confluence/mirror.js";
 import { type MirrorRecord, Mirrors } from "../src/confluence/mirrors.js";
 import { MirrorRoutes } from "../src/server/mirror-routes.js";
 import { DocStore } from "../src/server/store.js";
+import { hashText } from "../src/core/parse.js";
 import { connectAs, kinds, type Kit, openKit, SITE } from "./mirror-kit.js";
 
 let kit: Kit;
@@ -108,6 +109,14 @@ describe("pages that left the space", () => {
     expect((await kit.trashed()).join()).toContain("old text");
     expect((await kit.plan()).steps).toEqual([]);
     expect(kit.fake.pages.has("204")).toBe(true);
+  });
+
+  it("come back when they are restored in Confluence", async () => {
+    kit.deletePage("204");
+    await kit.sync();
+    kit.fake.pages.set("204", kit.fake.trash.get("204")!);
+    expect((await kit.sync()).changes).toEqual([]);
+    expect(await kit.read(NOTES)).toContain("old text");
   });
 
   it("stay when the doc has edits", async () => {
@@ -290,6 +299,17 @@ describe("with syncing off", () => {
     expect(await kit.view()).toMatchObject({ isSynced: false, error: null, changes: [{ kind: "edited", path: REFUNDS }] });
   });
 
+  it("a sync that was waiting for its turn does not start any more", async () => {
+    await kit.setSynced(true);
+    kit.editPage("203", "newer");
+    await new Mirrors().update(kit.root, { running: { id: "other", pid: process.ppid, startedAt: Date.now(), isSync: false } });
+    const waiting = post("/api/mirror/sync");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Mirrors().update(kit.root, { isSynced: false, running: null });
+    expect(await waiting).toMatchObject({ status: 409, body: { code: "unsynced" } });
+    expect(await kit.read(PAYOUTS)).toContain("payout text");
+  });
+
   it("turning it on brings the changes first", async () => {
     kit.editPage("203", "newer");
     expect((await kit.setSynced(true)).isSynced).toBe(true);
@@ -338,7 +358,7 @@ describe("a doc outside the copy never reaches Confluence", () => {
   it("when a link in the copy leads to it", async () => {
     await unlink(join(kit.root, REFUNDS));
     await symlink(join(kit.root, "secret.md"), join(kit.root, REFUNDS));
-    const answer = await post("/api/confluence/publish", { path: REFUNDS, baseHash: null });
+    const answer = await post("/api/confluence/publish", { path: REFUNDS, baseHash: hashText(await kit.read("secret.md")) });
     expect(answer.status).not.toBe(200);
     await kit.push();
     expect([...kit.fake.pages.values()].some(({ body }) => JSON.stringify(body).includes("Secret"))).toBe(false);
@@ -348,8 +368,8 @@ describe("a doc outside the copy never reaches Confluence", () => {
 
   it("when a link outside leads into the copy", async () => {
     await symlink(join(kit.root, REFUNDS), join(kit.root, "link.md"));
-    const answer = await post("/api/confluence/publish", { path: "link.md", baseHash: null });
-    expect(answer.status).not.toBe(200);
+    const answer = await post("/api/confluence/publish", { path: "link.md", baseHash: hashText(await kit.read(REFUNDS)) });
+    expect(answer).toMatchObject({ status: 409, body: { code: "local-only" } });
     expect(kit.writes()).toBe(0);
   });
 
@@ -461,6 +481,13 @@ describe("the timer", () => {
     connectAs(SITE);
     await until(async () => (await kit.view()).errorCode === null);
   });
+});
+
+it("trashes a doc only while it has the text that was checked", async () => {
+  await kit.put("a.md", "# A\n");
+  const store = await DocStore.open(kit.root);
+  await expect(store.trash("a.md", "another-hash")).rejects.toMatchObject({ code: "conflict" });
+  expect(await kit.read("a.md")).toBe("# A\n");
 });
 
 it("refuses a second copy in a folder inside or around the first", async () => {

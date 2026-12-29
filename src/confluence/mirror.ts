@@ -193,6 +193,8 @@ export class Mirror {
   }
 
   async add(path: string, under: string | null): Promise<string> {
+    await this.store.locate(path);
+    if (under !== null) await this.store.locate(under);
     const record = await this.require();
     const own = await this.own(record);
     const home = (await readDocs(own.store, own.links, record)).linked.get(record.homeId ?? "");
@@ -202,11 +204,13 @@ export class Mirror {
   }
 
   async copy(path: string): Promise<{ path: string; leftOut: number }> {
+    await this.store.locate(path);
     return copyFromMirror(this.store, this.links, await this.require(), path);
   }
 
   /** Takes Confluence's version of a doc in a conflict. The one here goes to the trash first. */
   async resolve(path: string, session: Session): Promise<void> {
+    await this.store.locate(path);
     const before = await this.require();
     assertAccount(before, { site: session.site, accountId: session.person.accountId });
     assertSynced(before);

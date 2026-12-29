@@ -37,12 +37,16 @@ const nameOf = ({ path, title }: Pick<Doc, "path" | "title">): string => (basena
  * enters one becomes a new page, whatever page it had, and takes its pictures along.
  */
 export async function moveByHand(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
+  for (const path of [from, to]) await store.locate(path);
   const moves = await plannedMoves(store, from, to);
   const folders = await mirrorFolders();
-  const mirrorOf = (path: string): string | null => folders.find((folder) => isWithin(join(store.root, ...path.split("/")), folder)) ?? null;
+  const mirrorOf = async (path: string): Promise<string | null> => {
+    const file = await store.locate(path);
+    return folders.find((folder) => isWithin(file, folder)) ?? null;
+  };
   const entering: string[] = [];
   for (const [source, target] of moves) {
-    const [left, entered] = [mirrorOf(source), mirrorOf(target)];
+    const [left, entered] = [await mirrorOf(source), await mirrorOf(target)];
     if (left === entered) continue;
     if (left !== null) throw new StoreError("invalid", `"${source}" is in the copy of your Confluence space, so it cannot be moved out. Copy it instead.`);
     if (await store.isLink(source)) throw new StoreError("invalid", `"${source}" is only a link to another file, so it cannot go to Confluence.`);
@@ -51,7 +55,7 @@ export async function moveByHand(store: DocStore, links: PageLinks, from: string
   const doc = await moveDoc(store, links, from, to);
   for (const path of entering) {
     await links.remove(path);
-    await bringPictures(store, path, mirrorOf(path)!);
+    await bringPictures(store, path, (await mirrorOf(path))!);
   }
   return entering.length ? store.read(doc.path) : doc;
 }
