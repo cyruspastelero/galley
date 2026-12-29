@@ -25,6 +25,8 @@ interface Scene {
   strength: number;
   /** Lanes share their borders, so only the first one draws its top. */
   hasLane: boolean;
+  /** Titles of groups, drawn last so that no arrow runs through the words. */
+  titles: string[];
 }
 
 /** What an element knows from the groups around it. */
@@ -62,14 +64,14 @@ function find(element: Element, test: (element: Element) => boolean): Element | 
 export function fineliner(svg: string, icons: IconSet): string {
   const root = readMarkup(svg);
   const kind = /\bmermaid-([\w-]+)/.exec(classesOf(root))?.[1] ?? "";
-  const scene: Scene = { isChart: !BOXES_AND_LINES.has(kind), hasLane: false, icons, strength: strengthFor(root.attrs["viewBox"] ?? ""), colors: colorsOf(root.attrs["style"] ?? "") };
+  const scene: Scene = { isChart: !BOXES_AND_LINES.has(kind), hasLane: false, titles: [], icons, strength: strengthFor(root.attrs["viewBox"] ?? ""), colors: colorsOf(root.attrs["style"] ?? "") };
   const place: Place = { name: kind, classes: "", fill: undefined, stroke: undefined, isMarked: false, isTinted: false, isReply: false, screen: null, group: null, condition: null, table: null };
   const { style, id: _id, width: _width, ...attrs } = safeAttrs(root.attrs);
   const [, , width, height] = (attrs["viewBox"] ?? "").split(/[ ,]+/);
   const kept = scene.isChart ? { style: (style ?? "").replace(/max-width:[^;]*;?/, "") } : {};
   const body = root.children.map((child) => (typeof child === "string" ? "" : draw(child, place, scene))).join("");
   const head = writeAttrs({ ...attrs, ...kept, width, height, "font-family": FONT_STACK, "font-size": FONT_SIZE });
-  return `<svg${head}><style>${fontFace}</style>${body}</svg>`;
+  return `<svg${head}><style>${fontFace}</style>${body}${scene.titles.join("")}</svg>`;
 }
 
 function strengthFor(viewBox: string): number {
@@ -322,7 +324,10 @@ function drawText(element: Element, place: Place, scene: Scene): string {
   const isField = /\b(attribute-|member\b)/.test(classesOf(element));
   const marks = place.isMarked && !isField ? lines.map((line) => highlight(line, x, anchor, size ?? FONT_SIZE, scene.strength)).join("") : "";
   const head = writeAttrs({ x: x ?? attrs["x"], y: attrs["y"], "text-anchor": anchor, transform: attrs["transform"] || undefined, "font-size": size, "dominant-baseline": attrs["dominant-baseline"], fill: isOwnColor ? written : INK, "xml:space": attrs["xml:space"], ...(crosses ? { stroke: PAPER, "stroke-width": 5, "stroke-linejoin": "round", "paint-order": "stroke" } : {}) });
-  return `${marks}<text${head}>${element.children.map((child) => span(child, x)).join("")}</text>`;
+  const text = `${marks}<text${head}>${element.children.map((child) => span(child, x)).join("")}</text>`;
+  if (!isTitle) return text;
+  scene.titles.push(`<g${writeAttrs({ "data-id": place.name })}>${lines.map((line) => paper(line, x!)).join("")}${text}</g>`);
+  return "";
 }
 
 function span(child: Element | string, x: number | undefined): string {
@@ -348,6 +353,11 @@ function linesOf(element: Element): Line[] {
   const spans = elementsOf(element).filter(({ attrs }) => attrs["y"] !== undefined || attrs["x"] !== undefined);
   if (!spans.length) return [{ x, y, text: textOf(element) }];
   return spans.map((part) => ({ x: Number.parseFloat(part.attrs["x"] ?? `${x}`), y: Number.parseFloat(part.attrs["y"] ?? `${y}`), text: textOf(part) }));
+}
+
+/** White behind the words of a title, a little wider than they are. */
+function paper({ text, y }: Line, x: number): string {
+  return `<rect${writeAttrs({ x: x - 4, y: y - FONT_SIZE, width: Math.round(textWidth(text, FONT_SIZE)) + 8, height: FONT_SIZE + 6, fill: PAPER })}/>`;
 }
 
 function highlight(line: Line, x: number | undefined, anchor: string | undefined, size: number, strength: number): string {

@@ -4,7 +4,7 @@ import { addEditButtons, useDiagramEditor } from "./EditDiagram";
 import { diagram } from "./images";
 import type { Proof } from "./proof";
 
-const Content = memo(function Content({ html }: { html: string }) {
+const Content = memo(function Content({ html, doc }: { html: string; doc: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelectorAll("pre, code, kbd").forEach((node) => node.setAttribute("translate", "no"));
@@ -14,7 +14,7 @@ const Content = memo(function Content({ html }: { html: string }) {
       try {
         const image = new Image();
         image.alt = source.textContent ?? "Diagram";
-        image.src = await diagram(image.alt);
+        image.src = await diagram(image.alt, doc);
         await image.decode();
         if (active) source.replaceWith(image);
       } catch {
@@ -24,7 +24,7 @@ const Content = memo(function Content({ html }: { html: string }) {
     return () => {
       active = false;
     };
-  }, [html]);
+  }, [html, doc]);
   return <div ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
@@ -97,7 +97,7 @@ function Blocks({ doc, marks, step, jump }: ReaderProps) {
         >
           <span>{mark >= 0 ? mark + 1 : block.line}</span>
         </button>
-        <Content html={block.html} />
+        <Content html={block.html} doc={doc.path} />
       </section>
     );
   }

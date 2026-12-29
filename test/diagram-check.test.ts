@@ -72,6 +72,7 @@ describe("diagrams that are hard to read get advice", () => {
   it("no description for people who cannot see it", async () => {
     expect(await check("flowchart LR\nA --> B")).toMatchObject([{ level: "warning", line: 1, fix: expect.stringContaining("accTitle:") }]);
     expect(await check("flowchart LR\naccTitle: A leads to B\nA --> B")).toEqual([]);
+    expect(await check("flowchart LR\naccTitle: <what this diagram shows>\nA --> B")).toHaveLength(1);
     expect(await check("mindmap\n  root")).toEqual([]);
   });
 
@@ -84,6 +85,10 @@ describe("diagrams that are hard to read get advice", () => {
     expect(await only("flowchart LR\nA[App] -->|Asks| B[API]\nB -->|Returns orders| A")).toMatchObject({ line: 3, fix: expect.stringContaining("sequence") });
     expect(await only("flowchart LR\nA[App] --> B[API]\nB -.-> A")).toMatchObject({ line: 3 });
     expect(await check("flowchart LR\naccTitle: Screens\nA[List] -->|Taps an order| B[Order]\nB -->|Taps Back| A")).toEqual([]);
+  });
+
+  it("a long answer on the way out of a decision", async () => {
+    expect(await only("flowchart LR\nA{Paid?} -->|Yes, it was paid in full| B\nA -->|No| C")).toMatchObject({ line: 2, fix: expect.stringContaining("three") });
   });
 
   it("two highlights", async () => {

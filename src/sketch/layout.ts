@@ -35,12 +35,12 @@ export function tidy({ layout, flow }: FlowLayout, isSwimlane: boolean): void {
   const decisions = new Set(flow.nodes.filter(({ shape }) => shape === "diam").map(({ id }) => id));
   for (const id of decisions) {
     const exits = flow.edges.filter(({ source, target }) => source === id && target !== id).map((edge) => ({ id: edge.id, target: edge.target }));
-    if (exits.length > 1) spreadExits(layout, id, exits);
+    if (exits.length > 1) spreadExits({ layout, flow }, id, exits);
   }
 }
 
 /** Each way out of a decision leaves from a corner of its own. Those that cannot share the corner they all face. */
-function spreadExits(layout: FlowLayout["layout"], id: string, exits: { id: string; target: string }[]): void {
+function spreadExits({ layout, flow }: FlowLayout, id: string, exits: { id: string; target: string }[]): void {
   const node = layout.nodes.get(id);
   if (!node) return;
   // "Along" is the way the diagram runs, "across" the other. Swapping them lets one rule serve every direction.
@@ -60,7 +60,7 @@ function spreadExits(layout: FlowLayout["layout"], id: string, exits: { id: stri
     const side = Math.sign(goesTo - centre);
     const [corner, bend] = [at(node[along], centre + side * reach), at(node[along], goesTo)];
     const isOutside = Math.abs(goesTo - centre) > reach + 8;
-    if (isOutside && !taken.has(side) && isClear(layout, [corner, bend, edge.points[turn]!], new Set([id, exit.target]), exit.id)) {
+    if (isOutside && !taken.has(side) && isClear({ layout, flow }, [corner, bend, edge.points[turn]!], new Set([id, exit.target]), exit.id)) {
       edge.points = [corner, bend, ...edge.points.slice(turn + 1)];
       taken.add(side);
     } else {
@@ -69,12 +69,16 @@ function spreadExits(layout: FlowLayout["layout"], id: string, exits: { id: stri
   }
 }
 
-/** Whether a new path keeps off the other boxes and arrows. */
-function isClear(layout: FlowLayout["layout"], path: XY[], own: Set<string>, edgeId: string): boolean {
+/** Whether a new path keeps off the other boxes, arrows and the words on them. */
+function isClear({ layout, flow }: FlowLayout, path: XY[], own: Set<string>, edgeId: string): boolean {
   const legs = path.slice(1).map((point, index) => boxOf(path[index]!, point));
   const boxes = [...layout.nodes].filter(([id]) => !own.has(id)).map(([, { x, y, width, height }]) => ({ left: x - width / 2 - 8, right: x + width / 2 + 8, top: y - height / 2 - 8, bottom: y + height / 2 + 8 }));
   const lines = [...layout.edges].filter(([id]) => id !== edgeId).flatMap(([, { points }]) => points.slice(1).map((point, index) => boxOf(points[index]!, point)));
-  return legs.every((leg) => [...boxes, ...lines].every((box) => leg.right < box.left || leg.left > box.right || leg.bottom < box.top || leg.top > box.bottom));
+  const words = flow.edges.flatMap(({ id, label }) => {
+    const at = id === edgeId ? undefined : layout.edges.get(id)?.label;
+    return at && label ? [{ left: at.x - label.width / 2 - 8, right: at.x + label.width / 2 + 8, top: at.y - label.height / 2 - 8, bottom: at.y + label.height / 2 + 8 }] : [];
+  });
+  return legs.every((leg) => [...boxes, ...lines, ...words].every((box) => leg.right < box.left || leg.left > box.right || leg.bottom < box.top || leg.top > box.bottom));
 }
 
 const boxOf = (a: XY, b: XY) => ({ left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y) });

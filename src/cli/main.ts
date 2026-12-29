@@ -25,12 +25,13 @@ const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfie
 const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Confluence
 
   galley [folder]             Open a folder of Markdown docs (default: this folder)
-  galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and three skills
+  galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and the skills
   galley skills               Install the skills for every project, in ~/.claude and ~/.agents
   galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
   galley check <file.md>...   List what will not survive a paste, and mistakes in diagrams. Exits 1 on warnings
                               Also checks an icon you made: assets/icons/<name>.svg
-  galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures  --out <file.svg>
+  galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures, beside the file
+                              --out <file.svg> puts them somewhere else
                               --example [kind] prints a diagram to start from  --icons lists the icons
   galley list [folder]        List the docs, and which of them are Confluence pages
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
@@ -101,7 +102,7 @@ async function check(files: string[], isJson: boolean): Promise<void> {
     }
     const { root, path } = locate(file, process.cwd());
     const { notes: found, assets, markdown } = await (await DocStore.open(root)).read(path);
-    const notes = [...found, ...(await diagramNotes(markdown, root))];
+    const notes = [...found, ...(await diagramNotes(markdown, { root, path }))];
     warnings += notes.filter((note) => note.level === "warning").length;
     results.push({ file, notes, pictures: assets.length });
     if (isJson) continue;
