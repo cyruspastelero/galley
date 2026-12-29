@@ -197,6 +197,7 @@ test("a new page goes under the page that is open, and a new doc stays out of Co
   fill(name(), "Week 1");
   button("Create document").click();
   await waitFor(() => expect(location.hash).toBe("#/confluence/Overview/Weekly%20notes/Week%201.md"));
+  await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
   tab("My docs").click();
   button("New document").click();
   await waitFor(() => expect(name()).toBeTruthy());
