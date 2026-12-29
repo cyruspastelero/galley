@@ -72,6 +72,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               Deletes only pages you created in your personal space
   galley replace <file.md>    Put a new page in place of the doc's page, because Confluence never takes a name off its list
                               Shows the plan  --apply <approval> does exactly that  --anyway even when only you are listed
+                              --change-author also puts a different creator's original in your personal space's trash
                               --cancel drops a new page that is only half made, with a plan and an approval of its own
   galley guide                Print the writing guide for an agent
 
@@ -191,6 +192,7 @@ async function main(): Promise<void> {
       restore: { type: "string" },
       from: { type: "string" },
       anyway: { type: "boolean", default: false },
+      "change-author": { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -232,7 +234,7 @@ async function main(): Promise<void> {
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], site: values.site, isJson: values.json });
     case "replace":
-      return replace(needFile(), { apply: values.apply, anyway: values.anyway, cancel: values.cancel, site: values.site, isJson: values.json });
+      return replace(needFile(), { apply: values.apply, anyway: values.anyway, changeAuthor: values["change-author"], cancel: values.cancel, site: values.site, isJson: values.json });
     case "sync":
       return sync(rest[0] ?? ".", { on: values.on, off: values.off, site: values.site, isJson: values.json });
     case "push":

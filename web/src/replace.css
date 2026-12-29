@@ -8,6 +8,20 @@ dialog.replace {
 .replace p {
   margin: 12px 0;
 }
+.replace .author-change {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 16px 0;
+  line-height: 1.45;
+}
+.replace .author-change input {
+  flex: none;
+  margin: 2px 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
 .replace a {
   color: var(--link);
   text-underline-offset: 3px;

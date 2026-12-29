@@ -3,6 +3,9 @@ import { nullable, pageUrl } from "./confluence";
 
 /** What a fresh page would mean. The words come from the server. See src/confluence/replace.ts. */
 export interface ReplacePlan {
+  newAuthor: string;
+  previousAuthor: string;
+  changeAuthor: boolean;
   approval: string;
   path: string;
   title: string;
@@ -51,6 +54,9 @@ const boolean = (value: unknown): value is boolean => typeof value === "boolean"
 const maybeUrl = (value: unknown): value is string => value === "" || pageUrl(value);
 const strings = array(string);
 const plan = shape<ReplacePlan>({
+  newAuthor: string,
+  previousAuthor: string,
+  changeAuthor: boolean,
   approval: string,
   path: string,
   title: string,
@@ -87,8 +93,8 @@ export const replaceApi = {
   cancelPlan: (path: string) => request("confluence/replace/cancel?path=" + encodeURIComponent(path), cancelPlan),
   cancel: (path: string, approval: string) => request("confluence/replace/cancel", cancelResult, { path, approval }),
   /** Changes nothing. */
-  plan: (path: string) => request("confluence/replace?path=" + encodeURIComponent(path), plan),
+  plan: (path: string) => request("confluence/replace?" + new URLSearchParams({ path, changeAuthor: "true" }), plan),
   /** `approval` is the plan on screen. The server refuses to do anything else. */
-  run: (path: string, approval: string, pictures: Record<number, string>, isAnyway: boolean) =>
-    request("confluence/replace", result, { path, approval, pictures, ...(isAnyway ? { anyway: true } : {}) }),
+  run: (path: string, { approval, isNeeded, changeAuthor }: ReplacePlan, pictures: Record<number, string>) =>
+    request("confluence/replace", result, { path, approval, pictures, ...(!isNeeded ? { anyway: true } : {}), ...(changeAuthor ? { changeAuthor } : {}) }),
 };

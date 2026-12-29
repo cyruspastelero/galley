@@ -31,6 +31,7 @@ export interface FakePage {
 export interface FakeFolder {
   title: string;
   parentId: string;
+  spaceId?: string;
   /** "folder" when left out. */
   type?: string;
   position?: number;
@@ -184,7 +185,7 @@ export async function startFakeConfluence() {
     if (kind) {
       const folder = folders.get(containerId);
       if (!folder || (folder.type ?? "folder") !== kind) return send(404, {});
-      return send(200, { id: containerId, type: kind, status: "current", title: folder.title, parentId: folder.parentId || null, parentType: typeOf(folder.parentId), position: folder.position ?? null });
+      return send(200, { id: containerId, type: kind, status: "current", spaceId: folder.spaceId ?? "7", title: folder.title, parentId: folder.parentId || null, parentType: typeOf(folder.parentId), position: folder.position ?? null });
     }
     const trashed = request.method === "GET" && query.getAll("status").includes("trashed") ? trash.get(id) : undefined;
     if (trashed) return send(200, reply({ ...trashed, status: "trashed" }));

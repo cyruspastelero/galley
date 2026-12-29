@@ -33,11 +33,12 @@ function Sentence({ text }: { text: string }) {
 const TIME_TO_READ = 500;
 
 /** Starts something that cannot be taken back, so a double click or a held key does not count as a yes. */
-function ConfirmButton({ children, className, confirm }: { children: ReactNode; className: string; confirm: () => void }) {
+function ConfirmButton({ children, className, confirm, disabled }: { children: ReactNode; className: string; confirm: () => void; disabled?: boolean }) {
   const since = useRef(performance.now());
   return (
     <button
       type="button"
+      disabled={disabled}
       className={className}
       onKeyDown={(event) => event.repeat && event.preventDefault()}
       onClick={(event) => {
@@ -134,11 +135,13 @@ function Listed({ plan: { names, isContinuing, title } }: { plan: ReplacePlan })
 
 function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: ReplacePlan; hasChanged: boolean }) {
   const [isWanted, want] = useState(false);
+  const [agreed, agree] = useState(false);
   const isAsking = plan.isNeeded || isWanted;
   return (
     <>
       {hasChanged && <p role="alert">Something changed after you saw the plan, so nothing was done. This is the plan now.</p>}
       <Listed plan={plan} />
+      <p>Update keeps the current page and its history. Replace creates a new page as <strong>{plan.newAuthor}</strong>.</p>
       {!plan.isNeeded && <p>Only you are listed on this page. A new one would not change that.</p>}
       {plan.blocked && isAsking && (
         <p role="alert">
@@ -154,6 +157,12 @@ function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: R
           </button>
         </p>
       )}
+      {plan.changeAuthor && !plan.blocked && (
+        <label className="author-change">
+          <input type="checkbox" checked={agreed} onChange={(event) => agree(event.target.checked)} />
+          Move the original page created by {plan.previousAuthor} to my personal space’s trash after the new page is verified.
+        </label>
+      )}
       <div className="actions">
         {!isAsking && <button onClick={() => want(true)}>Replace it anyway</button>}
         <button className={isAsking ? undefined : "primary"} onClick={docs.close}>
@@ -165,7 +174,7 @@ function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: R
           </button>
         )}
         {!plan.blocked && isAsking && (
-          <ConfirmButton className={plan.keepsOld ? "primary" : "danger"} confirm={() => void job.run(plan)}>
+          <ConfirmButton disabled={plan.changeAuthor && !agreed} className={plan.keepsOld ? "primary" : "danger"} confirm={() => void job.run(plan)}>
             {plan.isContinuing ? "Continue" : "Replace the page"}
           </ConfirmButton>
         )}

@@ -114,16 +114,17 @@ export class ConfluenceRoutes {
   }
 
   /** What a fresh page in place of this doc's page would mean. Changes nothing. */
-  async replacePlan(path: string, response: ServerResponse): Promise<void> {
+  async replacePlan(path: string, response: ServerResponse, changeAuthor = false): Promise<void> {
     const place = await this.placeInMirror(path);
     const session = await this.requirePageOf(path);
-    const plan = place ? await place.mirror.replacePlan(place.path, { canDraw: true }, session) : await this.replacer(session).plan(path, { canDraw: true });
+    const options = { canDraw: true, changeAuthor };
+    const plan = place ? await place.mirror.replacePlan(place.path, options, session) : await this.replacer(session).plan(path, options);
     sendJson(response, 200, { ...plan, path });
   }
 
   async replace(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const [path, approval] = [requireString(body, "path"), requireString(body, "approval")];
-    const options = { canDraw: true, isAnyway: body["anyway"] === true, pictures: parsePictures(body["pictures"]) };
+    const options = { canDraw: true, isAnyway: body["anyway"] === true, changeAuthor: body["changeAuthor"] === true, pictures: parsePictures(body["pictures"]) };
     const place = await this.placeInMirror(path);
     const session = await this.requirePageOf(path);
     const result = place ? await place.mirror.replace(place.path, approval, options, session) : await this.replacer(session).apply(path, approval, options);

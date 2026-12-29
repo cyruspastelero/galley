@@ -14,8 +14,8 @@ export function saysTheSame(a: AdfNode[], b: AdfNode[], canonical: Canonical): b
 type Canonical = (href: string) => string;
 type Attrs = Record<string, unknown>;
 
-function simplifyAll(nodes: AdfNode[], canonical: Canonical): AdfNode[] {
-  const simple = nodes.flatMap((node) => splitSpaces(simplify(node, canonical))).filter((node) => !isEmpty(node));
+function simplifyAll(nodes: AdfNode[], canonical: Canonical, inCode = false): AdfNode[] {
+  const simple = nodes.flatMap((node) => splitSpaces(simplify(node, canonical, inCode))).filter((node) => !isEmpty(node));
   const merged: AdfNode[] = [];
   for (const node of simple) {
     const last = merged.at(-1);
@@ -41,7 +41,7 @@ function isEmpty(node: AdfNode): boolean {
   return node.type === "text" ? !node.text : node.type === "paragraph" && !node.content?.length && !node.marks?.length;
 }
 
-function simplify(node: AdfNode, canonical: Canonical): AdfNode {
+function simplify(node: AdfNode, canonical: Canonical, inCode = false): AdfNode {
   if (node.type === "emoji") return simplify({ ...node, type: "text", text: String(node.attrs?.["text"] || node.attrs?.["shortName"] || ""), attrs: {} }, canonical);
   if (node.type === "inlineCard" && typeof node.attrs?.["url"] === "string") {
     const { url } = node.attrs;
@@ -53,12 +53,14 @@ function simplify(node: AdfNode, canonical: Canonical): AdfNode {
   if (PICTURES.has(node.type) && node.attrs?.["type"] !== "external") return { type: node.type, ...(node.marks?.length ? { marks: node.marks } : {}) };
   const marks = (node.marks ?? []).flatMap((mark) => simplifyMark(mark, node.text ?? "", canonical)).sort((a, b) => a.type.localeCompare(b.type));
   const attrs = simplifyAttrs(node);
-  const content = trimEnds(simplifyAll(node.content ?? [], canonical));
+  const children = simplifyAll(node.content ?? [], canonical, node.type === "codeBlock");
+  const content = node.type === "codeBlock" ? children : trimEnds(children);
+  const isProse = node.type === "text" && !inCode && !marks.some(({ type }) => type === "code");
   return {
     type: node.type,
     ...(Object.keys(attrs).length ? { attrs } : {}),
     ...(marks.length ? { marks } : {}),
-    ...(node.text === undefined ? {} : { text: node.type === "text" ? node.text.replace(/\s+/g, (space) => (space.includes("\n") ? " " : space)) : node.text }),
+    ...(node.text === undefined ? {} : { text: isProse ? node.text.replace(/\s+/g, (space) => (space.includes("\n") ? " " : space)) : node.text }),
     ...(content.length ? { content } : {}),
   };
 }
@@ -86,7 +88,7 @@ function simplifyMark(mark: { type: string; attrs?: Attrs }, text: string, canon
 function trimEnds(nodes: AdfNode[]): AdfNode[] {
   return nodes
     .map((node, index) => {
-      if (node.type !== "text") return node;
+      if (node.type !== "text" || node.marks?.some(({ type }) => type === "code")) return node;
       let text = node.text ?? "";
       if (index === 0) text = text.trimStart();
       if (index === nodes.length - 1) text = text.trimEnd();

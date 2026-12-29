@@ -58,6 +58,23 @@ test("only a doc that has a page offers a fresh one", async () => {
   button("Document menu").click();
 });
 
+test("Replace beside Update page shows the creator and requires consent to trash another author's page", async () => {
+  await scene("replace-author");
+  await go("Engineering.md", "Engineering");
+  await waitFor(() => button("Update page"));
+  button("Replace").click();
+  const replace = await waitFor(() => button(REPLACE));
+  expect(text()).toContain("Sam Reyes");
+  expect(text()).toContain("Claude");
+  expect(replace.disabled).toBe(true);
+  expect(sent).toHaveLength(0);
+  box()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  await confirm();
+  await waitFor(() => expect(text()).toContain("The page was replaced"));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ path: "Engineering.md", changeAuthor: true });
+});
+
 test("says who is listed first, then what happens, what is lost and which docs link to it", async () => {
   await open("replace-names");
   await waitFor(() => button(REPLACE));

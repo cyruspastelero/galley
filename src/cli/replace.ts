@@ -5,7 +5,7 @@ import { type CancelPlan, type CancelResult, ReplaceCanceller } from "../conflue
 import { type ReplacePlan, Replacer, type ReplaceResult } from "../confluence/replace.js";
 import { siteOfDoc } from "../confluence/sessions.js";
 import type { DocStore } from "../server/store.js";
-import { openSession } from "./confluence.js";
+import { openSession, quote } from "./confluence.js";
 import { locate, openDocs } from "./locate.js";
 import { print, printJson } from "./output.js";
 
@@ -13,6 +13,7 @@ interface ReplaceFlags {
   /** The approval that a plan printed. Without it, nothing changes. */
   apply: string | undefined;
   anyway: boolean;
+  changeAuthor?: boolean;
   cancel: boolean;
   site: string | undefined;
   isJson: boolean;
@@ -25,14 +26,14 @@ interface Place {
   mirror: Mirror | null;
 }
 
-export async function replace(file: string, { apply, anyway, cancel, site, isJson }: ReplaceFlags): Promise<void> {
+export async function replace(file: string, { apply, anyway, changeAuthor, cancel, site, isJson }: ReplaceFlags): Promise<void> {
   const place = await findPlace(file, site);
   if (cancel) return cancelReplace(file, place, apply, isJson);
   const { session, store, path, mirror } = place;
   const { client, person } = session;
   const links = new PageLinks(store.root);
   const replacer = new Replacer(client, person, session.site, store, links, new Publisher(client, person, session.site, store, links));
-  const options = { canDraw: false, isAnyway: anyway, pictures: new Map() };
+  const options = { canDraw: false, isAnyway: anyway, changeAuthor, pictures: new Map() };
   if (apply === undefined) {
     const plan = mirror ? await mirror.replacePlan(path, options, session) : await replacer.plan(path, options);
     return isJson ? printJson(plan) : printPlan(plan, file, anyway);
@@ -71,13 +72,15 @@ function printCancelPlan({ approval, copyTitle, copyUrl, url, blocked }: CancelP
   if (blocked) return print(`BLOCKED: ${blocked}`);
   print(copyUrl ? `- The half-made page "${copyTitle}" goes to Confluence's trash: ${copyUrl}` : "- The half-made page is gone already. Galley forgets about it.");
   print(`- The doc keeps the page it has: ${url}`);
-  print(`\nNothing has changed yet. To do this: galley replace ${JSON.stringify(file)} --cancel --apply ${approval}`);
+  print(`\nNothing has changed yet. To cancel, run galley replace ${quote(file)} --cancel --apply ${approval}`);
 }
 
 function printPlan(plan: ReplacePlan, file: string, isAnyway: boolean): void {
   const { approval, title, url, names, isNeeded, isContinuing, children, lost, linkedFrom, filesUsedBy, newFiles, classification, canCancel, keepsOld, blocked } = plan;
-  const command = `galley replace ${JSON.stringify(file)}`;
+  const command = `galley replace ${quote(file)}${plan.changeAuthor ? " --change-author" : ""}`;
   print(`${title}  (${url})`);
+  print(`The new page will be created by ${plan.newAuthor}.`);
+  if (plan.changeAuthor) print(`The original page created by ${plan.previousAuthor} will go to your personal space's trash.`);
   if (isContinuing) print("An earlier try stopped halfway. This finishes the same new page.");
   if (canCancel) print(`To drop that page instead: ${command} --cancel`);
   if (names.length) print(`Also listed on it: ${names.join(", ")}.`);

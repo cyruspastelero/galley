@@ -1,5 +1,6 @@
 import { type ClassificationLevel, type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import { PublishError } from "./publish.js";
+import { otherAuthor } from "./replace-copy.js";
 
 /** "made" while the new page still has to get its classification. */
 export type Stage = "made" | "ready";
@@ -36,6 +37,7 @@ export class Access {
     private readonly client: ConfluenceClient,
     private readonly old: Page,
     private readonly level: ClassificationLevel | null,
+    private readonly accountId: string,
   ) {}
 
   async assertSame(newId: string | null, stage: Stage): Promise<void> {
@@ -48,6 +50,7 @@ export class Access {
     const [now, copy] = await Promise.all([this.client.page(this.old.id), newId ? this.client.page(newId) : null]);
     if (!now) return `The old page is gone. ${GONE} ${this.old.url}`;
     if (newId && !copy) return `The new page is gone. ${GONE} page ${newId}`;
+    if (copy && copy.authorId !== this.accountId) return otherAuthor(copy);
     const [state, above, level, newLevel] = await Promise.all([
       this.client.restrictionState(now.id),
       this.client.ancestors("page", now.id),

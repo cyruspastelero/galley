@@ -291,7 +291,7 @@ export class Mirror {
     });
   }
 
-  async replacePlan(path: string, options: Pick<ReplaceOptions, "canDraw">, session: Session): Promise<ReplacePlan> {
+  async replacePlan(path: string, options: Pick<ReplaceOptions, "canDraw" | "changeAuthor">, session: Session): Promise<ReplacePlan> {
     return this.sending(session, async (record, own) => {
       const inside = await this.settled(record, own, path);
       const plan = await this.replacer(session, own).plan(inside, options);

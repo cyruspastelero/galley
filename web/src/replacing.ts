@@ -68,7 +68,7 @@ export class Job {
       missing = skipped.map(markerFor).join(", ");
       this.to({ at: "running", label: "Making the new page…" });
       isSent = true;
-      const result = await replaceApi.run(this.path, plan.approval, pictures, !plan.isNeeded);
+      const result = await replaceApi.run(this.path, plan, pictures);
       this.to({ at: "result", plan, result });
     } catch (reason) {
       const code = reason instanceof RequestError ? reason.code : undefined;

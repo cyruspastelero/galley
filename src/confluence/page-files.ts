@@ -10,21 +10,34 @@ export function changedSince(copied: readonly Attachment[], now: readonly Attach
   return now.filter((file) => !copied.some((one) => isSame(one, file)));
 }
 
+/** A copy can disappear or be replaced while the original file has not changed. Older copies only recorded its name and size. */
+export function changedCopies(copied: readonly Attachment[], copies: readonly Attachment[], fresh: readonly Attachment[]): Attachment[] {
+  return copied.filter((file) => {
+    const actual = fresh.find(({ name }) => name === file.name);
+    if (!actual) return true;
+    const expected = copies.find(({ name }) => name === file.name);
+    return expected ? !isSame(expected, actual) : file.size !== null && file.size !== actual.size;
+  });
+}
+
 /**
  * Splits what changed on the old page after the new one got the doc. The body of the new page may show the copies, so
  * a file that has a copy there is not sent again. Unless only its answer got lost: then the size is right.
  */
-export function sortChanged(copied: readonly Attachment[], now: readonly Attachment[], fresh: readonly Attachment[]): { added: Attachment[]; changed: Attachment[] } {
+export function sortChanged(copied: readonly Attachment[], now: readonly Attachment[], fresh: readonly Attachment[], copies: readonly Attachment[]): { added: Attachment[]; changed: Attachment[] } {
   const isAdded = (file: Attachment): boolean => {
     const there = fresh.find(({ name }) => name === file.name);
     return !there || (!copied.some(({ id }) => id === file.id) && file.size !== null && there.size === file.size);
   };
-  const different = changedSince(copied, now);
-  return { added: different.filter(isAdded), changed: different.filter((file) => !isAdded(file)) };
+  const altered = changedCopies(copied, copies, fresh);
+  const different = changedSince(copied, now).filter((file) => !altered.some(({ name }) => name === file.name));
+  return { added: different.filter(isAdded), changed: [...altered, ...different.filter((file) => !isAdded(file))] };
 }
 
+type Copied = Pick<Move, "files" | "attachments" | "names"> & { copies: Attachment[] };
+
 /** Sends the files to the new page, and checks that they arrived. `check` runs right before each one is sent. */
-export async function copyFiles(client: ConfluenceClient, from: string, to: string, files: readonly Attachment[], check: () => Promise<void>): Promise<Pick<Move, "files" | "attachments" | "names">> {
+export async function copyFiles(client: ConfluenceClient, from: string, to: string, files: readonly Attachment[], check: () => Promise<void>): Promise<Copied> {
   for (const { id, name, note } of files) {
     // Also when an earlier try sent it: it may have changed since.
     const bytes = await client.download(from, id);
@@ -38,6 +51,7 @@ export async function copyFiles(client: ConfluenceClient, from: string, to: stri
     return [file, copy] as const;
   });
   return {
+    copies: pairs.map(([, copy]) => copy),
     files: new Map(pairs.map(([file, copy]) => [file.fileId, copy.fileId])),
     attachments: new Map(pairs.map(([file, copy]) => [bareAttachmentId(file.id), bareAttachmentId(copy.id)])),
     names: new Set(files.map(({ name }) => name)),

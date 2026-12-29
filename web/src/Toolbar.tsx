@@ -177,6 +177,11 @@ export function Toolbar(p: Props) {
               )}
             </button>
           )}
+          {p.replace && p.send?.run && (
+            <button className="secondary replace-page" title="Replace with a new page under your account" onClick={p.replace} disabled={p.dirty}>
+              Replace
+            </button>
+          )}
           {p.send && !p.send.run && (
             <span className="not-synced" title="Turn syncing on to update this page.">
               <CloudOff />

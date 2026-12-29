@@ -20,12 +20,19 @@ export interface Replacement {
   /** What the new page is called until the old one is out of the way. */
   temporary: string;
   title: string;
+  /** The local heading when the copy was made. A heading edited since then can supply a new title. */
+  docTitle?: string;
+  /** The first paragraph of the placeholder has this unique id, in case the create response never arrives. */
+  marker?: string;
   /** Files of the old page that are on the new one, as they were when they were copied. */
   copied?: Attachment[];
+  /** Their counterparts on the new page, for checking them again before the source goes. */
+  copies?: Attachment[];
   /** Id of the classification that the new page has from its space or from Galley. Any other was chosen by somebody. */
   level?: string;
-  /** Version of the new page that Galley was about to write, or wrote. Any other after the first is somebody's edit. */
-  wrote?: number;
+  /** A version acknowledged by Confluence, and a write whose answer may have been lost. */
+  confirmed?: number;
+  pending?: { version: number; bodyHash: string };
   /** What Confluence did not take for the new page. */
   refused?: string[];
 }

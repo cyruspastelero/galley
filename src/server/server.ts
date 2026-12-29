@@ -101,7 +101,7 @@ const routes: Record<string, Handler> = {
   "GET /api/confluence/pages": ({ confluence, response, url }) => confluence.pages(requireQuery(url, "space"), url.searchParams.get("site"), response),
   "GET /api/confluence/page": ({ confluence, response, url }) => confluence.page(requireQuery(url, "path"), response),
   "POST /api/confluence/import": async ({ confluence, request, response }) => confluence.import(await readJson(request), response),
-  "GET /api/confluence/replace": ({ confluence, response, url }) => confluence.replacePlan(requireQuery(url, "path"), response),
+  "GET /api/confluence/replace": ({ confluence, response, url }) => confluence.replacePlan(requireQuery(url, "path"), response, url.searchParams.get("changeAuthor") === "true"),
   "GET /api/confluence/replace/cancel": ({ confluence, response, url }) => confluence.cancelPlan(requireQuery(url, "path"), response),
   "POST /api/confluence/replace/cancel": async ({ confluence, request, response }) => confluence.cancelReplace(await readJson(request), response),
   "POST /api/confluence/replace": async ({ confluence, request, response }) => confluence.replace(await readJson(request, MAX_PUBLISH_BYTES), response),

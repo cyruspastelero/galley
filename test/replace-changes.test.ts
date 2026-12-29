@@ -148,8 +148,14 @@ async function check(isContinuing: boolean, moment: number, change: Change): Pro
   if (change.name === "moves a page under the old one into a closed place" && !isExcused) expect(change.isKept!()).toBe(true);
 }
 
+// Keep the exhaustive run in independent cases. Timing out a single huge loop can
+// leave it running against the next case's server and account.
+const scenarios: { label: string; change: Change | null }[] = isComplete
+  ? CHANGES.map((change) => ({ label: change.name, change }))
+  : [{ label: "makes a different change at each request", change: null }];
+
 describe.each([["the first run", false], ["going on", true]] as const)("somebody works in Confluence during %s", (_, isContinuing) => {
-  it("and nothing closed gets open, nothing is lost, and there is a way on", { timeout: 3_600_000 }, async () => {
+  it.each(scenarios)("$label, and nothing closed gets open, nothing is lost, and there is a way on", { timeout: 3_600_000 }, async (scenario) => {
     await prepare(isContinuing);
     const { sent, result } = await applyWith((await planOf()).approval, 0, () => undefined);
     expect(result).toMatchObject({ isFinished: true, failed: null });
@@ -157,13 +163,12 @@ describe.each([["the first run", false], ["going on", true]] as const)("somebody
     expect(total).toBeGreaterThan(20);
     const wrong: string[] = [];
     for (let moment = 1; moment <= total; moment += 1) {
-      for (const change of isComplete ? CHANGES : [CHANGES[moment % CHANGES.length]!]) {
-        await kit.close();
-        try {
-          await check(isContinuing, moment, change);
-        } catch (error: unknown) {
-          wrong.push(`${moment} of ${total}, before ${sent[moment - 1]}: somebody ${change.name}. Answers: ${answers.join(" | ")}. ${error instanceof Error ? error.message.slice(0, 600) : String(error)}`);
-        }
+      const change = scenario.change ?? CHANGES[moment % CHANGES.length]!;
+      await kit.close();
+      try {
+        await check(isContinuing, moment, change);
+      } catch (error: unknown) {
+        wrong.push(`${moment} of ${total}, before ${sent[moment - 1]}: somebody ${change.name}. Answers: ${answers.join(" | ")}. ${error instanceof Error ? error.message.slice(0, 600) : String(error)}`);
       }
     }
     expect(wrong.join("\n\n")).toBe("");

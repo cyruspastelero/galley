@@ -1,4 +1,5 @@
 /** The few Confluence Cloud REST calls Galley makes, as the person whose API token it is. */
+import type { AdfDoc, AdfNode } from "./adf.js";
 import type { Pace } from "./pace.js";
 
 export interface Credentials {
@@ -47,6 +48,11 @@ interface Owner {
   accountId: string;
   /** Their personal space. Empty when they have none. */
   spaceId: string;
+}
+interface TrashChecks {
+  beforeDelete?: (current: Page) => Promise<void>;
+  /** Only a one-page replacement can have a separately approved change of creator. */
+  replacement?: { originalAuthor: string; accountId: string; copyId: string };
 }
 export interface ChildRef extends PageRef {
   /** "page", "folder", or something Galley does not read, such as "whiteboard". */
@@ -122,6 +128,21 @@ function versionOf(data: Json): number {
   const version = asRecord(data["version"])["number"];
   if (typeof version !== "number") throw new ConfluenceError(502, 'Confluence sent a page without a "version".');
   return version;
+}
+
+/** Preserve unknown Confluence blocks, but never mistake a broken response for an empty page. */
+function isNode(value: unknown): value is AdfNode {
+  const { type, text, marks, attrs, content } = asRecord(value);
+  if (typeof type !== "string" || (type === "text" && typeof text !== "string")) return false;
+  if (text !== undefined && typeof text !== "string") return false;
+  if (attrs !== undefined && attrs !== asRecord(attrs)) return false;
+  if (marks !== undefined && (!Array.isArray(marks) || !marks.every((mark) => typeof asRecord(mark)["type"] === "string"))) return false;
+  return content === undefined || (Array.isArray(content) && content.every(isNode));
+}
+
+function isDocument(value: unknown): value is AdfDoc {
+  const doc = asRecord(value);
+  return doc["type"] === "doc" && doc["version"] === 1 && Array.isArray(doc["content"]) && doc["content"].every(isNode);
 }
 function toPlaced(data: Json): PlacedPage {
   const { parentId, parentType, position } = data;
@@ -289,8 +310,8 @@ export class ConfluenceClient {
   }
 
   /** Every page of a space with its version and place. Fails rather than leave some out without saying so. */
-  async spacePages(spaceId: string): Promise<(PlacedPage & { version: number; changedAt?: string })[]> {
-    const items = await this.list(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&limit=${PAGE_SIZE}`, true);
+  async spacePages(spaceId: string, onBatch?: (count: number) => void): Promise<(PlacedPage & { version: number; changedAt?: string })[]> {
+    const items = await this.list(`/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&limit=${PAGE_SIZE}`, true, onBatch);
     return items
       .filter((item) => item["status"] === "current")
       .map((item) => {
@@ -300,8 +321,8 @@ export class ConfluenceClient {
   }
 
   /** Everything under a page, folders and whiteboards too. Confluence looks at most ten levels down. */
-  async descendants(pageId: string): Promise<(PlacedPage & { type: string })[]> {
-    const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/descendants?depth=10&limit=${PAGE_SIZE}`, true);
+  async descendants(pageId: string, onBatch?: (count: number) => void): Promise<(PlacedPage & { type: string })[]> {
+    const items = await this.list(`/wiki/api/v2/pages/${encodeURIComponent(pageId)}/descendants?depth=10&limit=${PAGE_SIZE}`, true, onBatch);
     const types = new Map(items.map((item) => [item["id"], text(item, "type")]));
     return items
       .filter((item) => item["status"] === "current")
@@ -312,10 +333,13 @@ export class ConfluenceClient {
   }
 
   /** A folder, or another kind of content that has pages under it. Null when it is gone or hidden from this account. */
-  async container(type: string, id: string): Promise<PlacedPage | null> {
+  async container(type: string, id: string, expectedSpace?: string): Promise<PlacedPage | null> {
     if (!/^[a-z]+$/.test(type)) throw new ConfluenceError(502, "Confluence sent a kind of content Galley does not know.");
     try {
-      return toPlaced(await this.call("GET", `/wiki/api/v2/${type}s/${encodeURIComponent(id)}`));
+      const data = await this.call("GET", `/wiki/api/v2/${type}s/${encodeURIComponent(id)}`);
+      if (data["id"] !== id) throw new ConfluenceError(502, "Confluence answered about another container.");
+      if (expectedSpace !== undefined && (data["spaceId"] !== expectedSpace || data["status"] !== "current" || data["type"] !== type)) return null;
+      return toPlaced(data);
     } catch (error: unknown) {
       if (error instanceof ConfluenceError && error.status === 404) return null;
       throw error;
@@ -329,10 +353,14 @@ export class ConfluenceClient {
   }
 
   /** The page body as Atlassian Document Format. */
-  async body(id: string): Promise<{ page: Page; body: unknown }> {
+  async body(id: string): Promise<{ page: Page; body: AdfDoc }> {
     const data = await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}?body-format=atlas_doc_format`);
     if (data["status"] !== "current") throw new ConfluenceError(404, "The page is no longer in its space.");
-    return { page: this.toPage(data), body: JSON.parse(text(asRecord(asRecord(data["body"])["atlas_doc_format"]), "value")) as unknown };
+    const page = this.toPage(data);
+    if (page.id !== id) throw new ConfluenceError(502, "Confluence answered about another page.");
+    const body: unknown = JSON.parse(text(asRecord(asRecord(data["body"])["atlas_doc_format"]), "value"));
+    if (!isDocument(body)) throw new ConfluenceError(502, "Confluence sent a page without a readable document body.");
+    return { page, body };
   }
 
   async children(parent: "pages" | "folders", id: string): Promise<ChildRef[]> {
@@ -402,9 +430,11 @@ export class ConfluenceClient {
     return found.length < PAGE_SIZE ? found : [...(await this.ancestors(found[0]!.type, found[0]!.id)), ...found];
   }
 
-  /** Galley deletes only pages the connected person created, in their own personal space. Empty when it may delete this one. */
-  async whyNotDelete(page: Pick<Page, "spaceId" | "authorId">): Promise<string> {
-    return whyNotOwn(page, await this.owner());
+  /** Preview only. A push always requires the connected person to be the creator. */
+  async whyNotDelete(page: Pick<Page, "spaceId" | "authorId">, replacingAs?: string): Promise<string> {
+    const owner = await this.owner();
+    if (replacingAs && page.authorId && replacingAs === owner.accountId && owner.spaceId && page.spaceId === owner.spaceId) return "";
+    return whyNotOwn(page, owner);
   }
 
   private async owner(): Promise<Owner> {
@@ -419,16 +449,28 @@ export class ConfluenceClient {
    * before deleting it. `leaving` are pages that may still be listed under this one, but are on their way out.
    * Confluence keeps the page in the trash of its space, where it can be restored.
    */
-  async trashPage({ id, version }: Pick<Page, "id" | "version">, leaving: ReadonlySet<string>): Promise<void> {
+  async trashPage({ id, version }: Pick<Page, "id" | "version">, leaving: ReadonlySet<string>, checks: TrashChecks = {}): Promise<void> {
     const owner = await this.owner();
     const staying = (await this.page(id)) ? (await this.children("pages", id)).filter((child) => !leaving.has(child.id)) : [];
+    const change = checks.replacement;
+    if (change) {
+      const copy = await this.page(change.copyId);
+      if (!copy || copy.id !== change.copyId || copy.id === id || !owner.accountId || change.accountId !== owner.accountId ||
+          copy.authorId !== owner.accountId || !owner.spaceId || copy.spaceId !== owner.spaceId) {
+        throw new ConfluenceError(409, "The new page could not be verified in your personal space. The old page was kept.");
+      }
+    }
     const page = await this.page(id);
     if (!page) return;
+    if (change && (!change.originalAuthor || page.authorId !== change.originalAuthor || page.spaceId !== owner.spaceId)) {
+      throw new ConfluenceError(409, "The creator or space of the old page changed. Review the replacement again.");
+    }
     const reason =
-      whyNotOwn(page, owner) ||
+      (!change && whyNotOwn(page, owner)) ||
       (page.id === id && page.version === version ? "" : "Someone edited this page during the push, so it was not deleted.") ||
       (staying.length ? `It was not deleted, because these pages are now under it: ${staying.map(({ title }) => title).join(", ")}.` : "");
     if (reason) throw new ConfluenceError(409, reason);
+    await checks.beforeDelete?.(page);
     const response = await this.request("DELETE", `/wiki/api/v2/pages/${encodeURIComponent(id)}`);
     if (!response.ok) throw new ConfluenceError(response.status, explain(response.status, await readDetail(response)));
   }
@@ -573,7 +615,7 @@ export class ConfluenceClient {
   }
 
   /** With `isComplete`, a list that is cut short is an error. */
-  private async list(path: string, isComplete = false): Promise<Json[]> {
+  private async list(path: string, isComplete = false, onBatch?: (count: number) => void): Promise<Json[]> {
     const items: Json[] = [];
     let next: string | null = path;
     for (let count = 0; next !== null && count < MAX_LIST_PAGES; count += 1) {
@@ -583,6 +625,7 @@ export class ConfluenceClient {
       const link = asRecord(data["_links"])["next"];
       next = typeof link === "string" && link.startsWith("/wiki/") ? link : null;
       if (isComplete && next === null && link) throw new ConfluenceError(502, "Confluence did not say where the rest of a list is.");
+      if (items.length) onBatch?.(items.length);
     }
     if (isComplete && next !== null) throw new ConfluenceError(502, `Confluence has more than ${PAGE_SIZE * MAX_LIST_PAGES} pages, files or comments in one list, which is more than Galley can copy.`);
     return items;

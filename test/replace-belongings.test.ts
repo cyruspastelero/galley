@@ -50,6 +50,30 @@ const beforeTrash = (change: () => void): void => void kit.fake.hooks.push({ met
 const isOldThere = (): boolean => kit.fake.pages.has("201");
 
 describe("files that somebody adds to the old page after the copy", () => {
+  it("keeps the source if a file disappeared from the copy while replacement was stopped", async () => {
+    await stopBeforeTrash();
+    kit.fake.attachments.set(fresh().id, ["chart.png"]);
+    const plan = await planOf();
+    expect(plan.keepsOld || plan.blocked).toContain("notes.pdf");
+    await apply(plan.approval);
+    expect(isOldThere()).toBe(true);
+  });
+
+  it("checks the files on the copy again after the last child moves", async () => {
+    beforeTrash(() => kit.fake.attachments.set(fresh().id, ["chart.png"]));
+    expect((await run()).failed).toContain("notes.pdf");
+    expect(isOldThere()).toBe(true);
+  });
+
+  it("notices even a same-size replacement of a file on the copy", async () => {
+    await stopBeforeTrash();
+    kit.fake.uploads.get(`${fresh().id}/notes.pdf`)!.version += 1;
+    const plan = await planOf();
+    expect(plan.keepsOld || plan.blocked).toContain("notes.pdf");
+    await apply(plan.approval);
+    expect(isOldThere()).toBe(true);
+  });
+
   it("are named in the next plan, and copied before the old page goes", async () => {
     await stopBeforeTrash();
     kit.fake.attachments.get("201")!.push("added-later.docx");
@@ -249,6 +273,42 @@ describe("a way back", () => {
     expect((await run()).failed).toBeTruthy();
     kit.fake.failures.clear();
   };
+
+  it("neither retries nor cancels over a person's edit after a failed page write", async () => {
+    kit.fake.hooks.push({ method: "PUT", path: /v2\/pages\/\d+$/, change: () => kit.fake.failures.set(`/wiki/api/v2/pages/${fresh().id}`, 500) });
+    expect((await run()).failed).toContain("500");
+    kit.fake.failures.clear();
+    expect(fresh().version).toBe(1);
+    kit.editPage(fresh().id, "manual revision");
+    const plan = await planOf();
+    expect(plan.blocked).toMatch(/edited the new page/);
+    expect((await apply(plan.approval)).status).toBe(409);
+    const drop = (await cancelPlan()).body;
+    expect(drop.blocked).toMatch(/edited the new page/);
+    expect((await cancel(drop.approval)).status).toBe(409);
+    expect(kit.bodyOf(fresh().id)).toContain("manual revision");
+    expect(isOldThere()).toBe(true);
+  });
+
+  it.each(["comment", "file"])("asks again before cancelling if a %s was added to the copy", async (kind) => {
+    await halfMade();
+    const { approval } = (await cancelPlan()).body;
+    const id = fresh().id;
+    if (kind === "comment") kit.fake.comments.push({ id: "c1", on: id, kind: "footer" });
+    else kit.fake.attachments.get(id)!.push("later.pdf");
+    expect(await cancel(approval)).toMatchObject({ status: 409, body: { code: "plan-changed" } });
+    expect(kit.fake.pages.has(id)).toBe(true);
+  });
+
+  it("checks the copy again after the last page check when cancelling", async () => {
+    await halfMade();
+    const { approval } = (await cancelPlan()).body;
+    const id = fresh().id;
+    const later = () => kit.fake.attachments.get(id)!.push("late.pdf");
+    kit.fake.hooks.push({ method: "GET", path: /direct-children$/, change: () => kit.fake.hooks.push({ method: "GET", path: /direct-children$/, change: later }) });
+    expect(await cancel(approval)).toMatchObject({ status: 409, body: { code: "plan-changed" } });
+    expect(kit.fake.pages.has(id)).toBe(true);
+  });
 
   it("stops before anything is made when a file is too large", async () => {
     kit.fake.uploads.set("201/notes.pdf", { version: 1, size: 51 * 1024 * 1024 });

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { buildCopy } from "../src/core/document.js";
+import { saysTheSame } from "../src/confluence/compare.js";
 
 // Both must resolve to the same CommonJS copy of prosemirror-model, or its instanceof checks fail.
 const require = createRequire(import.meta.url);
@@ -27,6 +28,18 @@ const textOf = (node: Node | undefined): string => node?.text ?? (node?.content 
 function find(nodes: Node[], type: string): Node[] {
   return nodes.flatMap((node) => [...(node.type === type ? [node] : []), ...find(node.content ?? [], type)]);
 }
+
+describe("comparing code copied to Confluence", () => {
+  it.each([
+    ["indentation", "if ready:\n    report()\n    deploy()", "if ready:\n    report()\ndeploy()"],
+    ["line endings", "build()\ntest()", "build() test()"],
+    ["leading spaces", "    deploy()", "deploy()"],
+    ["trailing newlines", "deploy()\n", "deploy()"],
+  ])("checks %s literally", (_, before, after) => {
+    const code = (text: string) => [{ type: "codeBlock", attrs: { language: "python" }, content: [{ type: "text", text }] }];
+    expect(saysTheSame(code(before), code(after), (href) => href)).toBe(false);
+  });
+});
 
 describe("pasting into Confluence", () => {
   it.each([

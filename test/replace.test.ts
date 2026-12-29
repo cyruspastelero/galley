@@ -236,6 +236,65 @@ describe("making a fresh page", () => {
     expect((await planOf()).blocked).toMatch(/Somebody else/);
   });
 
+  it("does not take a page I wrote for an unfinished copy, even at version one", async () => {
+    kit.addPage("210", "Plans (new copy of 201)", "unrelated notes", "200");
+    kit.fake.pages.get("210")!.version = 1;
+    const plan = await planOf();
+    expect(plan.blocked).toContain("Plans (new copy of 201)");
+    expect((await apply(plan.approval)).status).toBe(409);
+    expect(kit.bodyOf("210")).toContain("unrelated notes");
+    expect(kit.writes()).toBe(0);
+  });
+
+  it("does not accept another copy with the same words after an uncertain create", async () => {
+    kit.fake.failures.set("/wiki/api/v2/pages", 500);
+    expect((await run()).failed).toBeTruthy();
+    kit.fake.failures.clear();
+    kit.addPage("210", "Plans (new copy of 201)", "This page is being made. Its text comes in a moment.", "200");
+    kit.fake.pages.get("210")!.version = 1;
+    expect((await planOf()).blocked).toContain("Plans (new copy of 201)");
+    expect(kit.fake.pages.has("201")).toBe(true);
+  });
+
+  it("checks the final title before creating anything or moving children", async () => {
+    await kit.edit(PLANS, "# Plans", "# Old notes");
+    const plan = await planOf();
+    expect(plan.blocked).toContain("Old notes");
+    expect((await apply(plan.approval)).status).toBe(409);
+    expect(kit.writes()).toBe(0);
+    expect(kit.fake.pages.get("202")?.parentId).toBe("201");
+  });
+
+  it("lets me choose another title if the one I wanted was taken during the copy", async () => {
+    await kit.edit(PLANS, "# Plans", "# Launch");
+    kit.fake.hooks.push({ method: "POST", path: /\/label$/, change: () => kit.addPage("210", "Launch", "theirs", "200") });
+    expect((await run()).failed).toContain("Launch");
+    expect(kit.fake.pages.has("201")).toBe(true);
+    expect(kit.fake.pages.get("202")?.parentId).toBe("201");
+    await kit.edit(PLANS, "# Launch", "# A later launch");
+    const plan = await planOf();
+    expect(plan).toMatchObject({ title: "A later launch", blocked: "", isContinuing: true });
+    expect((await apply(plan.approval)).body.isFinished).toBe(true);
+    expect(kit.byTitle("A later launch")?.authorId).toBe("me-1");
+    expect(kit.bodyOf("210")).toContain("theirs");
+  });
+
+  it("will not hand the doc to a copy credited to someone else on resume", async () => {
+    await halfMade();
+    freshPage().authorId = "someone-else";
+    const plan = await planOf();
+    expect(plan.blocked).toMatch(/somebody else/i);
+    expect((await apply(plan.approval)).status).toBe(409);
+    expect((await linkOf()).pageId).toBe("201");
+  });
+
+  it("checks the author of the new page before trashing the source", async () => {
+    kit.fake.hooks.push({ method: "PUT", path: /\/203\/move\/append/, change: () => (freshPage().authorId = "someone-else") });
+    expect((await run()).failed).toMatch(/somebody else/i);
+    expect(kit.fake.pages.has("201")).toBe(true);
+    expect((await planOf()).blocked).toMatch(/somebody else/i);
+  });
+
   it("stops when Confluence did not keep what was sent, and leaves the old page whole", async () => {
     const { approval } = await planOf();
     const old = kit.bodyOf("201");
@@ -254,6 +313,44 @@ describe("making a fresh page", () => {
 
 describe("an old page this person may not delete", () => {
   beforeEach(() => void (kit.fake.pages.get("201")!.authorId = "ai-1"));
+
+  const asMe = async () => (await kit.ask<ReplacePlan>("GET", `/api/confluence/replace?path=${PLANS}&changeAuthor=true`)).body;
+
+  it("changes the author in the personal space only after that exact replacement was approved", async () => {
+    const regular = await planOf();
+    const plan = await asMe();
+    expect(plan).toMatchObject({ previousAuthor: "Claude", newAuthor: "Sam Reyes", changeAuthor: true, keepsOld: "" });
+    expect(plan.approval).not.toBe(regular.approval);
+    expect((await apply(regular.approval, PLANS, { changeAuthor: true })).body.code).toBe("plan-changed");
+    expect((await apply(plan.approval)).body.code).toBe("plan-changed");
+    expect(kit.writes()).toBe(0);
+    const { body } = await apply(plan.approval, PLANS, { changeAuthor: true });
+    expect(body.isFinished, body.failed ?? "").toBe(true);
+    expect(kit.fake.trash.get("201")?.authorId).toBe("ai-1");
+    expect(kit.byTitle("Plans")?.authorId).toBe("me-1");
+    expect(kit.fake.pages.get("202")?.parentId).toBe(kit.byTitle("Plans")?.id);
+    expect((await linkOf()).pageId).toBe(kit.byTitle("Plans")?.id);
+  });
+
+  it("a change of author cannot turn a plan into permission for another space or author", async () => {
+    const plan = await asMe();
+    kit.fake.pages.get("201")!.authorId = "ai-2";
+    expect((await apply(plan.approval, PLANS, { changeAuthor: true })).status).toBe(409);
+    kit.fake.pages.get("201")!.authorId = "ai-1";
+    kit.fake.settings.personalSpace = "8";
+    expect((await asMe()).changeAuthor).toBe(false);
+    expect((await apply(plan.approval, PLANS, { changeAuthor: true })).status).toBe(409);
+    expect(kit.writes()).toBe(0);
+  });
+
+  it("leaves the original in place if the replacement loses its author before trashing", async () => {
+    const plan = await asMe();
+    kit.fake.hooks.push({ method: "PUT", path: /203\/move\/append/, change: () => { freshPage().authorId = "ai-2"; } });
+    const { body } = await apply(plan.approval, PLANS, { changeAuthor: true });
+    expect(body.isFinished).toBe(false);
+    expect(body.failed).toBeTruthy();
+    expect(kit.fake.pages.has("201")).toBe(true);
+  });
 
   it("stays, with its address, until the person removes it. Then the new one gets its title", async () => {
     const plan = await planOf();
@@ -303,14 +400,21 @@ describe("a failure at any moment", () => {
     await expectFresh(answer.body);
   });
 
-  it.each(["before", "after"] as const)("leaves the page whole, and the next run finishes the same copy: %s a request arrived", { timeout: 300_000 }, async (mode) => {
+  // Exercise every request without making one test wait for the whole sweep.
+  const parts = 8;
+  const batches = (["before", "after"] as const).flatMap((mode) =>
+    Array.from({ length: parts }, (_, index) => ({ mode, part: index + 1 })),
+  );
+  it.each(batches)("leaves the page whole, and the next run finishes the same copy: $mode a request arrived, batch $part", { timeout: 300_000 }, async ({ mode, part }) => {
     const { approval } = await planOf();
     const counter = failAt(-1, "before");
     await apply(approval);
     counter.stop();
     const total = counter.sent();
     expect(total).toBeGreaterThan(20);
-    for (let count = 1; count <= total; count += 1) {
+    const first = 1 + Math.floor(((part - 1) * total) / parts);
+    const last = Math.floor((part * total) / parts);
+    for (let count = first; count <= last; count += 1) {
       await kit.close();
       kit = await prepareKit();
       const old = kit.bodyOf("201");
@@ -359,6 +463,25 @@ describe("galley replace", () => {
   const flags = { apply: undefined, anyway: false, cancel: false, site: undefined, isJson: false };
 
   const approvalIn = (): string => /--apply (\w+)/.exec(printed)?.[1] ?? "";
+
+  it("quotes a path with shell punctuation in the approval command", async () => {
+    const file = "confluence/overview/next $steps.md";
+    await kit.ask("POST", "/api/rename", { from: PLANS, to: file });
+    await replace(join(kit.root, file), flags);
+    expect(printed).toContain(`galley replace '${join(kit.root, file)}' --apply`);
+  });
+
+  it("shows the new creator and repeats the explicit author choice in the command", async () => {
+    kit.fake.pages.get("201")!.authorId = "ai-1";
+    const change = { ...flags, changeAuthor: true };
+    await replace(join(kit.root, PLANS), change);
+    expect(printed).toContain("Sam Reyes");
+    expect(printed).toContain("--change-author");
+    expect(kit.writes()).toBe(0);
+    await replace(join(kit.root, PLANS), { ...change, apply: approvalIn() });
+    expect(kit.fake.trash.has("201")).toBe(true);
+    expect(kit.byTitle("Plans")?.authorId).toBe("me-1");
+  });
 
   it("shows the plan first, and does exactly that with its approval", async () => {
     await replace(join(kit.root, PLANS), flags);

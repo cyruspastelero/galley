@@ -4,6 +4,7 @@ import type { CancelPlan, CancelResult, ReplacePlan, ReplaceResult } from "./rep
 /** What replacing a page meets in Confluence. Tests and screenshots ask for one by name. */
 export type ReplaceScene =
   | "replace-names"
+  | "replace-author"
   | "replace-only-you"
   | "replace-blocked"
   | "replace-keeps-old"
@@ -33,6 +34,9 @@ function planFor(path: string, title: string, url: string): ReplacePlan {
   const isDone = scene === "replace-only-you";
   return {
     approval: `replace-${scene}-${isHalfway}-${scene === "replace-changes" && asked > 0}`,
+    newAuthor: "Sam Reyes",
+    previousAuthor: scene === "replace-author" ? "Claude" : "",
+    changeAuthor: scene === "replace-author",
     path,
     title,
     url,
