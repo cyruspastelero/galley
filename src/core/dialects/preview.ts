@@ -5,6 +5,23 @@ function cell(tag: "th" | "td", { html, align }: Cell): string {
   return `<${tag}${align ? ` style="text-align:${align}"` : ""}>${html}</${tag}>`;
 }
 
+export interface Drawing {
+  name: string;
+  src: string;
+}
+const KEPT_BOX = /<div class="macro kept">([^<]*)<small>Shown in Confluence<\/small><\/div>/g;
+const unescape = (text: string): string => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+
+/** Puts a picture in place of the box of each kept part that `find` knows by its label. */
+export function showDrawings(html: string, find: (label: string) => Drawing | undefined): string {
+  return html.replace(KEPT_BOX, (box, label: string) => {
+    const drawing = find(unescape(label));
+    if (!drawing) return box;
+    const name = escapeHtml(drawing.name);
+    return `<figure class="drawing"><img src="${escapeHtml(drawing.src)}" alt="draw.io diagram: ${name}"><figcaption><span>${name}</span><small>Edited in Confluence</small></figcaption></figure>`;
+  });
+}
+
 /** What the app shows. The class names are the contract with web/. */
 export const preview: Dialect = {
   paragraph: (inner) => `<p>${inner}</p>`,

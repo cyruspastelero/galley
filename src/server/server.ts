@@ -39,7 +39,7 @@ const routes: Record<string, Handler> = {
   "GET /api/state": ({ store, response }) =>
     sendJson(response, 200, { name: basename(store.root), root: store.root, version: VERSION, templates }),
   "GET /api/tree": async ({ store, response }) => sendJson(response, 200, { docs: await store.list() }),
-  "GET /api/doc": async ({ store, response, url }) => sendJson(response, 200, await store.read(requireQuery(url, "path"))),
+  "GET /api/doc": async ({ store, confluence, response, url }) => sendJson(response, 200, await confluence.withDrawings(await store.read(requireQuery(url, "path")))),
   "GET /api/search": async ({ store, response, url }) =>
     sendJson(response, 200, { results: await store.search(requireQuery(url, "q")) }),
   "GET /api/events": ({ events, response }) => events.subscribe(response),
@@ -57,14 +57,14 @@ const routes: Record<string, Handler> = {
     if (markdown === null) throw new HttpError(400, "There is no template with that name.");
     sendJson(response, 201, await store.create(path, markdown));
   },
-  "PUT /api/doc": async ({ store, request, response }) => {
+  "PUT /api/doc": async ({ store, confluence, request, response }) => {
     const body = await readJson(request);
-    sendJson(response, 200, await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash")));
+    sendJson(response, 200, await confluence.withDrawings(await store.save(requireString(body, "path"), requireString(body, "markdown"), requireString(body, "baseHash"))));
   },
   "POST /api/rename": async ({ confluence, request, response }) => {
     const body = await readJson(request);
     const [from, to] = [requireString(body, "from"), requireString(body, "to")];
-    sendJson(response, 200, await confluence.move(from, to));
+    sendJson(response, 200, await confluence.withDrawings(await confluence.move(from, to)));
   },
   "POST /api/trash": async ({ confluence, request, response }) =>
     sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
