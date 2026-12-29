@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://localhost/?mock"}
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { api } from "./api";
 import { confluence } from "./confluence";
 import { dialog, docOf, editButtons, FLOW, hit, rename } from "./diagram/testEditor";
@@ -205,4 +205,16 @@ test("a page that both sides moved is settled in the plan, because Update page o
   button("Keep Week 52 where it is here").click();
   await waitFor(() => expect(text("dialog")).toContain("Push to Confluence"));
   button("Cancel").click();
+});
+
+test("many docs arriving at once do not make the app ask for everything again for each of them", async () => {
+  const asked = vi.spyOn(api, "tree");
+  for (let count = 0; count < 60; count += 1) Events.stream.onmessage?.({ data: JSON.stringify({ type: "added", path: `new/${count}.md` }) });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(asked.mock.calls.length).toBeLessThan(5);
+  asked.mockClear();
+  edit(top + "Reading list.md", "# Reading list, renamed\n");
+  mirrorEvent();
+  await waitFor(() => expect(asked).toHaveBeenCalled());
+  asked.mockRestore();
 });

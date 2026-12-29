@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Kit, openKit } from "./mirror-kit.js";
 
@@ -64,4 +65,20 @@ it("names a macro that a push takes off its page, because the plan is where the 
   await kit.push();
   await kit.edit("confluence/overview/orders.md", "{kept:drawio macro}\n\n", "");
   expect(await steps()).toMatchObject([{ action: "update", notes: ["Takes off the page: drawio macro."] }]);
+});
+
+it("tells an open app that the command line finished a sync", async () => {
+  const { url, link } = kit.server();
+  const response = await fetch(`${url}/api/events?key=${new URL(link).hash.slice("#key=".length)}`);
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    // The command line is another process, so all that this one sees is the file it writes.
+    const settings = await readFile(kit.settingsFile, "utf8");
+    await writeFile(kit.settingsFile, `${settings}\n`);
+    let heard = "";
+    const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Heard only: ${heard}`)), 4_000));
+    while (!heard.includes('"type":"mirror"')) heard += (await Promise.race([reader.read(), late])).value ?? "";
+  } finally {
+    await reader.cancel();
+  }
 });
