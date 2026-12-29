@@ -46,12 +46,16 @@ dialog.go-to {
   grid-template-columns: var(--target) minmax(0, 1fr) auto;
   min-height: var(--medium);
 }
-.go-to .tree-row:has(> :hover) {
-  background: var(--hover);
+.go-to .tree-row[data-source]::after {
+  grid-column: 1 / -1;
 }
-.go-to .tree-row[data-selected], .go-to [role="option"][aria-selected="true"] {
+.go-to .tree-row:not([data-selected]) .destination:hover, .go-to .open-folder:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.go-to [role="option"][aria-selected="true"] {
   background: var(--selected);
-  box-shadow: inset 2px 0 var(--change);
+  font-weight: 500;
 }
 .go-to .tree-row > button {
   min-width: 0;
@@ -81,7 +85,7 @@ dialog.go-to {
   display: flex;
   align-items: center;
   text-decoration: none;
-  border-radius: 5px;
+  border-radius: 6px;
   gap: 6px;
   color: var(--ink);
   padding: 5px 4px;
@@ -93,6 +97,9 @@ dialog.go-to {
 }
 .go-to .destination > svg {
   color: var(--muted);
+}
+.go-to [data-selected] .destination > svg {
+  color: var(--ink);
 }
 .go-to .destination span {
   flex: 1;
@@ -112,10 +119,6 @@ dialog.go-to {
   margin-right: 4px;
   min-height: var(--small);
   padding-inline: 8px;
-}
-.go-to .open-folder:hover, .go-to .tree-disclosure:hover {
-  color: var(--ink);
-  background: var(--active);
 }
 .go-to .go-trail {
   flex: none;

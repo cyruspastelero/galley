@@ -96,13 +96,29 @@ nav button, .library a {
 }
 .tree-row {
   position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: var(--target) minmax(0, 1fr) var(--target);
   align-items: center;
   border-radius: 6px;
 }
-.tree-row[data-selected] {
+/* Paint only the name column. The guide, disclosure and secondary action have their own space. */
+.tree-row[data-selected]::after, .tree-row:has(> :where(.tree-folder:hover))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  grid-column: 2 / 3;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--hover);
+  pointer-events: none;
+}
+.tree-row[data-selected]::after {
   background: var(--selected);
+}
+.tree-row > :is(.tree-folder, .tree-disclosure):hover {
+  background: transparent;
+  color: var(--ink);
 }
 /* Each guide continues past the whole subtree until it meets the last sibling. */
 .doc-tree .doc-tree > li:not(:last-child)::before,
@@ -127,7 +143,7 @@ nav button, .library a {
   border-end-start-radius: 4px;
 }
 .doc-tree .doc-tree > li > .tree-row:not(:has(> [aria-expanded]))::before {
-  width: calc(var(--indent) + var(--target) / 2 - 2px);
+  width: calc(var(--indent) + var(--target) / 2 - 4px);
 }
 /* A leaf keeps the same space for the disclosure as a folder with children. */
 .library nav .tree-row > :is(a, .empty-folder) {
