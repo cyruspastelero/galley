@@ -20,7 +20,7 @@ export const preview: Dialect = {
     `<div class="macro">${macro === "toc" ? "Table of contents" : "Child pages"}<small>Confluence fills this in</small></div>`,
   kept: (label, isAlone) =>
     isAlone
-      ? `<div class="macro kept">${escapeHtml(label)}<small>Shown in Confluence</small></div>`
+      ? `<div class="macro kept">${escapeHtml(label.charAt(0).toUpperCase() + label.slice(1))}<small>Shown in Confluence</small></div>`
       : `<span class="kept" title="Shown in Confluence">${escapeHtml(label)}</span>`,
   taskList: (items) =>
     `<ul class="tasks">${items
