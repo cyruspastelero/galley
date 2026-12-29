@@ -13,7 +13,7 @@ export async function problemIn(text: string, error: unknown): Promise<Problem> 
   try {
     const found = (await checkDiagram(text)).findings.find(({ level }) => level === "error");
     // Some advice names commands, which are of no use here.
-    if (found) return { line: found.line, message: found.message + (found.fix.includes("`galley") ? "" : " " + found.fix) };
+    if (found) return { line: found.line, message: found.message.replace("a node id", "the name of a box") + (found.fix.includes("`galley") ? "" : " " + found.fix) };
   } catch {
     // The drawing's own error says more than a failed check.
   }

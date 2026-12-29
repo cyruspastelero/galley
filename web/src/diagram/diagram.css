@@ -217,6 +217,7 @@ dialog.diagram-editor {
 }
 .diagram-editor .starters button {
   display: grid;
+  justify-content: start;
   justify-items: start;
   gap: 0;
   width: 100%;

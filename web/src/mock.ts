@@ -132,6 +132,7 @@ async function mutation(request: IncomingMessage, response: ServerResponse, acti
 }
 
 function read(action: string, params: URLSearchParams) {
+  if (action === "icons") return { icons: [] };
   if (action === "state") return { name: "Handbook", root: "/workspace/handbook", version: "dev", templates };
   const docs = [...files.values()];
   if (action === "tree") return { docs: docs.map((d) => summarize(d.path, d.markdown, d.modifiedAt)) };

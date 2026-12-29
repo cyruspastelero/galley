@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { lookOf } from "./boxes";
 import type { Direction, Edit } from "./edit";
-import { Icon, IconPicker } from "./IconPicker";
+import { Icon, IconPicker, useIcons } from "./IconPicker";
 import { shapes } from "./names";
 import { nameOf } from "./naming";
 import type { Flow } from "./read";
@@ -71,6 +71,7 @@ interface BoxPanelProps extends PanelProps {
 
 export function BoxPanel({ flow, apply, box, connect }: BoxPanelProps) {
   const [isPicking, setPicking] = useState(false);
+  const icons = useIcons();
   const look = lookOf(flow, box);
   if (!look) return null;
   return (
@@ -108,7 +109,7 @@ export function BoxPanel({ flow, apply, box, connect }: BoxPanelProps) {
       <div className="buttons">
         {!look.shape?.screen && (
           <button className="secondary" aria-expanded={isPicking} onClick={() => setPicking(!isPicking)}>
-            {look.icon ? <Icon name={look.icon} /> : <Shapes />}
+            {look.icon ? <Icon name={look.icon} icons={icons} /> : <Shapes />}
             {look.icon ? "Icon: " + look.icon.replace(/^.*:/, "") : "Add icon"}
           </button>
         )}
@@ -117,7 +118,7 @@ export function BoxPanel({ flow, apply, box, connect }: BoxPanelProps) {
           Highlight
         </button>
       </div>
-      {isPicking && !look.shape?.screen && <IconPicker current={look.icon} pick={(icon) => apply({ do: "icon", box, icon })} />}
+      {isPicking && !look.shape?.screen && <IconPicker icons={icons} current={look.icon} pick={(icon) => apply({ do: "icon", box, icon })} />}
       <button className="remove" onClick={() => apply({ do: "delete-box", box })}>
         <Trash2 />
         Delete box
@@ -172,7 +173,7 @@ const DIRECTIONS: [Direction, string][] = [["LR", "Left to right"], ["TB", "Top 
 export function DiagramPanel({ flow, apply }: PanelProps) {
   return (
     <>
-      <p>Click a box, an arrow or a group to change it.</p>
+      <p>Choose a box, an arrow or a group in the drawing to change it.</p>
       <button className="secondary" onClick={() => apply({ do: "add", after: null })}>
         <Plus />
         Add a box

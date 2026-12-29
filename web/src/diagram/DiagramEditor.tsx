@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Redo2, Undo2 } from "lucide-react";
 import { Dialog } from "../Dialogs";
+import { diagramSvg } from "../images";
 import { message } from "../model";
 import type { Proof } from "../proof";
 import { Drawing } from "./Drawing";
@@ -13,7 +14,7 @@ import { isEmptyFlow, isFlow, isFlowchart, readFlow } from "./read";
 import { saveDiagram, textOf } from "./save";
 import SourceText from "./SourceText";
 import { Starters } from "./Starters";
-import { useDrawing } from "./useDrawing";
+import { problemIn, useDrawing } from "./useDrawing";
 import { useHistory } from "./useHistory";
 import { FileChange } from "./FileChange";
 import "./diagram.css";
@@ -131,8 +132,7 @@ export default function DiagramEditor({ proof, opened, close }: DiagramEditorPro
     setBusy(true);
     setRefusal("");
     try {
-      const { diagramSvg } = await import("../images");
-      const problem = await diagramSvg(text).then(() => null, async (error: unknown) => (await import("./useDrawing")).problemIn(text, error));
+      const problem = await diagramSvg(text).then(() => null, (error: unknown) => problemIn(text, error));
       if (problem) return setRefusal(`Not saved. Line ${problem.line}: ${problem.message}`);
       const { state } = await saveDiagram(proof, target, text);
       if (state === "saved" || state === "pending") close();

@@ -192,6 +192,14 @@ article img {
     opacity: 0;
   }
 }
+/* Without a mouse it is always there, so it stands above the drawing and covers nothing. */
+@media (hover: none) {
+  .diagram > [data-edit-diagram] {
+    position: static;
+    display: flex;
+    margin: 1px 1px 8px auto;
+  }
+}
 .diagram img {
   max-width: 100%;
   height: auto;

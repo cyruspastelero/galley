@@ -1,5 +1,5 @@
 import { HIGHLIGHT_CLASS, SCREEN_ITEMS, SHAPES, iconItems, type IconItem } from "../../../src/sketch/catalogue";
-import { builtInIcons, drawIcon } from "../../../src/sketch/icons";
+import { builtInIcons, drawIcon, type IconSet } from "../../../src/sketch/icons";
 
 /** Everything the editor borrows from the drawing engine by name. The lists themselves are in the engine's catalogue. */
 export const HIGHLIGHT = HIGHLIGHT_CLASS;
@@ -57,15 +57,12 @@ export const outlineOf = (type: string | undefined) => (type ? (family.get(type)
 export const dataName = (outline: string) => SAME[outline]?.[0] ?? outline;
 
 export const icons: IconItem[] = iconItems();
-export const iconMarkup = (name: string) => {
-  const icon = builtInIcons[name];
-  return icon ? drawIcon(icon, 64) : "";
-};
-export function findIcons(query: string) {
+export const iconMarkup = (name: string, set: IconSet = builtInIcons) => (Object.hasOwn(set, name) ? drawIcon(set[name]!, 64) : "");
+export function findIcons(query: string, set: IconSet = builtInIcons) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const score = ({ name, use, also }: IconItem, word: string) =>
     name.startsWith(word) ? 0 : also.some((other) => other.startsWith(word)) ? 1 : (name + " " + use).toLowerCase().includes(word) ? 2 : 9;
-  return icons
+  return iconItems(set)
     .map((icon) => ({ icon, scores: words.map((word) => score(icon, word)) }))
     .filter(({ scores }) => !scores.includes(9))
     .sort((a, b) => Math.max(0, ...a.scores) - Math.max(0, ...b.scores))
