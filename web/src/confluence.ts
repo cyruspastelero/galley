@@ -31,6 +31,17 @@ export interface OriginalPage extends OriginalLocation {
   key: string;
   isReplacing: boolean;
 }
+export interface OriginalCopy {
+  path: string;
+  title: string;
+  hash: string;
+  source: OriginalPage;
+}
+export interface FolderOriginals {
+  copies: OriginalCopy[];
+  problems: { path: string; reason: string }[];
+  unchanged: number;
+}
 export interface PageInfo {
   page: { url: string; isCurrent: boolean } | null;
   suggestedParent: { path: string; pageId: string; spaceId: string; site: string } | null;
@@ -140,6 +151,11 @@ const original = shape<OriginalPage>({
   key: (value): value is string => string(value) && value.length > 0,
   isReplacing: boolean,
 });
+const originals = shape<FolderOriginals>({
+  copies: array(shape<OriginalCopy>({ path: string, title: string, hash: string, source: original })),
+  problems: array(shape({ path: string, reason: string })),
+  unchanged: (value): value is number => number(value) && Number.isSafeInteger(value) && value >= 0,
+});
 const preview = shape<OriginalPreview>({
   ...originalLocation,
   pageId: (value): value is string => string(value) && /^\d+$/.test(value),
@@ -230,6 +246,8 @@ function query(values: Record<string, string | undefined>) {
 
 export const confluence = {
   page: (path: string) => request("confluence/page?path=" + encodeURIComponent(path), pageInfo),
+  originals: (folder: string, signal: AbortSignal) =>
+    request("confluence/originals" + query({ folder }), originals, undefined, "GET", signal),
   linkOriginal: ({ path, hash }: Pick<Doc, "path" | "hash">, url: string, approval?: string) =>
     request(
       "confluence/original/link",
@@ -237,7 +255,8 @@ export const confluence = {
       { path, baseHash: hash, url, approval },
     ),
   /** The account for this doc, or without one for the open folder. `site` is the one the reader chose. */
-  status: (path?: string, site?: string) => request("confluence" + query({ path, site }), connection),
+  status: (path?: string, site?: string, signal?: AbortSignal) =>
+    request("confluence" + query({ path, site }), connection, undefined, "GET", signal),
   /** Asks nothing of Confluence. */
   sites: () => request("confluence/sites", shape<Sites>({ sites: array(string), site: nullable(string), isFixed: boolean })),
   connect: (site: string, email: string, token: string) =>

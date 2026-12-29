@@ -108,6 +108,7 @@ const routes: Record<string, Handler> = {
   "GET /api/confluence/spaces": ({ confluence, response, url }) => confluence.spaces(url.searchParams.get("site"), response),
   "GET /api/confluence/pages": ({ confluence, response, url }) => confluence.pages(requireQuery(url, "space"), url.searchParams.get("site"), response),
   "GET /api/confluence/page": ({ confluence, response, url }) => confluence.page(requireQuery(url, "path"), response),
+  "GET /api/confluence/originals": ({ confluence, response, url }) => confluence.originals(url.searchParams, response),
   "GET /api/confluence/compare": ({ confluence, response, url }) =>
     confluence.compare(requireQuery(url, "path"), requireQuery(url, "mode"), url.searchParams.get("sourceKey"), response),
   "POST /api/confluence/original": async ({ confluence, request, response }) =>

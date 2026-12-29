@@ -6,7 +6,7 @@ import { message } from "./model";
 import { saveEverything } from "./proof";
 import type { useWorkspace } from "./workspace";
 
-export type MirrorModal = "add" | "connect" | "resolve" | "bulk" | "sync-folder";
+export type MirrorModal = "add" | "connect" | "resolve" | "bulk" | "sync-folder" | "bulk-originals";
 interface Tools {
   notify: (text: string) => void;
   show: (modal: MirrorModal | undefined) => void;
@@ -50,6 +50,9 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
   const [failure, setFailure] = useState<Failure>();
   const [target, setTarget] = useState<MirrorConflict>();
   const [bulkFolder, selectFolder] = useState("");
+  const [originalsFolder, selectOriginalsFolder] = useState("");
+  const isLocalFolder = (folder: string) =>
+    folder.endsWith("/") && viewOf(folder, mirror) === "mine" && docs.some((doc) => doc.path.startsWith(folder));
   const [imports, setImports] = useState<ImportedFolder[]>([]);
   const [importError, setImportError] = useState("");
   const [selectedImport, selectImport] = useState<ImportedFolder>();
@@ -129,6 +132,13 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     start,
     sync,
     bulkFolder,
+    originalsFolder,
+    isLocalFolder,
+    bulkOriginals: (folder: string) => {
+      if (running || !isLocalFolder(folder)) return;
+      selectOriginalsFolder(folder);
+      show("bulk-originals");
+    },
     imports,
     importError,
     reloadImports,

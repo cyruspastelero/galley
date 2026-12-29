@@ -5,7 +5,7 @@ import { ConfluenceError } from "../confluence/client.js";
 import { ImportError, parsePageLink } from "../confluence/import.js";
 import { originalsForLink } from "../confluence/import-body.js";
 import { ImportSources } from "../confluence/import-source.js";
-import { type PageLink, PageLinks } from "../confluence/links.js";
+import { type Links, type PageLink, PageLinks } from "../confluence/links.js";
 import { Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
 import { assertAccount, assertReachable, type FoundMirror, isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { type PageContext, pictureHashes } from "../confluence/page-comparison.js";
@@ -18,14 +18,21 @@ const changed = () => new PublishError("source-changed", "The document or its so
 
 const readSource = async (store: DocStore, path: string) => (await new PageLinks(store.root, "sources").all())[path];
 
+/** Discovery can read the private records once. Every comparison and write reads them again. */
+interface SourceIndex {
+  links: Links;
+  mirrors: readonly string[];
+}
+
 /** Only Galley's private records can designate a page. A file name, pasted URL or Markdown field never can. */
-async function identified(store: DocStore, doc: Doc) {
+async function identified(store: DocStore, doc: Doc, index?: SourceIndex) {
   const { path } = doc;
-  const link = await readSource(store, path);
+  const link = index ? index.links[path] : await readSource(store, path);
   const source = link?.source;
   if (!link || !source?.accountId || link.isGuess || !link.spaceId || !link.pageId) return;
   const file = await store.resolveFile(path);
-  if (file !== join(store.root, path) || await mirrorOf(file)) return;
+  if (file !== join(store.root, path)) return;
+  if (index ? index.mirrors.some((folder) => isWithin(file, folder)) : await mirrorOf(file)) return;
   const pageId = link.replacement?.from ?? link.pageId;
   const url = link.replacement?.fromUrl ?? link.url;
   if (!URL.canParse(url)) return;
@@ -37,11 +44,12 @@ async function identified(store: DocStore, doc: Doc) {
   return { key, files, link, source, pageId, url };
 }
 
-export async function originalInfo(store: DocStore, doc: Doc) {
-  const found = await identified(store, doc);
+export async function originalInfo(store: DocStore, doc: Doc, index?: SourceIndex) {
+  const found = await identified(store, doc, index);
   if (!found) return;
   const { key, link, source, pageId, url, files } = found;
   const targets = link.hasPictures ? (await new PageLinks(store.root).originals(link))?.targets : undefined;
+  if (index && link.hasPictures && !targets) return;
   const changedPicture = [...files].some(([path, hash]) => {
     const target = targets?.[join(store.root, path)];
     return target?.startsWith("picture:") && target !== "picture:" + hash;

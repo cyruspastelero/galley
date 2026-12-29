@@ -179,7 +179,7 @@ function OwnView({ props, reference }: TreeView) {
           </div>
         )}
         <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} visit={views.destination}
-          select={select} reference={reference} />
+          select={select} reference={reference} openFolders />
       </nav>
     </>
   );

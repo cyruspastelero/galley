@@ -15,6 +15,7 @@ import { useOutput } from "./output";
 import { Original } from "./Original";
 import { Reader } from "./Reader";
 import { FolderView } from "./References";
+import { BulkOriginals } from "./BulkOriginals";
 import { ImportDialog } from "./ImportDialog";
 import { PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
@@ -40,7 +41,10 @@ import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type SyncModal = "import" | "sync-folder" | "push" | "bulk" | "added";
+type SyncModal = "import" | "sync-folder" | "push" | "bulk" | "bulk-originals" | "added";
+function isSyncModal(modal?: Modal): modal is SyncModal {
+  return modal === "import" || modal === "sync-folder" || modal === "push" || modal === "bulk" || modal === "bulk-originals" || modal === "added";
+}
 type Modal = Operation | MirrorModal | SyncModal | "link-original" | "replace" | "history" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
@@ -98,7 +102,7 @@ function useDesk() {
   // what happened. A layout effect, so it cannot close a dialog that was opened right after.
   useLayoutEffect(() => {
     const planned = next.current;
-    show((open) => planned ?? (open === "new" || open === "import" || open === "sync-folder" || open === "push" || open === "bulk" || open === "added" ? open : undefined));
+    show((open) => planned ?? (open === "new" || isSyncModal(open) ? open : undefined));
     next.current = undefined;
   }, [session.proof]);
   useLayoutEffect(() => {
@@ -398,6 +402,10 @@ function SyncDialog({ desk, modal }: { desk: Desk; modal: SyncModal }) {
     return <ImportDialog close={close} connect={connect} open={open} workspace={workspace}
       target={modal === "sync-folder" ? views.selectedImport : undefined} reload={views.reloadImports} />;
   }
+  if (modal === "bulk-originals") {
+    return <BulkOriginals key={views.originalsFolder} root={workspace.state?.root ?? ""} folder={views.originalsFolder}
+      close={close} open={open} connect={(site) => views.connectThen(() => desk.show(modal), false, site)} />;
+  }
   return <PushDialog workspace={workspace} mode={modal} initialFolder={views.bulkFolder} close={close}
     connect={connect} open={open} resolve={(conflict) => { close(); views.askResolve(conflict); }} />;
 }
@@ -454,7 +462,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
           }}
         />
       )}
-      {(modal === "import" || modal === "sync-folder" || modal === "push" || modal === "bulk" || modal === "added") && <SyncDialog desk={desk} modal={modal} />}
+      {isSyncModal(modal) && <SyncDialog desk={desk} modal={modal} />}
       {modal === "replace" && desk.replacing.job && (
         <ReplaceDialog job={desk.replacing.job} connect={desk.replacing.connect} titleOf={desk.replacing.titleOf} close={close} />
       )}

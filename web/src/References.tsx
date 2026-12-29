@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, Copy, FileText, Folder, Link2, RefreshCw } from "lucide-react";
+import { ArrowUp, CloudUpload, Copy, FileText, Folder, Link2, RefreshCw } from "lucide-react";
 import { localId } from "../../src/core/local-link";
 import type { State } from "./api";
 import { Dialog } from "./Dialogs";
@@ -22,13 +22,22 @@ function fullPath(root: string, path: string) {
   return base + path.replace(/\/$/, "").split("/").join(separator);
 }
 
-function SyncFolder({ views, path, close }: { views: Views; path: string; close?: () => void }) {
-  const source = views.imports.find((item) => path === item.path + "/");
-  if (source) return (
-    <button onClick={() => { close?.(); views.syncFolder(source); }} disabled={views.running}>
-      <RefreshCw />Sync folder
-    </button>
-  );
+function FolderActions({ views, path, close }: { views: Views; path: string; close?: () => void }) {
+  if (views.isLocalFolder(path)) {
+    const source = views.imports.find((item) => path === item.path + "/");
+    return (
+      <div className="folder-actions">
+        <button className={close ? "secondary" : "primary"} onClick={() => { close?.(); views.bulkOriginals(path); }} disabled={views.running}>
+          <CloudUpload />Bulk update originals
+        </button>
+        {source && (
+          <button className="secondary" onClick={() => { close?.(); views.syncFolder(source); }} disabled={views.running}>
+            <RefreshCw />Sync folder
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!views.mirror?.isSynced || !path.startsWith(views.mirror.folder + "/") || !path.endsWith("/")) return null;
   const space = path === views.mirror.folder + "/";
   return (
@@ -100,7 +109,7 @@ export function ReferenceDialog({ state, item, views, close }: Props) {
           </button>
         )}
       </div>
-      {folder && <SyncFolder views={views} path={target} close={close} />}
+      {folder && <FolderActions views={views} path={target} close={close} />}
       <p>Copy for agent includes this {kind}’s {details}.</p>
       {manual && <textarea key={manual} readOnly autoFocus aria-label="Text to copy" value={manual} onFocus={(event) => event.target.select()} />}
       <div className="actions">
@@ -137,7 +146,7 @@ export function FolderView({ path, views }: { path: string; views: Views }) {
       )}
       <small translate="no">{path}</small>
       <h1>{title ?? folder.split("/").pop()}</h1>
-      {exists && <SyncFolder views={views} path={path} />}
+      {exists && <FolderActions views={views} path={path} />}
       {exists && page && <a href={link(page.path)}><FileText />Open parent page</a>}
       {!items.length && <p>{exists ? "This folder is empty." : "This folder is no longer here. Choose a folder in the library."}</p>}
       {items.map((item) => (

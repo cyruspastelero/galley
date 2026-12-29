@@ -118,6 +118,9 @@ nav button, .library a {
   align-items: center;
   border-radius: 6px;
 }
+.library nav .tree-row:has(> .open-folder) {
+  grid-template-columns: var(--target) minmax(0, 1fr) repeat(2, var(--target));
+}
 /* Paint only the name column. The guide, disclosure and secondary action have their own space. */
 .tree-row[data-selected]::after, .tree-row:has(> :where(.tree-folder:hover))::after {
   content: "";
@@ -131,6 +134,9 @@ nav button, .library a {
 }
 .tree-row[data-selected]::after {
   background: var(--selected);
+}
+.library nav .tree-row[data-selected]:has(> .open-folder)::after {
+  grid-column: 2 / 4;
 }
 .tree-row > :is(.tree-folder, .tree-disclosure):hover {
   background: transparent;
@@ -199,18 +205,26 @@ nav button, .library a {
   outline-offset: -2px;
 }
 .tree-row .copy-reference {
-  grid-column: 3;
+  grid-column: -2;
   min-width: 0;
 }
-.library nav .copy-reference {
+.library nav .tree-row > .open-folder {
+  grid-column: 3;
+}
+.library nav .copy-reference,
+.library nav .tree-row > .open-folder {
   width: var(--target);
   flex: none;
   padding: 0;
   justify-content: center;
   color: var(--muted);
 }
-.library nav .copy-reference > svg:first-child {
+.library nav :is(.copy-reference, .open-folder) > svg:first-child {
   width: 15px;
+}
+.library nav .tree-row > .open-folder:is([aria-current], :hover) {
+  color: var(--link);
+  background: transparent;
 }
 @media (hover: hover) {
   .tree-row:not(:hover, :focus-within) .copy-reference {
@@ -277,6 +291,12 @@ dialog.reference [role="status"] {
   gap: 10px;
   padding-block: 12px;
   border-bottom: 1px solid var(--rule);
+  color: var(--link);
+  text-decoration: none;
+}
+.folder-view a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .library nav a[aria-current] {
   color: var(--ink);

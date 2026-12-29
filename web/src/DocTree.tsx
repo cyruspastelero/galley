@@ -13,6 +13,8 @@ interface TreeProps {
   visit?: { path: string };
   select: (path: string) => void;
   reference: (item: TreeItem) => void;
+  /** In My docs the folder itself is a destination beside its parent page. */
+  openFolders?: boolean;
   marks?: Map<string, Mark>;
   /** While a space is being copied, nothing in it is news. */
   isQuiet?: boolean;
@@ -57,6 +59,24 @@ export function CopyButton({ item, reference }: { item: TreeItem; reference: Tre
   );
 }
 
+function FolderLink({ item, props, open }: { item: TreeItem; props: LevelProps; open?: boolean }) {
+  const { folder, title, page } = item;
+  const label = "Open folder " + title;
+  return (
+    <a
+      className={page ? "open-folder" : undefined}
+      href={link(folder)}
+      onClick={() => props.select(folder)}
+      title={label}
+      aria-label={page ? label : undefined}
+      aria-current={props.path === folder ? "page" : undefined}
+    >
+      {page || open ? <FolderOpen /> : <Folder />}
+      {!page && <span translate="no">{title}</span>}
+    </a>
+  );
+}
+
 function Branch({ item, props }: { item: TreeItem; props: LevelProps }) {
   const [open, setOpen] = useState(true);
   const { page, folder, title, children } = item;
@@ -68,12 +88,13 @@ function Branch({ item, props }: { item: TreeItem; props: LevelProps }) {
   return (
     <li>
       <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined}>
-        {page ? (
+        {page || props.openFolders ? (
           <>
             <button className="tree-disclosure" onClick={toggle} aria-expanded={open} aria-label={(open ? "Collapse " : "Expand ") + title}>
               <ChevronRight />
             </button>
-            <PageLink props={props} doc={page} />
+            {page && <PageLink props={props} doc={page} />}
+            {props.openFolders && <FolderLink item={item} props={props} open={open} />}
           </>
         ) : (
           <button className="tree-folder" aria-expanded={open} onClick={toggle} title={title}>
@@ -105,6 +126,7 @@ function Level({ items, ...props }: LevelProps & { items: TreeItem[] }) {
                   <small>Empty</small>
                 </p>
               )}
+              {props.openFolders && item.folder && item.page && <FolderLink item={item} props={props} />}
               <CopyButton item={item} reference={props.reference} />
             </div>
           </li>

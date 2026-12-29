@@ -15,6 +15,7 @@ import { Pusher, type PushOptions } from "../confluence/push.js";
 import { credentialsOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
 import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, sendJson } from "./http.js";
+import { changedOriginals } from "./bulk-originals.js";
 import { warn } from "./warnings.js";
 import { folderSession, importedFolders, importPages, syncImportedFolder } from "./imported-folders.js";
 import type { SyncProgress } from "../core/progress.js";
@@ -100,6 +101,10 @@ export class ConfluenceRoutes {
       source: await originalInfo(this.store, doc),
       suggestedParent: parent ? { path: parent.path, pageId: parent.link.pageId, spaceId: parent.link.spaceId, site: parent.link.site } : null,
     });
+  }
+
+  async originals(query: URLSearchParams, response: ServerResponse): Promise<void> {
+    sendJson(response, 200, await changedOriginals(this.store, query));
   }
 
   private original(path: string, key: string): Promise<OriginalContext> {

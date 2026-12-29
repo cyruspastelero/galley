@@ -1,3 +1,17 @@
+.folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 16px;
+}
+.folder-actions button {
+  min-height: var(--medium);
+}
+@media (max-width: 380px) {
+  .folder-actions button {
+    width: 100%;
+  }
+}
 .folder-view .folder-up {
   width: fit-content;
   max-width: 100%;

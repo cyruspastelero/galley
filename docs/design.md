@@ -111,7 +111,10 @@ A new tab receives the current progress. A null progress value clears it.
 | `POST /api/confluence/disconnect` `{ site? }` | `{ connected: false, removed }`. `site` may be left out when only one is connected |
 | `GET /api/confluence/spaces?site=` | `{ spaces: [{ id, key, name }] }` |
 | `GET /api/confluence/pages?space=<id>&site=` | `{ pages: [{ id, title }] }`, to choose a parent |
-| `GET /api/confluence/page?path=` | `{ page: { url, isCurrent } \| null, suggestedParent: { path, pageId, spaceId } \| null }`. Local, no request |
+| `GET /api/confluence/page?path=` | Local page link, suggested parent and optional verified `source` for a My docs copy |
+| `GET /api/confluence/originals?folder=plans%2F` | `{ copies, problems, unchanged }` for one My docs folder. Reads local source records only |
+| `GET /api/confluence/compare?path=&mode=update&sourceKey=` | Current and proposed title and text, version, warnings and an approval for this comparison |
+| `POST /api/confluence/original` `{ path, baseHash, sourceKey, comparison, pictures, overwrite? }` | Rechecks the reviewed copy, account and page, then updates that original |
 | `POST /api/confluence/publish` `{ path, baseHash, site?, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
 | `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost, diagrams? }] }`. `page` is an address, or null for the personal space |
 | `GET /api/confluence/push?space=<id>` | `{ approval, steps: [{ action, path, title, url, detail, notes }] }`. Changes nothing |
@@ -130,6 +133,17 @@ and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remem
 each doc became, by file path. It decides which page gets overwritten, so it stays out of the docs folder, where any
 agent could change it. Inside a personal copy, Galley can reconnect a moved file when exactly one missing page matches
 its unchanged contents. Ambiguous matches need review. Use `galley move` to keep page identities and relative links intact.
+
+### Updating a folder of copies
+
+The browser requests the folder with a trailing slash. A separate parent page beside the directory is outside
+this scope. The server checks recorded sources and picture hashes, skips unchanged copies and excludes personal
+space mirrors. It reports missing, ambiguous and unfinished copies individually. A Markdown file cannot
+designate its own remote target.
+
+Each changed copy gets its own live comparison. The browser submits selected updates in order using the
+same endpoint as **Update original**. It never supplies an overwrite approval or starts a replacement.
+A mismatch blocks that page. Stopping waits for the in-flight request and leaves remaining pages untouched.
 
 ## Pushing a folder
 
