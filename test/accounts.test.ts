@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, disconnect, importPages, publish, push } from "../src/cli/confluence.js";
+import { replace } from "../src/cli/replace.js";
 import { sync } from "../src/cli/sync.js";
 import { htmlToAdf } from "../src/confluence/adf.js";
 import { ConfluenceClient } from "../src/confluence/client.js";
@@ -153,6 +154,19 @@ describe("with two sites connected", () => {
     await sync(at(), { on: false, off: false, site: undefined, isJson: true });
     expect(await kit.read("confluence/overview/plans/refunds.md")).toContain("newer");
     await expect(sync(at(), { on: false, off: false, site: OTHER, isJson: true })).rejects.toMatchObject({ code: "wrong-site" });
+  });
+
+  it("replaces a page on its own site, on the command line and in the app", async () => {
+    await importPages(`https://${SITE}/wiki/spaces/7/pages/202`, { into: at(), children: true, isJson: true, site: undefined });
+    await importPages(`https://${OTHER}/wiki/spaces/7/pages/900`, { into: at(), children: true, isJson: true, site: undefined });
+    const flags = { yes: false, anyway: false, site: undefined, isJson: true };
+    for (const [path, title] of [["refunds.md", "Refunds"], ["handbook.md", "Handbook"]] as const) {
+      printed = "";
+      await replace(at(path), flags);
+      expect(JSON.parse(printed)).toMatchObject({ title, blocked: "" });
+      expect(await kit.ask("GET", `/api/confluence/replace?path=${path}`)).toMatchObject({ status: 200, body: { title, blocked: "" } });
+    }
+    await expect(replace(at("refunds.md"), { ...flags, site: OTHER })).rejects.toMatchObject({ code: "wrong-site" });
   });
 
   it("does the same in the app", async () => {

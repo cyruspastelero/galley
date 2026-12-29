@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { SHAPES, catalogue, wholeDiagram } from "../src/sketch/catalogue.js";
 import { drawDiagram, type SyntaxNode } from "../src/sketch/engine.js";
 import { examples } from "../src/sketch/examples.js";
+import { fineliner } from "../src/sketch/fineliner.js";
 import { builtInIcons } from "../src/sketch/icons.js";
 import { checkDiagram } from "../src/sketch/lint.js";
 import { MARKER } from "../src/sketch/pen.js";
@@ -14,6 +15,16 @@ const count = (text: string, part: string) => text.split(part).length - 1;
 const classic = "---\nconfig:\n  look: classic\n---\n";
 
 describe("the drawing", () => {
+  it.each(["pie", "flowchart-v2"])("lets no colour of a %s carry markup into the page", (kind) => {
+    const hostile = "red&quot; onload=&quot;alert(1)&quot;/>&lt;script>alert(1)&lt;/script>&lt;path d=&quot;";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" class="mermaid-${kind}"><g class="node" fill="${hostile}" stroke="${hostile}"><path d="M0 0L50 0L50 50Z" fill="${hostile}" stroke="${hostile}"/><rect x="0" y="0" width="40" height="20" fill="${hostile}" stroke="${hostile}"/><circle cx="20" cy="20" r="9" fill="${hostile}" stroke="${hostile}"/><line x1="0" y1="0" x2="9" y2="9" stroke="${hostile}"/><text x="1" y="9" fill="${hostile}">Hi</text></g></svg>`;
+    const drawn = fineliner(svg, builtInIcons);
+    const page = new JSDOM(drawn).window.document;
+    expect(page.querySelector("svg")).not.toBeNull();
+    expect(page.querySelector("script")).toBeNull();
+    expect([...page.querySelectorAll("*")].filter((element) => element.hasAttribute("onload"))).toEqual([]);
+  });
+
   it("is the same every time for the same text", async () => {
     for (const { code } of examples) expect(await draw(code)).toBe(await draw(code));
   });

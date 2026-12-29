@@ -54,7 +54,7 @@ it("does not write through a link to instructions kept somewhere else", async ()
 
 it("gives Claude Code and Codex the same skills, and keeps ones you changed", async () => {
   await galley("init", ".");
-  for (const name of ["galley-write", "galley-publish", "galley-organize"]) {
+  for (const name of ["galley-write", "galley-diagram", "galley-publish", "galley-organize", "galley-migrate"]) {
     const claude = await readFile(join(root, ".claude/skills", name, "SKILL.md"), "utf8");
     expect(claude).toMatch(new RegExp(`^---\\nname: ${name}\\ndescription: Use when .+\\n---\\n`));
     expect(await readFile(join(root, ".agents/skills", name, "SKILL.md"), "utf8")).toBe(claude);

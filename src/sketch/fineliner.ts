@@ -90,6 +90,11 @@ function resolve(value: string | undefined, { colors }: Scene, depth = 0): strin
   return resolve(colors.get(name) ?? fallback, { colors } as Scene, depth + 1);
 }
 
+/** A plain colour, one of Mermaid's variables, or a fill from the same picture. Never an address elsewhere. */
+const COLOR = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgb|hsl)a?\([\d\s.,%/+a-z-]+\)|var\(--[\w-]+\)|url\(#[\w:.-]+\))$/i;
+
+const colorOr = (written: string | undefined, usual: string): string => (written && COLOR.test(written.trim()) ? written.trim() : usual);
+
 const isNone = (color: string | undefined): boolean => color === undefined || color === "none" || color === "transparent";
 
 /** What to put behind the lines: nothing, solid ink for marks such as a start dot, the writer's own colour, or paper. */
@@ -97,9 +102,9 @@ function fillOf(element: Element, place: Place, scene: Scene): string | null {
   const written = element.attrs["fill"] ?? place.fill;
   const color = resolve(written, scene);
   if (isNone(color)) return null;
-  if (scene.isChart) return written!;
+  if (scene.isChart) return colorOr(written, PAPER);
   if (color === INK) return INK;
-  return written!.startsWith("var(") || place.isTinted ? PAPER : written!;
+  return written!.startsWith("var(") || place.isTinted ? PAPER : colorOr(written, PAPER);
 }
 
 function inkOf(element: Element, place: Place, scene: Scene): Ink | null {
@@ -107,7 +112,7 @@ function inkOf(element: Element, place: Place, scene: Scene): Ink | null {
   if (isNone(resolve(written, scene))) return null;
   const isDashed = !isNone(element.attrs["stroke-dasharray"]) || /dotted|dashed/.test(place.classes);
   const isThick = /thickness-thick/.test(place.classes);
-  return { isDashed, ...(isThick ? { weight: 1.7 } : {}), ...(scene.isChart ? { color: written!, weight: 0.7 } : {}) };
+  return { isDashed, ...(isThick ? { weight: 1.7 } : {}), ...(scene.isChart ? { color: colorOr(written, INK), weight: 0.7 } : {}) };
 }
 
 function draw(element: Element, place: Place, scene: Scene): string {
@@ -323,7 +328,7 @@ function drawText(element: Element, place: Place, scene: Scene): string {
   const isOwnColor = !scene.isChart && written !== undefined && !written.startsWith("var(") && !place.isTinted;
   const isField = /\b(attribute-|member\b)/.test(classesOf(element));
   const marks = place.isMarked && !isField ? lines.map((line) => highlight(line, x, anchor, size ?? FONT_SIZE, scene.strength)).join("") : "";
-  const head = writeAttrs({ x: x ?? attrs["x"], y: attrs["y"], "text-anchor": anchor, transform: attrs["transform"] || undefined, "font-size": size, "dominant-baseline": attrs["dominant-baseline"], fill: isOwnColor ? written : INK, "xml:space": attrs["xml:space"], ...(crosses ? { stroke: PAPER, "stroke-width": 5, "stroke-linejoin": "round", "paint-order": "stroke" } : {}) });
+  const head = writeAttrs({ x: x ?? attrs["x"], y: attrs["y"], "text-anchor": anchor, transform: attrs["transform"] || undefined, "font-size": size, "dominant-baseline": attrs["dominant-baseline"], fill: isOwnColor ? colorOr(written, INK) : INK, "xml:space": attrs["xml:space"], ...(crosses ? { stroke: PAPER, "stroke-width": 5, "stroke-linejoin": "round", "paint-order": "stroke" } : {}) });
   const text = `${marks}<text${head}>${element.children.map((child) => span(child, x)).join("")}</text>`;
   if (!isTitle) return text;
   scene.titles.push(`<g${writeAttrs({ "data-id": place.name })}>${lines.map((line) => paper(line, x!)).join("")}${text}</g>`);

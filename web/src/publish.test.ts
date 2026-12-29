@@ -126,6 +126,25 @@ test("a page that already exists is updated only after a second click, in the sp
   button("Close publish panel").click();
 });
 
+test("a new page that would show only the name of a part asks first, without a link to a page", async () => {
+  await openExistingPage();
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!url.endsWith("/publish")) return transport(url, init);
+    sent.push(JSON.parse(String(init?.body)).overwrite);
+    if (sent.length > 1) return transport(url, init);
+    return Response.json({ code: "would-lose-content", url: "", error: '"jira macro" cannot be put here.', approval: "new-ab" }, { status: 409 });
+  });
+  button("Update page").click();
+  (await waitFor(() => panelButton("Update page"))).click();
+  const agree = await waitFor(() => panelButton("Publish without these parts"));
+  expect(document.querySelector(".publish [role=alert]")?.textContent).toContain("jira macro");
+  expect([...document.querySelectorAll(".publish a")].map((link) => link.textContent).join()).not.toContain("Open the page");
+  agree.click();
+  await waitFor(() => expect(sent).toEqual([undefined, "new-ab"]));
+  button("Close publish panel").click();
+});
+
 test("an edit that would lose part of the page names it, and going back is the easy choice", async () => {
   await openExistingPage();
   const sent: unknown[] = [];

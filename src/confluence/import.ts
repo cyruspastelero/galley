@@ -10,12 +10,13 @@ import { saysTheSame } from "./compare.js";
 import { type SavedDiagram, saveDiagrams } from "./drawio.js";
 import { type Original, type Originals, pack, pairUp } from "./originals.js";
 import { type BodyBlock, toPageBody } from "./page-body.js";
+import { fileName, fitsPath, shortened } from "./file-name.js";
 import type { PageLink, PageLinks } from "./links.js";
 import { PICTURE_TYPES } from "./publish.js";
 import { adfToMarkdown, unifyLines } from "./to-markdown.js";
 
 const MAX_PAGES = 500;
-const MAX_NAME_LENGTH = 80;
+export const TOO_LONG = "The names of the pages above it are too long together for this computer.";
 
 export interface ImportOptions {
   /** Where to put the pages, inside the docs folder. Empty for the folder itself. */
@@ -92,11 +93,6 @@ export async function personalSpaceLink(client: ConfluenceClient, site: string):
   return `https://${site}/wiki/spaces/${encodeURIComponent(key)}`;
 }
 
-export function fileName(title: string): string {
-  const name = title.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, MAX_NAME_LENGTH).replace(/^-+|-+$/g, "");
-  return name || "page";
-}
-
 /** Saves Confluence pages as docs, in folders that mirror the page tree. */
 export class Importer {
   constructor(
@@ -111,16 +107,16 @@ export class Importer {
     const roots = "pageId" in target ? [await this.client.page(target.pageId)] : await this.client.topPages(target.spaceKey);
     const found = roots.filter((root) => root !== null);
     if (found.length === 0) throw new ImportError("Confluence could not find that page, or your account cannot see it.");
-    return this.bring(await this.plan(options.children ? found : found.slice(0, 1), options), options);
+    return this.bring(await this.plan(options.children ? found : found.slice(0, 1), options), options, options.avoid);
   }
 
   /** `before` runs ahead of every page that is read or written, and may throw to stop there. */
-  async bring(plan: readonly PlannedPage[], { onPage, before }: Pick<ImportOptions, "onPage"> & { before?: () => void }): Promise<ImportedPage[]> {
+  async bring(plan: readonly PlannedPage[], { onPage, before }: Pick<ImportOptions, "onPage"> & { before?: () => void }, avoid: readonly string[] = []): Promise<ImportedPage[]> {
     // Everything is read first. A page that cannot be read gets no file, so links to it must keep their web address.
     const read = new Map<string, Source | string>();
-    for (const { id: pageId } of plan) {
+    for (const { id: pageId, path, link } of plan) {
       before?.();
-      read.set(pageId, await this.read(pageId));
+      read.set(pageId, this.whyNot(path, link !== null, avoid) ?? (await this.read(pageId)));
     }
     const readable = plan.filter(({ id: pageId }) => typeof read.get(pageId) !== "string");
     const paths = new Map([...(await this.knownPages()), ...readable.map(({ id: pageId, path }) => [pageId, path] as const)]);
@@ -133,6 +129,12 @@ export class Importer {
       items.push(item);
     }
     return items;
+  }
+
+  private whyNot(path: string, isHere: boolean, avoid: readonly string[]): string | null {
+    const folder = avoid.find((item) => foldCase(path).startsWith(foldCase(`${item}/`)));
+    if (folder !== undefined) return `It belongs to "${folder}", a copy of a Confluence space. Bring its changes with "galley sync" there.`;
+    return isHere || fitsPath(this.store.root, path.replace(/\.md$/i, "")) ? null : TOO_LONG;
   }
 
   /** The page, or why it could not be read. */
@@ -164,7 +166,7 @@ export class Importer {
     const visit = async (item: { id: string; title: string }, kind: "pages" | "folders", parent: string): Promise<void> => {
       if (visited.has(item.id)) return;
       visited.add(item.id);
-      const named = posix.join(parent, fileName(item.title));
+      const named = shortened(this.store.root, posix.join(parent, fileName(item.title)), item.id);
       let base = avoided.has(foldCase(named)) ? `${named}-${item.id}` : named;
       if (kind === "pages") {
         if (plan.length === MAX_PAGES) throw new ImportError(`That is more than ${MAX_PAGES} pages. Import a smaller part of the tree.`);

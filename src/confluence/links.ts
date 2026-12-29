@@ -6,6 +6,19 @@ import { configFolder } from "./config-folder.js";
 import type { SavedDiagram } from "./drawio.js";
 import { type Originals, pack, unpack } from "./originals.js";
 
+/** A new page that is taking the place of an old one. Kept until the new one has the title. */
+export interface Replacement {
+  from: string;
+  fromUrl: string;
+  /** Version of the old page that was copied. */
+  version: number;
+  /** Empty while it is not known whether the new page was made. */
+  to: string;
+  /** What the new page is called until the old one is out of the way. */
+  temporary: string;
+  title: string;
+}
+
 /** Which Confluence page a doc became. */
 export interface PageLink {
   pageId: string;
@@ -28,10 +41,22 @@ export interface PageLink {
   under?: string;
   /** The folder Galley had open when it noted `under`. From another folder, "none" may only mean "outside this folder". */
   seenFrom?: string;
+  /** While its page is being replaced. The doc has the old page until the new one is complete. */
+  replacement?: Replacement | undefined;
+  /** True when only the title and some text say that this doc is the page. A person has to agree before it is replaced. */
+  isGuess?: boolean;
   /** How many links to other docs the page is missing, because those were not pages yet. */
   unlinked?: number;
 }
 export type Links = Record<string, PageLink>;
+/** A doc that came into the copy of a space through Galley. It is a new page, even when an old one has the same title. */
+interface Added {
+  isAdded: true;
+}
+type Entry = PageLink | Added;
+type Entries = Record<string, Entry>;
+
+const isLink = (entry: Entry | undefined): entry is PageLink => entry !== undefined && !("isAdded" in entry);
 
 const LOCK_ATTEMPTS = 100;
 const LOCK_WAIT_MS = 50;
@@ -59,8 +84,19 @@ export class PageLinks {
     return this.inside(await this.read());
   }
 
-  private inside(links: Links): Links {
-    const inside = Object.entries(links).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
+  /** Docs that `add` was called for, and that have no page yet. */
+  async added(): Promise<ReadonlySet<string>> {
+    const added = Object.entries(await this.read()).filter(([, entry]) => !isLink(entry));
+    return new Set(added.map(([file]) => relative(this.root, file).split(sep).join("/")));
+  }
+
+  /** Forgets the page this doc had, and makes sure that no other one is taken for its page. */
+  add(path: string): Promise<void> {
+    return this.change((links) => ({ ...links, [this.key(path)]: { isAdded: true } }));
+  }
+
+  private inside(links: Entries): Links {
+    const inside = Object.entries(links).flatMap(([file, link]) => (isLink(link) ? [[file, link] as const] : [])).map(([file, link]) => [relative(this.root, file).split(sep).join("/"), link] as const);
     return Object.fromEntries(inside.filter(([path]) => !path.startsWith("../")));
   }
 
@@ -68,7 +104,7 @@ export class PageLinks {
   async ownerOf(site: string, pageId: string, except: string): Promise<string | null> {
     const own = this.key(except);
     for (const [file, link] of Object.entries(await this.read())) {
-      if (file === own || link.site !== site || link.pageId !== pageId) continue;
+      if (!isLink(link) || file === own || link.site !== site || link.pageId !== pageId) continue;
       if (file.split(sep).includes(".galley")) continue; // In the trash.
       if (!(await stat(file).then(() => true, () => false))) continue;
       const path = relative(this.root, file).split(sep).join("/");
@@ -95,10 +131,12 @@ export class PageLinks {
     return this.change((links) => {
       const before = links[this.key(path)];
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
-      const known = before?.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
+      const known = isLink(before) && before.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
+      // An update in between must not lose sight of the new page.
+      const replacement = "replacement" in link || !isLink(before) || before.pageId !== link.pageId ? link.replacement : before.replacement;
       const { under, seenFrom } = link.under === undefined ? known : link;
-      const diagrams = link.diagrams ?? (before?.pageId === link.pageId ? before.diagrams : undefined);
-      return { ...links, [this.key(path)]: { ...link, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) } };
+      const diagrams = link.diagrams ?? (isLink(before) && before.pageId === link.pageId ? before.diagrams : undefined);
+      return { ...links, [this.key(path)]: { ...link, replacement, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) } };
     }, saved);
   }
 
@@ -106,7 +144,7 @@ export class PageLinks {
   placeUnder(path: string, under: string): Promise<void> {
     return this.change((links) => {
       const link = links[this.key(path)];
-      return link ? { ...links, [this.key(path)]: { ...link, under, seenFrom: this.root } } : links;
+      return isLink(link) ? { ...links, [this.key(path)]: { ...link, under, seenFrom: this.root } } : links;
     });
   }
 
@@ -115,16 +153,27 @@ export class PageLinks {
     const links = await this.read();
     const candidates = [`${this.root}.md`];
     for (let folder = dirname(this.root); folder !== dirname(folder); folder = dirname(folder)) candidates.push(`${folder}.md`, join(folder, "index.md"));
-    return candidates.flatMap((file) => (links[file]?.site === site ? [links[file]] : []));
+    return candidates.map((file) => links[file]).filter(isLink).filter((link) => link.site === site);
   }
 
-  move(from: string, to: string): Promise<void> {
+  /** `isGuess` marks the link until `confirm`, or until the doc is published. */
+  move(from: string, to: string, isGuess = false): Promise<void> {
     if (from === to) return Promise.resolve();
     return this.change((links) => {
       // A link left behind by an earlier file with this name must not hand its page to the doc that moves in.
       const { [this.key(from)]: link, [this.key(to)]: stale, ...rest } = links;
-      if (link) return { ...rest, [this.key(to)]: link };
+      if (link) return { ...rest, [this.key(to)]: isGuess && isLink(link) ? { ...link, isGuess } : link };
       return stale ? rest : links;
+    });
+  }
+
+  /** A person agreed that this doc is the page. */
+  confirm(path: string): Promise<void> {
+    return this.change((links) => {
+      const link = links[this.key(path)];
+      if (!isLink(link) || !link.isGuess) return links;
+      const { isGuess: _, ...sure } = link;
+      return { ...links, [this.key(path)]: sure };
     });
   }
 
@@ -144,10 +193,10 @@ export class PageLinks {
     return join(this.originalsFolder, `${id}.json`);
   }
 
-  private async read(): Promise<Links> {
+  private async read(): Promise<Entries> {
     try {
       const data: unknown = JSON.parse(await readFile(this.file, "utf8"));
-      return typeof data === "object" && data !== null ? (data as Links) : {};
+      return typeof data === "object" && data !== null ? (data as Entries) : {};
     } catch (error: unknown) {
       if (hasCode(error, "ENOENT")) return {};
       // Treating a damaged file as empty would publish every doc a second time.
@@ -155,7 +204,7 @@ export class PageLinks {
     }
   }
 
-  private async change(update: (links: Links) => Links, saved: { id: string; text: string } | null = null): Promise<void> {
+  private async change(update: (links: Entries) => Entries, saved: { id: string; text: string } | null = null): Promise<void> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
     await this.acquire();
     try {
@@ -181,9 +230,9 @@ export class PageLinks {
   }
 
   /** Runs while the lock is held, so another Galley cannot be about to use one of these files. */
-  private async forgetUnused(before: Links, after: Links): Promise<void> {
-    const used = new Set(Object.values(after).map(({ originals }) => originals));
-    if (Object.values(before).every(({ originals }) => used.has(originals))) return;
+  private async forgetUnused(before: Entries, after: Entries): Promise<void> {
+    const used = new Set(Object.values(after).filter(isLink).map(({ originals }) => originals));
+    if (Object.values(before).filter(isLink).every(({ originals }) => used.has(originals))) return;
     const files = await readdir(this.originalsFolder).catch((error: unknown) => {
       if (hasCode(error, "ENOENT")) return [];
       throw error;

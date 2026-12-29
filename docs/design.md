@@ -83,7 +83,7 @@ Types are in `src/core/types.ts`.
 | `GET /api/confluence/pages?space=<id>&site=` | `{ pages: [{ id, title }] }`, to choose a parent |
 | `GET /api/confluence/page?path=` | `{ page: { url, isCurrent } \| null, suggestedParent: { path, pageId, spaceId } \| null }`. Local, no request |
 | `POST /api/confluence/publish` `{ path, baseHash, site?, spaceId?, parentId?, pictures?, overwrite? }` | `{ url, title, created, isAuthor, personName, notes }` |
-| `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost }] }`. `page` is an address, or null for the personal space |
+| `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost, diagrams? }] }`. `page` is an address, or null for the personal space |
 | `GET /api/confluence/push?space=<id>` | `{ approval, steps: [{ action, path, title, url, detail, notes }] }`. Changes nothing |
 | `POST /api/confluence/push` `{ approval, pictures, spaceId? }` | `{ done, failed }`; 409 `plan-changed` if the plan is no longer the same. Here `pictures` is keyed by doc path first |
 
@@ -114,6 +114,19 @@ has pages under it that this folder doesn't have. Delete means Confluence's own 
 the publishing path and compares each block with the page (`compare.ts`). Any difference that isn't only looks is noted as
 `lost` for that block. The converter can therefore miss a block type without anyone losing it.
 
+### draw.io
+
+`src/confluence/drawio.ts` finds draw.io macros by any of their settings, because the macro has several forms. It is also what
+stops `galley replace`. The source and the preview go into `assets/` with the file id in their names, like pictures, and
+`pages.json` remembers which files belong to a page. A page copied before Galley did this is read once more by the next sync.
+A missing source is reported and never stops the import.
+
+`src/drawio/` reads a file without touching the disk or the network, and treats it as hostile: 10 MB at most, 40 MB unpacked,
+20,000 parts, no document type or entities, and labels become plain words in a template that runs nothing. It reports what it
+could not read instead of guessing. `mermaid.ts` drafts a flowchart, and `compare.ts` finds boxes again by words, then by id.
+
+`src/confluence/survey.ts` only uses what is on this computer. The date a page changed is known after a sync.
+
 ## Keeping what nobody edited
 
 Every top-level block of a page is remembered as Confluence sent it, next to a hash of each Markdown block it became
@@ -123,8 +136,10 @@ lead to. So lining up a table or moving a doc is not an edit, and replacing a pi
 Publishing matches the doc's blocks with the remembered ones (`align.ts`). A block nothing else looks like is found wherever
 it went. Blocks that look the same but are not are told apart by their order, and only when every best way to line up the
 two versions agrees. If not, that is a loss the reader decides about. Matched blocks go back as they were, the rest is built from
-Markdown (`page-body.ts`). An edited or unclear block that has something under `lost` gives `would-lose-content`. A block that was only deleted
-does not. The approval covers the page version and the losses, so an edit that would lose more asks again.
+Markdown (`page-body.ts`). A missing block that has something under `lost` gives `would-lose-content`, unless it
+was plainly deleted: everything new in the doc is clearly an edit of something else (`losses.ts`). When in doubt Galley asks. A
+`{kept:…}` placeholder that stands for nothing asks too, also on a new page (then without `url`). Nothing is only said after
+the page was written, when it could be known before. The approval covers the page version and the losses, so an edit that would lose more asks again.
 
 Right before publishing, Galley reads the page. If its version is still the one it knows, it takes the blocks from there,
 because Confluence adds ids, and comments may not raise the version.

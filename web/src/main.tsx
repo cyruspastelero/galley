@@ -79,10 +79,12 @@ function useDesk() {
     },
   });
 
-  // Another doc closes what was open, except the plan that adding a doc leads to.
+  // Another doc closes what was open, except the plan that adding a doc leads to. The dialog for a new doc stays, because it
+  // isn't about the open one, and it may have been opened while the other doc was still on its way.
   useEffect(() => {
-    show(next.current);
+    const planned = next.current;
     next.current = undefined;
+    show((open) => planned ?? (open === "new" ? open : undefined));
   }, [session.proof]);
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -166,7 +168,7 @@ function useKeys(desk: Desk) {
   } = desk;
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (modal || event.isComposing || event.altKey) return;
+      if (modal || document.querySelector("dialog[open]") || event.isComposing || event.altKey) return;
       const key = event.key.toLowerCase();
       const command = event.metaKey || event.ctrlKey;
       const typing =
@@ -207,7 +209,7 @@ function Surface({ desk }: { desk: Desk }) {
               <Editor value={draft?.text ?? doc.markdown} onChange={proof.type} cursor={cursor} />
             </Suspense>
           )}
-          <Reader doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
+          <Reader proof={proof} doc={doc} marks={marks} step={step} jump={(line) => edit({ line })} />
           {kit}
         </div>
       ) : !path && state ? (

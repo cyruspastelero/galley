@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocEvent, DocSummary } from "../../src/core/types";
+import { arrived, askToLeave, isHeld, onceFree } from "./address";
 import { api, connect, type State } from "./api";
 import { firstDoc, lastChoice, mirrorApi, type Mirror } from "./mirror";
 import { link, route } from "./model";
+import { draftGoesAlong, sessionFor } from "./proof";
 
 export function useMedia(query: string) {
   const [matches, setMatches] = useState(() => matchMedia(query).matches);
@@ -57,32 +59,38 @@ export function useWorkspace() {
     const current = route(location.hash);
     const first = firstDoc(lastChoice(info.root)?.view ?? "mine", tree.docs, copy.mirror);
     if (!current && first) history.replaceState(null, "", link(first));
-    setPath(route(location.hash));
+    setPath((shown) => (isHeld() ? shown : route(location.hash)));
     if (!event || !current) setRevision((r) => r + 1);
   }, []);
   useEffect(() => {
     function navigate() {
-      const current = route(location.hash);
-      setPath(current || docs[0]?.path || "");
+      const next = route(location.hash) || docs[0]?.path || "";
+      if (next !== path && isHeld()) return askToLeave(link(path));
+      if (!isHeld()) arrived();
+      setPath(next);
     }
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
-  }, [docs]);
+  }, [docs, path]);
   useEffect(() => {
     void sync().catch(() => setOffline(true));
     return connect(sync, setOffline);
   }, [sync]);
   function complete(next: string) {
-    history.replaceState(null, "", link(next));
-    setPath(next);
-    void sync().catch(() => setOffline(true));
+    onceFree(() => {
+      history.replaceState(null, "", link(next));
+      setPath(next);
+      void sync().catch(() => setOffline(true));
+    });
   }
   const refresh = () => sync().catch(() => setOffline(true));
   /** Goes along when the doc at `from` has moved. Its new place is a guess, so it falls back to the first doc. */
   async function follow(from: string, to: string) {
     const { docs } = await api.tree();
     const exists = (path: string) => docs.some((doc) => doc.path === path);
-    if (!exists(from)) complete(exists(to) ? to : "");
+    if (exists(from)) return;
+    if (state && exists(to)) draftGoesAlong(sessionFor(state.root, from), sessionFor(state.root, to));
+    complete(exists(to) ? to : "");
   }
   return { state, docs, mirror, path, revision, offline, complete, refresh, follow };
 }

@@ -1,7 +1,9 @@
 import { posix } from "node:path";
 import { type DocStore, foldCase, isDocPath, StoreError } from "../server/store.js";
 import { isDrawioName } from "./drawio.js";
-import { fileName, type PlannedPage } from "./import.js";
+import { fileName, fitsPath, shortened } from "./file-name.js";
+import { type PlannedPage, TOO_LONG } from "./import.js";
+import { keepStrays } from "./strays.js";
 import type { PageLinks } from "./links.js";
 import { folderOf, isEdited, type LinkedDoc, type MirrorDocs, originOf, Places, readDocs } from "./mirror-docs.js";
 import type { MirrorRecord, StoredConflict } from "./mirrors.js";
@@ -33,6 +35,7 @@ export class Placement {
   private fixed = new Map<string, string>();
   private folders = new Set<string>();
   private taken = new Set<string>();
+  private unplaced = new Set<string>();
   private result = nothing();
   private hasMoved = false;
 
@@ -54,11 +57,13 @@ export class Placement {
       this.fixed = new Map();
       this.folders = new Set();
       this.taken = new Set();
+      this.unplaced = new Set();
       this.result = nothing();
       await this.look();
       for (const node of space) {
         this.check();
         if (node.kind === "folder") await this.placeFolder(node);
+        else if (this.docs.linked.has(node.id)) await this.placeDoc(node);
         else await this.placePage(node);
       }
       this.before = new Map(this.result.nodes.map((node) => [node.id, node]));
@@ -69,7 +74,7 @@ export class Placement {
 
   private async look(): Promise<void> {
     this.docs = await readDocs(this.store, this.links, { ...this.record, nodes: [...this.before.values()] });
-    for (const [from, to] of this.docs.strayed) await this.links.move(from, to);
+    await keepStrays(this.links, this.docs.strayed);
     this.arrange();
   }
 
@@ -78,33 +83,50 @@ export class Placement {
     this.places = new Places([...this.before.values(), ...added], this.docs, this.record.homeId, this.fixed, this.folders);
   }
 
-  private async placeFolder(node: SpaceNode): Promise<void> {
-    const parent = this.places.folderFor(node.parentId) ?? "";
+  /** Gives a folder its place, with everything in it. Null when there is none for it. */
+  private async placeFolder(node: SpaceNode): Promise<string | null> {
+    const parent = this.places.folderFor(node.parentId);
     const current = this.places.folderFor(node.id);
+    // Under something that is not visible from here, it goes to the top. Under something without a place, it has none either.
+    if (parent === null && this.unplaced.has(node.parentId)) return this.leaveOut(node);
     const name = this.before.get(node.id)?.name ?? fileName(node.title);
-    const isInPlace = current === posix.join(parent, name);
+    const isInPlace = current === posix.join(parent ?? "", name);
     const inside = current ? this.docs.docs.filter(({ path }) => path.startsWith(`${current}/`)).map(({ path }) => path) : [];
-    const folder = isInPlace ? current : this.freeName(parent, name, node.id, []);
-    if (!isInPlace && inside.length) await this.move(new Map(inside.map((path) => [path, folder + path.slice(current!.length)])));
+    let folder = current;
+    try {
+      if (!isInPlace) folder = this.freeName(parent ?? "", name, node.id, []);
+      if (!isInPlace && inside.length) await this.move(new Map(inside.map((path) => [path, folder + path.slice(current!.length)])));
+    } catch (error: unknown) {
+      if (!(error instanceof StoreError)) throw error;
+      this.result.problems.push(`"${node.title}" was not ${current ? "moved" : "copied"}: ${error.message}`);
+      folder = current;
+    }
+    if (folder === null) return this.leaveOut(node);
     this.fixed.set(node.id, folder);
     this.folders.add(node.id);
-    this.result.nodes.push({ ...node, name: posix.basename(folder) });
+    this.result.nodes.push({ ...node, name: posix.basename(folder), parentId: parent === null ? "" : node.parentId });
     this.arrange();
+    return folder;
   }
 
+  private leaveOut(node: SpaceNode): null {
+    this.unplaced.add(node.id);
+    this.result.nodes.push(node);
+    return null;
+  }
+
+  /** A page without a doc here. Until it has one, its place is kept like that of a folder. */
   private async placePage(node: SpaceNode): Promise<void> {
     const { id, title, version } = node;
-    if (this.docs.linked.has(id)) return this.placeDoc(node);
-    this.result.nodes.push(node);
     const deleted = this.docs.deleted.get(id);
     if (deleted) {
+      this.result.nodes.push(node);
       const path = originOf(deleted.path);
       if (version > deleted.link.version) this.addConflict(id, path, title, "You deleted it here, but it changed in Confluence.");
       return;
     }
-    const folder = this.freeName(this.places.folderFor(node.parentId) ?? "", fileName(title), id, []);
-    this.fixed.set(id, folder);
-    this.result.wanted.push({ id, title, path: `${folder}.md`, link: null });
+    const folder = await this.placeFolder(node);
+    if (folder !== null) this.result.wanted.push({ id, title, path: `${folder}.md`, link: null });
   }
 
   private async placeDoc(node: SpaceNode): Promise<void> {
@@ -118,7 +140,7 @@ export class Placement {
     const movedThere = known !== undefined && known !== node.parentId;
     let base = node.parentId;
     if (isLate) base = here;
-    else if (folder === null) base = known ?? node.parentId; // What it is under is not visible from here.
+    else if (folder === null) base = known ?? here; // What it is under is not visible from here.
     else if (movedHere && here !== node.parentId) {
       if (movedThere) this.addConflict(id, doc.path, title, "It was moved both here and in Confluence.", true);
       base = known;
@@ -177,7 +199,9 @@ export class Placement {
   }
 
   /** A name that no other doc or folder in `parent` has. Pages with the same file name get their number added. */
-  private freeName(parent: string, name: string, id: string, moving: readonly string[]): string {
+  private freeName(parent: string, wanted: string, id: string, moving: readonly string[]): string {
+    const root = this.store.root;
+    const name = posix.basename(shortened(root, posix.join(parent, wanted), id));
     const others = this.docs.docs.map(({ path }) => path).filter((path) => !moving.includes(path));
     const folders = [...this.places.folderPaths()].filter(([, owner]) => owner !== id).map(([folder]) => foldCase(folder));
     const isFree = (folder: string): boolean => {
@@ -187,6 +211,7 @@ export class Placement {
     };
     const plain = posix.join(parent, name);
     const folder = [plain, ...["", "-2", "-3", "-4"].map((more) => `${plain}-${id}${more}`)].find(isFree);
+    if (!fitsPath(root, folder ?? plain)) throw new StoreError("invalid", TOO_LONG);
     if (!folder) throw new StoreError("exists", `"${plain}.md" already exists.`);
     this.taken.add(foldCase(folder));
     return folder;

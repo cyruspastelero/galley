@@ -197,10 +197,22 @@ test("a new page goes under the page that is open, and a new doc stays out of Co
   fill(name(), "Week 1");
   button("Create document").click();
   await waitFor(() => expect(location.hash).toBe("#/confluence/Overview/Weekly%20notes/Week%201.md"));
+  await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
   tab("My docs").click();
   button("New document").click();
   await waitFor(() => expect(name()).toBeTruthy());
   expect(document.querySelector<HTMLInputElement>('dialog input[name="folder"]')?.value).toBe("");
+  button("Cancel").click();
+});
+
+test("a doc that finishes opening leaves the new document dialog, and what was typed in it, alone", async () => {
+  await open("confluence/Overview/Weekly notes.md", "Weekly notes");
+  button("New document").click();
+  const name = await waitFor(() => document.querySelector<HTMLInputElement>('dialog input[name="name"]') ?? expect.fail("no dialog"));
+  fill(name, "Half typed");
+  location.hash = "#/confluence/Overview.md";
+  await waitFor(() => expect(document.title).toContain("Overview"));
+  expect(document.querySelector<HTMLInputElement>('dialog input[name="name"]')?.value).toBe("Half typed");
   button("Cancel").click();
 });
 

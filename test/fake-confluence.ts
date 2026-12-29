@@ -17,6 +17,12 @@ export interface FakePage {
   position?: number;
   /** "current" when left out. */
   status?: "archived" | "trashed";
+  /** Who wrote each version. Only the author when left out. */
+  editors?: string[];
+  /** Others that Confluence lists as contributors. */
+  collaborators?: string[];
+  /** True when only some people may see or edit it. */
+  isRestricted?: boolean;
 }
 export interface FakeFolder {
   title: string;
@@ -32,8 +38,18 @@ export async function startFakeConfluence() {
   const folders = new Map<string, FakeFolder>();
   /** Pages Confluence keeps in its trash. */
   const trash = new Map<string, FakePage>();
-  /** Who the token belongs to, and how many items a list holds before it goes on in the next one. */
-  const settings = { accountId: "me-1", personalSpace: "7", listSize: 250 };
+  /**
+   * Who the token belongs to, whether a file has another id on every page and titles are unique, as in Confluence, and how many items a list holds before it goes on in the next one. */
+  const settings = { accountId: "me-1", personalSpace: "7", listSize: 250, ownFiles: false, uniqueTitles: false };
+  const names = new Map([["me-1", "Sam Reyes"]]);
+  const filesOf = (id: string) => (attachments.get(id) ?? []).map((title) => ({ id: `att-${title}`, title, fileId: settings.ownFiles ? `file-${id}-${title}` : `file-${title}` }));
+  /** Confluence shows nothing for a file of another page, and refuses a second page with the same title. */
+  const refusal = (id: string, input: { title: string; body: { value: string } }, spaceId: string): string | null => {
+    const files = settings.ownFiles ? [...input.body.value.matchAll(/"id":"(file-[^"]+)"/g)].map(([, file]) => file) : [];
+    if (files.some((file) => !filesOf(id).some(({ fileId }) => fileId === file))) return "A file on this page belongs to another page";
+    const isTaken = settings.uniqueTitles && [...pages.values()].some((other) => other.id !== id && !other.status && other.spaceId === spaceId && other.title === input.title);
+    return isTaken ? "A page with this title already exists" : null;
+  };
   /** Status to answer with, by path. 0 drops the connection. With "?cursor" after the path, only for the rest of a long list. */
   const failures = new Map<string, number>();
   const attachments = new Map<string, string[]>();
@@ -89,9 +105,17 @@ export async function startFakeConfluence() {
     const id = /\/(?:pages|content)\/(\d+)/.exec(path)?.[1] ?? "";
     const page = pages.get(id);
     if (path === "/wiki/rest/api/user/current") return send(200, { type: "known", accountId: settings.accountId, displayName: "Sam Reyes", personalSpace: { key: settings.personalSpace } });
+    if (path === "/wiki/rest/api/user") {
+      const accountId = query.get("accountId") ?? "";
+      return names.has(accountId) ? send(200, { type: "known", accountId, displayName: names.get(accountId) }) : send(404, {});
+    }
     if (request.method === "POST" && path === "/wiki/api/v2/pages") {
       const input = JSON.parse(raw) as { title: string; spaceId: string; parentId?: string; body: { value: string } };
-      const created = { ...input, id: String(100 + pages.size), version: 1, body: JSON.parse(input.body.value) as AdfDoc };
+      let number = 100 + pages.size;
+      while (pages.has(String(number)) || trash.has(String(number))) number += 1;
+      const problem = refusal(String(number), input, input.spaceId);
+      if (problem) return send(400, { errors: [{ title: problem }] });
+      const created = { ...input, id: String(number), authorId: settings.accountId, version: 1, body: JSON.parse(input.body.value) as AdfDoc };
       pages.set(created.id, created);
       return send(200, reply(created));
     }
@@ -123,8 +147,19 @@ export async function startFakeConfluence() {
     if (!page) return send(404, { errors: [{ title: "Not found" }] });
     if (path.endsWith("/child/attachment")) {
       if (request.headers["x-atlassian-token"] !== "nocheck") return send(403, {});
-      attachments.set(id, [...(attachments.get(id) ?? []), /filename="([^"]+)"/.exec(raw)?.[1] ?? ""]);
+      attachments.set(id, [...new Set([...(attachments.get(id) ?? []), /filename="([^"]+)"/.exec(raw)?.[1] ?? ""])]);
       return send(200, { results: [] });
+    }
+    if (path.endsWith("/versions")) {
+      const editors = page.editors ?? [page.authorId ?? "me-1"];
+      return sendList(editors.map((authorId, index) => ({ number: editors.length - index, authorId })));
+    }
+    if (path.endsWith("/restriction-state")) return send(200, { state: page.isRestricted ? "EDIT_RESTRICTED" : "OPEN" });
+    const beside = /\/move\/after\/(\d+)$/.exec(path)?.[1];
+    if (request.method === "PUT" && beside) {
+      const { parentId, position } = pages.get(beside)!;
+      pages.set(id, { ...page, ...(parentId === undefined ? {} : { parentId }), ...(position === undefined ? {} : { position: position + 0.5 }) });
+      return send(200, { pageId: id });
     }
     const target = /\/move\/append\/(\d+)$/.exec(path)?.[1];
     if (request.method === "PUT" && target) {
@@ -139,16 +174,19 @@ export async function startFakeConfluence() {
       return void response.writeHead(204).end();
     }
     if (path.endsWith("/attachments")) {
-      return send(200, { results: (attachments.get(id) ?? []).map((title) => ({ id: `att-${title}`, title, fileId: `file-${title}` })), _links: {} });
+      return send(200, { results: filesOf(id), _links: {} });
     }
     if (request.method === "PUT") {
       const input = JSON.parse(raw) as { title: string; version: { number: number }; body: { value: string } };
       if (input.version.number !== page.version + 1) return send(409, {});
-      pages.set(id, { ...page, title: input.title, version: input.version.number, body: JSON.parse(input.body.value) as AdfDoc });
+      const problem = refusal(id, input, page.spaceId);
+      if (problem) return send(400, { errors: [{ title: problem }] });
+      pages.set(id, { ...page, editors: [...(page.editors ?? [page.authorId ?? "me-1"]), settings.accountId], title: input.title, version: input.version.number, body: JSON.parse(input.body.value) as AdfDoc });
     }
     const current = pages.get(id) ?? page;
     const wantsBody = request.url?.includes("body-format=atlas_doc_format");
-    return send(200, { ...reply(current), ...(wantsBody ? { body: { atlas_doc_format: { value: JSON.stringify(current.body) } } } : {}) });
+    const collaborators = [...new Set([...(current.collaborators ?? []), ...(current.editors ?? [current.authorId ?? "me-1"])])].map((accountId) => ({ accountId }));
+    return send(200, { ...reply(current), ...(query.get("include-collaborators") === "true" ? { collaborators } : {}), ...(wantsBody ? { body: { atlas_doc_format: { value: JSON.stringify(current.body) } } } : {}) });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
@@ -157,6 +195,7 @@ export async function startFakeConfluence() {
     folders,
     trash,
     settings,
+    names,
     homes,
     failures,
     hooks,

@@ -57,6 +57,9 @@ Markdown on the left, the finished page on the right. Your changes save to the s
 
 ![The Markdown source of a plan next to the rendered page](docs/images/edit.png)
 
+Point at a diagram and choose **Edit diagram** to change it by clicking: words, shapes, icons, arrows and highlights.
+Galley writes the Mermaid text for you, and leaves the rest of it as it was.
+
 ### Publish as yourself
 
 Pick a space and a parent page once. Galley uploads the diagrams and pictures, and remembers which page belongs to which
@@ -171,14 +174,16 @@ Docs with diagrams have to be pushed from the app, because the terminal can't dr
 ## Working with agents
 
 `galley init` writes an `AGENTS.md` that teaches the format, and a `CLAUDE.md` that points to it. Most coding agents read
-one of them when they open the folder. It also adds three skills, for Claude Code in `.claude/skills` and for Codex in
+one of them when they open the folder. It also adds five skills, for Claude Code in `.claude/skills` and for Codex in
 `.agents/skills`:
 
 | Skill | The agent uses it to |
 |---|---|
 | [`galley-write`](skills/galley-write/SKILL.md) | Write a doc that doesn't read like AI, pick the right Confluence blocks, and check it |
+| [`galley-diagram`](skills/galley-diagram/SKILL.md) | Draw flows, user flows, decision trees and architecture in one hand-drawn style, and make new icons |
 | [`galley-publish`](skills/galley-publish/SKILL.md) | Publish, import or push, and stop to ask before a page is replaced or deleted |
 | [`galley-organize`](skills/galley-organize/SKILL.md) | Set up a folder you already have, move docs, match them to pages |
+| [`galley-migrate`](skills/galley-migrate/SKILL.md) | Clean up a whole space: agree on a plan, rewrite in batches, redraw draw.io diagrams |
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
 

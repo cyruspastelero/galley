@@ -8,7 +8,8 @@ import { ONLY_IN_CONFLUENCE } from "../core/render.js";
 import type { Asset, Doc, Note } from "../core/types.js";
 import { type AdfDoc, type AdfNode, assetLink, assetsIn, blocksToAdf, type PlacedFile, placeAssets } from "./adf.js";
 import { align } from "./align.js";
-import { belongsToPage, copyOf, describeLosses, kindOf, type Loss, type Original, type Originals, textOf } from "./originals.js";
+import { type Addition, findLosses } from "./losses.js";
+import { belongsToPage, copyOf, describeLosses, hasFile, kindOf, type Loss, type Original, type Originals } from "./originals.js";
 import { adfToMarkdown, titleLine } from "./to-markdown.js";
 
 export const NOT_A_PAGE_YET = "is not a Confluence page yet";
@@ -77,6 +78,8 @@ export interface Draft {
   unlinked: number;
   /** What the page would lose, one line for each block. `summarizeLosses` makes a message of them. */
   losses: string[];
+  /** True when a picture may be gone from the page because its block changed. */
+  losesPicture: boolean;
   finish(files: ReadonlyMap<number, PlacedFile>): Finished;
 }
 export interface Finished {
@@ -98,6 +101,12 @@ export function draftPage({ doc, originals, isSamePage, pages, address, targets 
   const kept = new Set(parts.flatMap((part) => (part.type === "original" ? [part.index] : [])));
   const isRebuilt = new Set(parts.flatMap((part) => (part.type === "block" ? [part.index] : [])));
   const rebuilt = body.blocks.filter((_, index) => isRebuilt.has(index));
+  const additions: Addition[] = [
+    ...rebuilt.map(({ source, notes }) => ({ source: source || notes.map(({ message }) => message).join(" ") })),
+    ...(originals && originals.title.doc !== doc.title ? [{ source: `${body.titleSource} ${doc.title}`, before: originals.title.doc }] : []),
+    { source: body.hidden.replaceAll("<!-- -->", ""), isHidden: true },
+  ];
+  const lost = [...findLosses(usable, kept, { changed: new Set(changed), unclear: new Set(unclear) }, additions), ...(isSamePage ? [] : leftBehind(known))];
   const waiting = new Set(assetsIn(rebuilt.flatMap(({ nodes }) => nodes)));
   const title = originals && originals.title.doc === doc.title ? originals.title.page : doc.title;
   const isPageHere = new Map([...pages].map(([path, url]) => [url, path]));
@@ -134,14 +143,21 @@ export function draftPage({ doc, originals, isSamePage, pages, address, targets 
     // A block that goes back as it was only misses links that could not be made the last time either.
     notes: [...body.docNotes, ...body.blocks.flatMap(({ notes }, index) => (isRebuilt.has(index) ? notes.map(aboutRebuilt) : notes.filter(({ message }) => message.includes(NOT_A_PAGE_YET))))],
     unlinked: countIn(body.notes),
-    losses: describeLosses(findLosses(usable, known, new Set(changed), new Set(unclear), kept, rebuilt)),
+    losses: [...describeLosses(lost), ...emptyPlaceholders(rebuilt, lost)],
+    losesPicture: isSamePage && (!originals || usable.some(({ nodes }, index) => !kept.has(index) && hasFile(nodes))),
     finish,
   };
 }
 
+/** The name in the note about a placeholder, in quotes. Null for any other note. */
+function nameInNote({ message }: Note): string | null {
+  const [name = "", rest] = message.split(` ${ONLY_IN_CONFLUENCE}`);
+  return rest === undefined ? null : name;
+}
+
 function aboutRebuilt(note: Note): Note {
-  const [name, rest] = note.message.split(` ${ONLY_IN_CONFLUENCE}`);
-  return rest === undefined ? note : { ...note, level: "warning", message: `${name} could not be kept, so the page only shows its name.` };
+  const name = nameInNote(note);
+  return name === null ? note : { ...note, level: "warning", message: `${name} could not be kept, so the page only shows its name.` };
 }
 
 /** True when an import of the page would write this block again. */
@@ -150,23 +166,16 @@ function isWhole(nodes: AdfNode[], source: string, link: (href: string) => strin
   return markdown.slice(markdown.indexOf("\n")).trim() === source.trim();
 }
 
-function findLosses(usable: Original[], known: Original[], changed: ReadonlySet<number>, unclear: ReadonlySet<number>, kept: ReadonlySet<number>, rebuilt: BodyBlock[]): Loss[] {
-  const newWords = rebuilt.map(({ nodes }) => wordsIn(nodes));
-  const losses = usable.map((original, index): Loss | null => {
-    if (original.lost.length === 0) return null;
-    if (unclear.has(index)) return { ...original, reason: "unclear" };
-    return changed.has(index) || (!kept.has(index) && isRewritten(original, newWords)) ? { ...original, reason: "changed" } : null;
-  });
-  const elsewhere = (usable === known ? [] : known.filter(({ nodes }) => nodes.some(belongsToPage))).filter((original) => original.lost.length).map((original): Loss => ({ ...original, reason: "other-page" }));
-  return [...losses.filter((loss) => loss !== null), ...elsewhere];
+/** Parts that belong to the page the doc came from, when it becomes another one. */
+function leftBehind(originals: Original[]): Loss[] {
+  return originals.filter(({ nodes, lost }) => lost.length && nodes.some(belongsToPage)).map((original): Loss => ({ ...original, reason: "other-page" }));
 }
 
-const MOST_WORDS = 2000;
-const wordsIn = (nodes: AdfNode[]): Set<string> => new Set((textOf(nodes).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, MOST_WORDS));
-
-/** A block can be edited and moved at once. Then it is gone from its old place, but a new block has most of its words. */
-function isRewritten({ nodes }: Original, others: Set<string>[]): boolean {
-  const words = wordsIn(nodes);
-  if (words.size === 0) return false;
-  return others.some((other) => [...words].filter((word) => other.has(word)).length * 2 >= words.size);
+/** Placeholders in a new block stand for nothing. Those of a part that is already named as lost are left out. */
+function emptyPlaceholders(rebuilt: BodyBlock[], losses: Loss[]): string[] {
+  const named = losses.flatMap(({ lost }) => lost).map((name) => name.replace(/^an? /, "").toLowerCase());
+  const names = rebuilt.flatMap(({ notes }) => notes.map(nameInNote)).filter((name) => name !== null);
+  return [...new Set(names)]
+    .filter((name) => !named.includes(name.toLowerCase().replace(/^"|( \d+)?"$/g, "")))
+    .map((name) => `${name} cannot be put in the block it is in now. The page would only show its name.`);
 }

@@ -3,7 +3,7 @@ import { looksLikeDrawio, MAX_FILE_BYTES } from "../drawio/file.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import type { AdfNode } from "./adf.js";
 import { type Attachment, type ConfluenceClient, ConfluenceError } from "./client.js";
-import { fileName } from "./import.js";
+import { fileName } from "./file-name.js";
 import { PICTURE_TYPES } from "./publish.js";
 
 /** A draw.io diagram on a page, and where its files are here. */
@@ -22,24 +22,24 @@ interface DiagramMacro {
 }
 
 const MOST_NESTING = 6;
-const DRAWIO = /draw[\s._-]?io|diagrams\.net/i;
+const DRAWIO = /draw[\s._-]?io|diagrams\.net|mxgraph/i;
 
 /** True for the name of a macro, such as "drawio macro". */
 export const isDrawioName = (name: string): boolean => DRAWIO.test(name);
 
-/** Matched loosely: the macro has several forms, and apps may change theirs. */
+/** Matched loosely, anywhere in its settings: the macro has several forms, and apps may change theirs. */
+export const isDrawioMacro = ({ type, attrs = {} }: AdfNode): boolean => /extension$/i.test(type) && DRAWIO.test(JSON.stringify(attrs));
+
 export function findDrawioMacros(nodes: readonly AdfNode[]): DiagramMacro[] {
   const found = new Map<string, DiagramMacro>();
-  const visit = ({ type, attrs = {}, content = [] }: AdfNode): void => {
-    if (/extension$/i.test(type)) {
-      const settings = settingsIn(attrs["parameters"]);
-      if ([attrs["extensionKey"], attrs["extensionType"], settings.get("extensiontitle")].some((name) => typeof name === "string" && isDrawioName(name))) {
-        const name = ["diagramname", "diagramdisplayname", "filename", "name"].map((key) => settings.get(key)?.trim()).find(Boolean) ?? "";
-        const pageId = /^\d+$/.exec(settings.get("pageid") ?? "")?.[0] ?? "";
-        found.set(`${pageId}/${name}`, { name, pageId });
-      }
+  const visit = (node: AdfNode): void => {
+    if (isDrawioMacro(node)) {
+      const settings = settingsIn(node.attrs?.["parameters"]);
+      const name = ["diagramname", "diagramdisplayname", "filename", "name"].map((key) => settings.get(key)?.trim()).find(Boolean) ?? "";
+      const pageId = /^\d+$/.exec(settings.get("pageid") ?? "")?.[0] ?? "";
+      found.set(`${pageId}/${name}`, { name, pageId });
     }
-    content.forEach(visit);
+    node.content?.forEach(visit);
   };
   nodes.forEach(visit);
   return [...found.values()];

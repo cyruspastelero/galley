@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import type { DocStore } from "../server/store.js";
+import { findStrays, type Stray } from "./strays.js";
 import type { PageLink, PageLinks } from "./links.js";
 import type { MirrorRecord } from "./mirrors.js";
 import type { SpaceNode } from "./space-tree.js";
@@ -18,8 +19,8 @@ export interface MirrorDocs {
   linked: ReadonlyMap<string, LinkedDoc>;
   /** Pages whose doc was deleted here. `path` is what the link is kept under, which can be in the trash. */
   deleted: ReadonlyMap<string, { path: string; link: PageLink }>;
-  /** Files that were moved without Galley: old path and new one. */
-  strayed: [string, string][];
+  /** Files that were moved without Galley. Their links are still under the old path. */
+  strayed: Stray[];
 }
 
 export const isEdited = ({ hash, link }: LinkedDoc): boolean => hash === "" || hash !== link.hash;
@@ -45,35 +46,18 @@ export async function readDocs(store: DocStore, links: PageLinks, record: Pick<M
   const deleted = new Map<string, { path: string; link: PageLink }>();
   for (const [path, link] of Object.entries(all)) {
     if (present.has(path) || !isOwn(link) || linked.has(link.pageId)) continue;
-    if (!path.startsWith(".galley/") && !(await store.isGone(path))) continue; // It is there, but cannot be shown.
     if ((deleted.get(link.pageId)?.link.version ?? -1) < link.version) deleted.set(link.pageId, { path, link });
   }
-  const strayed = findStrayed(docs.filter(({ path }) => !all[path]), deleted, record.nodes);
-  for (const { doc, pageId, link } of strayed) {
-    doc.link = link;
-    linked.set(pageId, doc as LinkedDoc);
-    deleted.delete(pageId);
+  const titles = new Map(record.nodes.map(({ id, title }) => [id, title]));
+  const missing = [...deleted.values()].map(({ path, link }) => ({ path, link, title: titles.get(link.pageId) }));
+  const { strays: strayed, gone } = await findStrays(store, links, docs.filter(({ path }) => !all[path]), missing);
+  const byPath = new Map(docs.map((doc) => [doc.path, doc]));
+  for (const { to, link, isGuess } of strayed) {
+    const doc = byPath.get(to)!;
+    doc.link = isGuess ? { ...link, isGuess } : link;
+    linked.set(link.pageId, doc as LinkedDoc);
   }
-  return { docs, linked, deleted, strayed: strayed.map(({ doc, path }) => [path, doc.path]) };
-}
-
-/** A file moved without Galley is recognised by its text, or else by its title, when only one page fits. */
-function findStrayed(unlinked: MirrorDoc[], deleted: MirrorDocs["deleted"], nodes: SpaceNode[]) {
-  const titles = new Map(nodes.map(({ id, title }) => [id, title]));
-  const left = new Map(deleted);
-  const found: { doc: MirrorDoc; pageId: string; path: string; link: PageLink }[] = [];
-  const isSameText = (doc: MirrorDoc, link: PageLink): boolean => doc.hash !== "" && doc.hash === link.hash;
-  const isSameTitle = (doc: MirrorDoc, link: PageLink): boolean => titles.get(link.pageId) === doc.title;
-  for (const isMatch of [isSameText, isSameTitle]) {
-    for (const doc of unlinked.filter((item) => !found.some((match) => match.doc === item))) {
-      const [match, ...others] = [...left].filter(([, { link }]) => isMatch(doc, link));
-      if (!match || others.length) continue;
-      const [pageId, { path, link }] = match;
-      found.push({ doc, pageId, path, link });
-      left.delete(pageId);
-    }
-  }
-  return found;
+  return { docs, linked, deleted: new Map(gone.map(({ path, link }) => [link.pageId, { path, link }])), strayed };
 }
 
 /** Which folder here stands for which page or folder in Confluence. */
@@ -92,7 +76,7 @@ export class Places {
   ) {
     this.nodes = new Map(nodes.map((node) => [node.id, node]));
     this.byPath = new Map(docs.docs.map((doc) => [doc.path, doc]));
-    for (const id of new Set([...nodes.filter(({ kind }) => kind === "folder").map((node) => node.id), ...fixedFolders])) {
+    for (const id of new Set([...nodes.filter((node) => this.isFolder(node)).map((node) => node.id), ...fixedFolders])) {
       const folder = this.folderFor(id);
       if (folder) this.folders.set(folder, id);
     }
@@ -108,9 +92,9 @@ export class Places {
     const deleted = this.docs.deleted.get(id);
     if (deleted) return folderOf(originOf(deleted.path));
     const node = this.nodes.get(id);
-    if (node?.kind !== "folder" || !node.name || seen.has(id)) return null;
+    if (!node || !this.isFolder(node) || seen.has(id)) return null;
     const parent = this.folderFor(node.parentId, new Set([...seen, id])) ?? "";
-    return posix.join(parent, node.name);
+    return posix.join(parent, node.name ?? "");
   }
 
   /** What a doc is under here: the id of a page or folder, "new:" and a path for a doc without a page, or empty for the top. */
@@ -126,6 +110,11 @@ export class Places {
     return "";
   }
 
+  /** Also true for a page that could not be copied. The docs under it are in a folder of its name all the same. */
+  private isFolder({ id, kind, name }: SpaceNode): boolean {
+    return name !== undefined && (kind === "folder" || !(this.docs.linked.has(id) || this.docs.deleted.has(id)));
+  }
+
   /** The nearest page above, looking through folders. That is all a page link remembers. */
   nearestPage(id: string): string {
     const node = this.nodes.get(id);
@@ -134,7 +123,7 @@ export class Places {
 
   folder(id: string): SpaceNode | null {
     const node = this.nodes.get(id);
-    return node?.kind === "folder" ? node : null;
+    return node && this.isFolder(node) ? node : null;
   }
 
   /** Where both sides last agreed this page is. */

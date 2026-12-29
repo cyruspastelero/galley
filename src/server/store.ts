@@ -217,6 +217,11 @@ export class DocStore {
     }
   }
 
+  /** True when both names lead to one file, as on disks that ignore letter case. */
+  async isSame(a: string, b: string): Promise<boolean> {
+    return isSameFile(join(this.root, ...a.split("/")), join(this.root, ...b.split("/")));
+  }
+
   /** True for a file that is only a link to another one. */
   async isLink(path: string): Promise<boolean> {
     return (await lstat(await this.resolveDoc(path))).isSymbolicLink();
@@ -281,7 +286,11 @@ export class DocStore {
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.queue.last.then(work);
+    const result = this.queue.last.then(work).catch((error: unknown) => {
+      if (hasCode(error, "ENAMETOOLONG")) throw new StoreError("invalid", "This computer cannot save it: its name and the folders it is in are too long together.");
+      if (hasCode(error, "EACCES") || hasCode(error, "EPERM")) throw new StoreError("invalid", "This computer does not let Galley write there.");
+      throw error;
+    });
     this.queue.last = result.catch(() => undefined); // The caller gets the error; the queue only needs to move on.
     return result;
   }

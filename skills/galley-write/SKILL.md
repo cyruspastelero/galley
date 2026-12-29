@@ -102,7 +102,8 @@ with more text gets more of it. Only very long words push it wider. You can't se
 - Right-align numbers with `---:` and put the unit in the header: `Time (ms)`.
 - One row, or two columns of label and value, is usually a list.
 
-**Diagrams.** Small ones show at their own size. A wide one is shrunk to 960 pixels, or 760 inside a list or an
+**Diagrams.** Draw them with the galley-diagram skill, which has the shapes, icons and examples. Small ones show at their
+own size. A wide one is shrunk to 960 pixels, or 760 inside a list or an
 expand, and its labels shrink with it:
 
 - Use `flowchart TD` for more than four steps in a row. `flowchart LR` grows wide fast.
