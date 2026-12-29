@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/cyruspastelero/galley/actions/workflows/ci.yml/badge.svg)](https://github.com/cyruspastelero/galley/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
-![Node 22 or newer](https://img.shields.io/badge/node-22%2B-171717)
+![Node 22.22.2, 24.15 or 26+](https://img.shields.io/badge/node-22.22.2%20%7C%2024.15%20%7C%2026%2B-171717)
 
 **Your coding agent writes the plan. You read it, fix it, and publish it to Confluence under your own name.**
 
@@ -118,7 +118,8 @@ This is the sample plan after one paste into Atlassian's editor:
 
 ## Get started
 
-You need [Node](https://nodejs.org) 22 or newer.
+Use [Node](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
+The download below installs the published release. For the latest changes on this branch, use the source build.
 
 ```sh
 npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.3.0/galley-docs-0.3.0.tgz
@@ -142,6 +143,30 @@ converted. `galley init` never replaces a file: an existing `AGENTS.md` keeps it
 Then ask your agent for a doc. For example, in `~/docs`:
 
 > Write a plan for moving our nightly export to a queue. Save it as `plans/export-queue.md`.
+
+Drag the right edge of the library to see long folder names. Galley remembers the width. You can also focus the
+divider and press the arrow keys. Double-click to reset it.
+
+### Find a document
+
+Search the library by title, path or a phrase. Galley looks in **My docs** and your local Confluence copy.
+It shows up to 50 results, with exact titles first. If two documents have the same title and folder, check their
+filenames. The link icon beside a result lets you copy its local link or path.
+
+Use ↑ and ↓ to pick a result and Enter to open it. A match in the text takes you to the matching passage.
+Press Esc in the search field to return to the folder tree with the open document in view.
+
+### Give an agent a folder or document
+
+1. Click the link icon beside a folder or document in the library. If the row represents both, choose **Folder** or **Document**.
+2. Click **Copy for agent** and paste the result into your request. Try “Organize just this folder. Keep the links working
+   and leave the changes here for review.”
+3. To share just one detail, copy the path, local ID or **local link**. The local ID is a file URI. The link opens the
+   item in Galley on this computer. Synced items also show a Confluence page or folder ID.
+
+Agents can use a copied folder ID with `galley list "<localId>" --json` or `galley where "Title" --in "<localId>" --json`
+even when the app is closed. Paths and local IDs change when you move files. Copy a fresh reference after a move. Only share it with someone you
+trust to see the folder names on your computer.
 
 ## Connect Confluence
 
@@ -203,12 +228,37 @@ The app then has two views. **Confluence** is the copy of your space, with the s
 is everything else in the folder. It stays on your computer, arranged the way you like. Syncing only brings changes here.
 Nothing goes to Confluence until you push. If a page changed on both sides, Galley keeps both versions and asks you.
 
+To move a local document, open it in **My docs** and choose **Add to Confluence**. Search by name or path, or click
+**Folders** to hide pages. Select a folder, parent page or the top of your personal space. Check the full path, then
+choose **Add and review**. The document and its children move into your local copy. You approve the online changes
+separately. If syncing is off, the move stays local.
+
 Pages imported with Galley 0.2 or earlier have nothing remembered yet. For those, Galley asks before it replaces a page with such parts.
 
 ## Rearrange here, then push
 
+After an agent rearranges your documents, open the **Confluence** tab and choose **Bulk sync**. Pick **Entire space**
+or **One folder**. Search for a folder by name or path, then click **Check for changes**. During review, choose
+**Change** to pick a different location and check again. You can also open **Bulk sync this folder** from a folder
+link or its copy dialog. A folder includes its parent page and all the pages below it.
+
+Galley brings in changes from Confluence first. It shows the current step and page counts as it works. Review the
+outgoing changes before you approve them. Unchanged pages are skipped. A move across the selected folder’s boundary
+needs a review of the entire personal space. Bulk sync leaves **My docs** and team spaces alone.
+
+For a new group of pages, put a parent document like `payments.md` beside `payments/`. A plain local directory
+doesn't create a Confluence folder. If you picked an existing Confluence folder, add the documents directly inside it.
+
+```sh
+galley bulk-sync ~/docs                            # review your personal space
+galley bulk-sync ~/docs/confluence/overview/plans    # review a single folder
+galley bulk-sync ~/docs/confluence/overview/plans --apply <approval>
+```
+
+Use the same folder and approval code when you apply a plan. Add `--json` for an agent. Progress stays out of the JSON.
+
 Once your pages are here, edit them, move them into other folders, add new ones and delete old ones. Confluence doesn't
-change while you work. Then press **Push to Confluence** in the app, or run:
+change while you work. Use **Review** on your personal copy or **Push to Confluence** for a folder without a synced copy.
 
 ```sh
 galley push ~/docs                      # shows what would change, and changes nothing
@@ -219,28 +269,31 @@ The plan lists every page to create, move, update and delete. If a doc or a page
 stops and shows you a new one. It leaves out pages that someone else edited, and tells you why. Deletes come last, and only
 if everything before them worked.
 
-Galley only deletes pages **in your personal space that you created**. It never deletes a page in a team space, or one that
-someone else wrote, even if you delete its doc here. Deleted pages go to the trash of their Confluence space, where you can restore them.
+Push and Bulk sync can only trash pages **you created in your personal space**. You can restore them from the space’s trash.
 
 Docs with diagrams have to be pushed from the app, because the terminal can't draw them.
 
 ## Take other names off a page
 
-Confluence keeps everybody who ever edited a page on its list of contributors, connectors included. Only a new page starts
-clean. Open the doc's menu and choose **Replace with a fresh page**, or run:
+**Update page** keeps the address, creator and history. **Replace** creates a page under your connected account.
+Open the document and choose **Replace**, or **Replace with a fresh page** in its menu. Check who will create the
+new page and what will happen to the old one.
 
 ```sh
 galley replace plan.md                      # shows who is listed, what happens and what is lost
 galley replace plan.md --apply <approval>   # does it
+galley replace plan.md --change-author      # review trashing a different creator’s original in your personal space
+galley replace plan.md --change-author --apply <approval>
 galley replace plan.md --cancel             # drops a new page that was left half made
 ```
 
 Galley makes the new page, copies the text, pictures and files, compares the two, moves the child pages over, and only then
 puts the old page in Confluence's trash. The page gets a new address, and its comments, likes and history don't come along.
-This works only for pages you created in your personal space.
+If someone else created the original in your personal space, you must also approve moving their page to the trash.
+That permission applies to this replacement alone. Galley never trashes an original in a team space.
 
-If it stops halfway, the old page is still there. Run it again to finish the same new page, or drop that page: `--cancel` shows
-what goes, and `--cancel --apply <approval>` does it. Once the doc has the new page, you can only finish.
+If it stops halfway, run it again to finish the same new page. When cancellation is still available, `--cancel` shows
+what goes and `--cancel --apply <approval>` does it. Once the doc has the new page, you can only finish.
 
 ## Clean up an old space
 
@@ -280,6 +333,15 @@ programs from writing over each other in one file. If it happens, the [history](
 the text to put back.
 
 Run `galley skills` to install them in your home folder, so agents can use Galley from any project.
+
+`galley where "Payments refund plan" --in ~/docs --json` helps an agent find an existing document or choose a folder
+and relative links for a new one. It lists choices when the title is ambiguous. It stays in My docs unless you ask
+for your synced personal space with `--mine`. Pass the folder path from **Copy for agent** to `--in` to search just that branch.
+
+When you ask for a local link, the agent runs `galley link ~/docs/plans/export-queue.md --json` and gives you the
+`url`. This also works for folders and local IDs. Galley reuses the running app for that folder or an open parent.
+If no app is open, the command tells you how to start it. If you upgraded while Galley was running, save your drafts
+and restart it once. Earlier versions can't tell agents which folder is open.
 
 Agents can also run Galley. Add `--json` to a command such as `new`, `check`, `list`, `history`, `survey`, `publish` or `push`
 for output a program can read:
@@ -333,6 +395,8 @@ template doesn't get published by accident.
 |---|---|
 | `galley [folder]` | Open a folder of docs |
 | `galley init [folder]` | Set up a new or existing folder for agents |
+| `galley where "Title" --in docs` | Find the document or suggest where to write it |
+| `galley link <file-or-folder>` | Get the local Galley link from the running app |
 | `galley skills` | Install the agent skills for every project |
 | `galley new plan.md --template plan` | Create a doc from a template. `system` and `project` also make the pages under it |
 | `galley check plan.md` | List what will not survive a paste, with line numbers |
@@ -346,9 +410,10 @@ template doesn't get published by accident.
 | `galley move old.md new.md` | Move or rename a doc and the docs under it. Links and pages follow |
 | `galley import <page link>` | Save a page and the pages under it as docs. `--mine` copies your personal space |
 | `galley sync [folder]` | Copy your personal space, and later bring what changed there. Sends nothing |
+| `galley bulk-sync [folder]` | Refresh and review changes in a personal space or folder. Use `--apply` after review |
 | `galley survey [folder]` | List what needs work before a cleanup |
 | `galley diagrams <file>` | Read draw.io diagrams, and compare a redrawn one with `--against` |
-| `galley replace plan.md` | Put a new page in place of the old one, with only your name on it |
+| `galley replace plan.md` | Review creating a new page under your account in place of the old one |
 | `galley push [folder]` | Show what differs from Confluence, and make those changes with `--apply` |
 | `galley guide` | Print the writing guide |
 
@@ -357,8 +422,8 @@ template doesn't get published by accident.
 - Your docs stay in your folder. There is no Galley account, no telemetry and no cloud copy.
 - Galley contacts only Atlassian, and only when you connect, publish, import, sync, push or replace a page. A synced copy
   looks for changes by itself while the app is open. Turn syncing off to stop that.
-- The app answers on your own computer only, and needs the key in the link it prints. The plain address shows no docs in a
-  browser that never used that link.
+- The app answers on your own computer only. It opens a private file to authorize your browser. Keep that file private.
+  Local links contain no access key and work in an authorized browser while Galley is open.
 - Your API token is kept in the macOS Keychain, or in the environment variables you set. It is sent only to Atlassian, and
   the page in the browser never gets it back.
 - A doc can't run code in the app, whoever wrote it. Galley shows and publishes only files from the folder you opened,
@@ -400,8 +465,8 @@ loads nothing from the internet. The writing checks in `galley-write` draw on
 - It works with Confluence Cloud, not Data Center. Your company can turn API tokens off.
 - Copying for Google Docs and Word keeps plain formatting only, and has had less testing.
 - Links between your docs are pasted as plain text. Publishing keeps them.
-- Move docs in the app or with `galley move`. Both keep links working. If you move a published file any other way, a push
-  still recognises it by its text or title, but links to it break.
+- Move docs in the app or with `galley move` to keep their links working. After a file move outside Galley, sync repairs
+  broken links when it can match the unchanged document to one missing page. Review ambiguous moves yourself.
 - draw.io reading was tested on made-up files, not yet on many real ones. Compare redrawn diagrams yourself too.
 - Diagrams are drawn by the app, so publish docs that have them from there, not from the terminal.
 

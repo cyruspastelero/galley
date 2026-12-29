@@ -52,12 +52,13 @@ Other raw HTML is shown as text, never run.
 ## HTTP contract
 
 The server listens on 127.0.0.1 only. Errors are `{ "error": string }` with a fitting status.
-Every call under `/api` must send the key from the link in the header `x-galley`, or the answer is 401. `/api/events` and
+Every call under `/api` must send the key from the private launcher in the header `x-galley`, or the answer is 401. `/api/events` and
 `/files/…` take it as `?key=` instead, because a browser cannot add a header to those. Paths are relative to the docs folder, with `/`.
+The editor sends the original, URL-encoded root in `x-galley-root`. A mismatch returns 409 `wrong-root` before any write.
 
 | Call | Result |
 |---|---|
-| `GET /api/state` | `{ name, root, version, templates: [{ id, name, description }] }` |
+| `GET /api/state` | `{ name, root, workspace, version, templates: [{ id, name, description, pages }] }` |
 | `GET /api/tree` | `{ docs: DocSummary[] }`, flat; folders are derived from the paths |
 | `GET /api/doc?path=` | `Doc` |
 | `POST /api/doc` `{ path, template? }` | 201 `Doc`; 409 if it exists |
@@ -75,6 +76,32 @@ Every call under `/api` must send the key from the link in the header `x-galley`
 
 Types are in `src/core/types.ts`.
 
+Search matches literal text across titles, paths and full Markdown lines. The server ranks exact titles first,
+followed by title prefixes, other title matches, content and path-only hits. It returns up to 50 documents with
+five snippets each at most. Each snippet keeps its one-based source line and up to 200 characters of context.
+The browser uses the source line for a one-time jump. The local link stays valid when the text changes.
+
+### Personal space
+
+| Call | Result |
+|---|---|
+| `GET /api/mirror` | `{ mirror }`. Null before setup. Includes the space, folder and page IDs, conflicts and pending changes |
+| `POST /api/mirror/start` `{ site? }` | Copies the connected user's personal space. Returns `{ mirror }` |
+| `POST /api/mirror/sync` `{}` | Refreshes the local copy. Returns `{ mirror }` |
+| `POST /api/mirror/add` `{ path, under, underId? }` | Moves a local doc and its children under a folder, page or the space root (`null`). Checks the selected path and ID again while locked. Returns `{ path }` |
+| `POST /api/mirror/bulk/plan` `{ folder }` | Refreshes the selection and returns a review plan. Sends no writes to Confluence |
+| `POST /api/mirror/bulk` `{ folder, approval, pictures }` | Checks the account, space, selection and changes against the approval. Returns `{ done, failed }` |
+
+Bulk sync needs a folder path including the mirror prefix, or an explicit `null` for the whole personal space.
+A folder includes its parent document and its contents. Add and review uses the moved document's path without the
+`.md` suffix to include its children. A move across the selected boundary needs a wider review.
+Before creating or moving a page, Galley checks the destination again. For a [Confluence folder](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-folder/#api-folders-id-get),
+it verifies the folder ID, type, status, space and parent against the reviewed destination.
+
+During a sync, `/api/events` sends `{ type: "progress", path: "", progress: { phase, completed, total, path } }`.
+A total of zero means the count is still unknown. Listing and folder checks report the number of items seen so far.
+A new tab receives the current progress. A null progress value clears it.
+
 ### Publishing
 
 | Call | Result |
@@ -89,6 +116,8 @@ Types are in `src/core/types.ts`.
 | `POST /api/confluence/import` `{ page }` | `{ pages: [{ path, title, result, reason, lost, diagrams? }] }`. `page` is an address, or null for the personal space |
 | `GET /api/confluence/push?space=<id>` | `{ approval, steps: [{ action, path, title, url, detail, notes }] }`. Changes nothing |
 | `POST /api/confluence/push` `{ approval, pictures, spaceId? }` | `{ done, failed }`; 409 `plan-changed` if the plan is no longer the same. Here `pictures` is keyed by doc path first |
+| `GET /api/confluence/replace?path=&changeAuthor=true` | Previews the new copy and what happens to the old page. Omit `changeAuthor` unless explicitly replacing another creator's page |
+| `POST /api/confluence/replace` `{ path, approval, pictures, changeAuthor?, anyway? }` | Applies the reviewed single-page replacement. Requires the same author choice as the preview |
 
 `pictures` maps an asset's `index` to a base64 PNG. Send one for every diagram and every SVG; other pictures are read
 from the folder. A 409 from publish carries `code`: `needs-space`, `edited-in-confluence` (with `url`; if the reader
@@ -99,7 +128,8 @@ can agree in the same way. `page-taken` means that page belongs to another doc i
 The page body is Atlassian Document Format, made by running the clipboard HTML through `@atlaskit/adf-schema`. Copying
 and publishing therefore cannot drift apart. `~/.config/galley/pages.json` remembers which page
 each doc became, by file path. It decides which page gets overwritten, so it stays out of the docs folder, where any
-agent could change it. The cost: moving a file outside Galley forgets its page, until publishing finds it by title.
+agent could change it. Inside a personal copy, Galley can reconnect a moved file when exactly one missing page matches
+its unchanged contents. Ambiguous matches need review. Use `galley move` to keep page identities and relative links intact.
 
 ## Pushing a folder
 
@@ -107,9 +137,13 @@ agent could change it. The cost: moving a file outside Galley forgets its page, 
 apply it, the server makes the plan again and stops if the hash differs, so nothing happens that the reader didn't see.
 
 Pages are created, then moved, then updated, then deleted, deepest first. The first failure stops the rest, so a delete
-never follows a failed update. Only pages the connected person created in their own personal space can be deleted.
-`ConfluenceClient.trashPage` checks that itself, right before the request, so no caller can skip it. A page is also kept if it is a space's home page, if someone edited it since, or if it
-has pages under it that this folder doesn't have. Delete means Confluence's own trash.
+never follows a failed update. A push can delete only pages the connected person created in their own personal space.
+`ConfluenceClient.trashPage` checks that right before the request. A push keeps a space's home page, pages edited since
+the plan, and pages with children this folder doesn't have. Delete means Confluence's own trash.
+
+Only Replace can move another creator's original to the trash. This takes a separate approval for that one page in the
+connected person's personal space. Before moving it, Galley verifies the account, the original creator and the replacement
+page's creator, and that both pages are still in that personal space. A push never uses this exception.
 
 ## Importing
 
@@ -210,6 +244,10 @@ What is dropped (`src/server/history-limits.ts`):
 - Every account on a computer can reach its localhost ports, so the docs open only for a browser given a link with a key.
   The key is new each run. It is not a cookie, because browsers send those to every port. It sits after the `#`, which
   browsers do not send, and the browser is opened through a private file, because process lists show arguments.
+- The CLI takes a lock while it checks for an app serving the requested folder or one above it. Each app records its port,
+  process ID, random instance ID and private launcher name under `running/` in Galley's config folder. A keyless `HEAD /`
+  confirms the same instance still owns the port. Links to a doc or folder carry a hash of the workspace path so a reused
+  port can't open the same filename in a different folder.
 - Rejects any request whose `Host` is not localhost (DNS rebinding) or whose `Origin` is another site.
 - Resolves symlinks and refuses anything outside the docs folder, hidden files, and pictures that lead to another kind of file.
 - Formatting a doc has a time limit. Past it the doc is shown as plain text, and publishing refuses it.

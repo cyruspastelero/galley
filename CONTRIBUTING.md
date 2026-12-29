@@ -1,6 +1,6 @@
 # Contributing
 
-You need Node 22 or newer and pnpm.
+Use pnpm and Node 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
 
 ```sh
 pnpm install
@@ -10,8 +10,8 @@ pnpm test
 pnpm typecheck
 ```
 
-To work on the interface, keep `pnpm start --no-open` running and start `pnpm dev:web` beside it. Copy everything from
-`/?open#key=` onwards in the link Galley prints, and add it to the address Vite prints.
+For interface changes, run `pnpm dev:web` and open `/?mock` on the address Vite prints. This uses sample docs in memory.
+To try the built app with the sample handbook, run `pnpm build` and then `pnpm start`. Keep the private launcher on your computer.
 
 ## Where things are
 
