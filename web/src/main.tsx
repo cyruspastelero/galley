@@ -14,6 +14,8 @@ import { ImportDialog, PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
 import { folderOf, link } from "./model";
 import { useProof } from "./proof";
+import { ReplaceDialog, ReplaceNotices } from "./ReplaceDialog";
+import { useReplace } from "./useReplace";
 import { useViews, type MirrorModal } from "./useViews";
 import { useMedia, useTheme, useWorkspace } from "./workspace";
 import "@fontsource-variable/geist";
@@ -23,13 +25,14 @@ import "./style.css";
 import "./library.css";
 import "./mirror.css";
 import "./overlays.css";
+import "./replace.css";
 import "./workspace.css";
 import "./document.css";
 import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type Modal = Operation | MirrorModal | "import" | "push" | "commands" | "help" | "drawer";
+type Modal = Operation | MirrorModal | "import" | "push" | "replace" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
 
@@ -93,9 +96,12 @@ function useDesk() {
     if (meta) meta.content = getComputedStyle(root).backgroundColor;
   }, [theme.dark]);
 
+  const replacing = useReplace({ session, page: output.page, views, workspace, isOpen: modal === "replace", show: () => show("replace") });
+
   return {
     ...review,
     ...output,
+    replacing,
     views,
     workspace,
     session,
@@ -147,6 +153,7 @@ function paletteActions(desk: Desk) {
   if (doc && !dirty)
     actions.push(
       { label: "Rename or move", run: () => show("rename") },
+      ...(desk.replacing.start ? [{ label: "Replace with a fresh page…", run: desk.replacing.start }] : []),
       { label: "Move to trash", run: () => show("trash") },
       { label: "Copy Markdown", run: () => copy("markdown") },
       { label: "Copy for Google Docs or Word", run: () => copy("google") },
@@ -290,6 +297,7 @@ function Header({ desk }: { desk: Desk }) {
       send={sendFor(desk)}
       copyHere={desk.views.place === "confluence" ? desk.views.copy : undefined}
       page={desk.page.info?.page}
+      replace={desk.replacing.start}
       path={doc ? path : ""}
       show={visible ? undefined : toggleLibrary}
       count={marks.length}
@@ -370,6 +378,9 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
         />
       )}
       {(modal === "import" || modal === "push") && <SyncDialog desk={desk} modal={modal} />}
+      {modal === "replace" && desk.replacing.job && (
+        <ReplaceDialog job={desk.replacing.job} connect={desk.replacing.connect} titleOf={desk.replacing.titleOf} close={close} />
+      )}
       {state && modal === "new" && <NewDialog desk={desk} state={state} complete={complete} />}
       {state && (modal === "rename" || modal === "trash") && (
         <FileDialog mode={modal} state={state} path={path} close={close} complete={complete} />
@@ -407,6 +418,7 @@ function App() {
       <main>
         <Header desk={desk} />
         <SaveAlerts desk={desk} />
+        <ReplaceNotices jobs={desk.replacing.jobs} open={desk.replacing.job} show={desk.replacing.reopen} />
         <Surface desk={desk} />
         <div className="toast" role="status">
           {toast}

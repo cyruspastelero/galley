@@ -9,6 +9,7 @@ import {
   Copy,
   Ellipsis,
   FilePenLine,
+  FilePlus2,
   Files,
   FileText,
   Link2,
@@ -97,6 +98,8 @@ interface Props {
   send?: Send;
   /** Only for a doc in the Confluence view. */
   copyHere?: () => void;
+  /** Only for a doc that has a page. */
+  replace?: () => void;
   path: string;
   show?: () => void;
   count: number;
@@ -193,6 +196,12 @@ export function Toolbar(p: Props) {
               <Link2 />
               Copy file path
             </button>
+            {p.replace && (
+              <button disabled={p.dirty} onClick={p.replace}>
+                <FilePlus2 />
+                Replace with a fresh page…
+              </button>
+            )}
             <button disabled={p.dirty} onClick={() => p.operation("trash")}>
               <Trash2 />
               Move to trash
