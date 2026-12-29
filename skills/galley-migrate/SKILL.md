@@ -83,13 +83,16 @@ End your turn. Start the next batch after a yes.
 
 ## 5. Send it to Confluence
 
-Use the galley-publish skill, one batch at a time. Choose for each page:
+Use the galley-publish skill, one batch at a time. Keep each review within the requested scope.
 
 | The reader wants | Do this |
 |---|---|
-| The page updated, with its address, comments and history | `galley push` |
-| Only their own name on the page | `galley replace <file>` |
+| Edit an imported copy while keeping its address and history | **My docs → Update original** |
+| Send edits from several linked copies inside one local folder | **My docs → Bulk update originals** on that folder |
+| Review moves or edits in one folder of the synced personal space | `galley bulk-sync <folder>` |
+| Review the entire personal space | `galley push <docs-root>` |
+| Create a fresh page under their own account | **Replace original** for a copy, or `galley replace <file>` for a linked page |
 
-Confluence never takes a name off a page's list of authors, so only a new page has a clean one. A new page has a new address
-and loses its comments, likes and history. Say so, show the plan the command prints, and wait for a yes. The old page goes to
-the trash only if the reader made it in their own personal space. For any other page, give the reader its address.
+A fresh page gets a new address. Comments, likes and history stay with the old page. Explain the loss, show the plan,
+and wait for approval. Replace can trash the original only in the reader’s personal space. A page created by
+someone else needs separate approval for that specific replacement. Never use a broad push to bypass a blocked page.

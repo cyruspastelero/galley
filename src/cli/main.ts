@@ -53,7 +53,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               old pages, broken links, and names. Changes nothing
                               --authors also asks Confluence who else is listed on each page. "galley replace" takes
                               such a name off
-  galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
+  galley move <from> <to>     Move or rename a doc and the docs under it, updating local links
+                              Moving them into your local Confluence copy clears their links to original pages
   galley live start <file>    Show who is working on this doc for two minutes. Give --agent <name> and optionally --line <number>
   galley live update <id>     Renew the live edit for two minutes. Use --line <number> to move to another line
   galley live finish <id>     Stop showing this live edit
@@ -67,20 +68,23 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley disconnect <site>    Disconnect one site and delete its token
   galley publish <file.md>    Create or update the Confluence page, as you
                               --space KEY  --parent <page id>  --page <page link>  --overwrite <approval>
+                              For docs linked by hand or imported from a folder URL, use Update original in My docs
   galley import <link>        Copy a Confluence page, folder or space as docs
                               --mine (your personal space)  --into <folder>  --no-children
-  galley sync [folder]        Copy your personal space into the folder "confluence", and later bring what changed there
-                              Never sends anything. Docs outside that folder then stay on this computer
-                              --off stops syncing and publishing  --on starts again
-  galley bulk-sync [folder]   Refresh your personal space or one folder inside it and review what to send
+  galley sync [folder]        Copy or refresh your whole personal space, even from a subfolder of the copy
+                              Leaves Confluence unchanged. --off stops syncing and publishing this copy  --on starts again
+  galley bulk-sync [folder]   Refresh one folder in your personal copy and review what to send
+                              The docs root and the root of the copy both select the entire personal space
                               --apply <approval> sends only the changes you reviewed
   galley push [folder]        Show what would change in Confluence: new, moved, edited and deleted docs
-                              --apply <approval> makes exactly those changes  --space KEY for new docs
+                              From the docs root or inside its personal copy, push covers the whole personal space
+                              Use bulk-sync for one folder in that copy
+                              --apply <approval> sends only the ready changes  --space KEY for new docs
                               Deletes only pages you created in your personal space
   galley replace <file.md>    Put a new page in place of the doc's page, because Confluence never takes a name off its list
                               Shows the plan  --apply <approval> does exactly that  --anyway even when only you are listed
-                              --change-author also puts a different creator's original in your personal space's trash
-                              --cancel drops a new page that is only half made, with a plan and an approval of its own
+                              --change-author includes trashing another creator's original in your personal space
+                              --cancel previews dropping a half-made page. Use --cancel --apply <approval> to confirm
   galley guide                Print the writing guide for an agent
 
   --site <address>  Which connected site to use, when there are several and the docs do not say
