@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -105,6 +105,16 @@ it("lists the examples, and prints one that draws as it is", async () => {
 it("lists the icons with what they are for", async () => {
   const { out } = await galley("draw", "--icons");
   expect(out).toMatch(/^robot +A bot/m);
+  expect(out).toMatch(/^phone-screen .*\nbrowser-screen /);
+});
+
+it("stays quiet when only the first lines of a list are read", () => {
+  const { stderr } = spawnSync("sh", ["-c", `node "${COMMAND}" draw --icons | head -1`], { encoding: "utf8" });
+  expect(stderr).toBe("");
+});
+
+it("says where the picture goes", async () => {
+  expect((await galley("draw", "--help")).out).toContain("beside the file");
 });
 
 it("says when a doc has no diagram", async () => {

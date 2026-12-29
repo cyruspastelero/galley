@@ -69,7 +69,7 @@ const routes: Record<string, Handler> = {
     await confluence.updateLinks((links) => links.move(path, trashedTo));
     sendJson(response, 200, { trashedTo });
   },
-  "GET /api/icons": async ({ store, response }) => sendJson(response, 200, { icons: await store.iconFiles() }),
+  "GET /api/icons": async ({ store, response, url }) => sendJson(response, 200, { icons: await store.iconFiles(url.searchParams.get("doc") ?? "") }),
   "GET /api/confluence": ({ confluence, response }) => confluence.status(response),
   "POST /api/confluence/connect": async ({ confluence, request, response }) => confluence.connect(await readJson(request), response),
   "POST /api/confluence/disconnect": ({ confluence, response }) => confluence.disconnect(response),

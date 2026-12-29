@@ -39,12 +39,24 @@ describe("an icon a reader made", () => {
     ["a reference", svg('<use href="#a"/>')],
     ["an entity", `<!DOCTYPE svg [<!ENTITY a "b">]>${good}`],
     ["text", svg("<text>hi</text>")],
+    ["a number too big to count", svg('<path d="M1 1L1e308 1e308"/>')],
+    ["a number that is not one", svg('<rect x="1e999" y="1" width="9" height="9"/>')],
+    ["a line far outside its square", svg('<path d="M10 10L5000 10"/>')],
+    ["a circle with a giant radius", svg('<circle cx="32" cy="32" r="1e200"/>')],
     ["a huge file", svg(`<path d="M1 1${"L9 9".repeat(9000)}"/>`)],
   ])("is refused when it holds %s", (_what, source) => {
     const { icons, refused } = withOwnIcons([{ name: "crate", source }]);
     expect(refused["crate"]).toBeTruthy();
     expect(icons["crate"]).toBeUndefined();
   });
+});
+
+it("one broken icon never stops the others", () => {
+  const hostile = ["M1 1", "M0 0L0 0Z", "M1e9 1Q1 1 1 1", "M1 1A0 0 0 0 0 9 9", "M1 1A9 9 0 9 9 9 9", "Z", "L", ""].map((d, index) => ({ name: `bad-${index}`, source: svg(`<path d="${d}"/>`) }));
+  const nested = { name: "nested", source: svg("<g>".repeat(3000) + "</g>".repeat(3000)) };
+  const { icons } = withOwnIcons([...hostile, nested, { name: "crate", source: good }]);
+  expect(icons["crate"]).toBeDefined();
+  for (const { body } of Object.values(icons)) expect(body).not.toMatch(/NaN|Infinity/);
 });
 
 describe("checking an icon", () => {
@@ -106,6 +118,30 @@ describe("in a docs folder", () => {
     await writeFile(join(base, "secret.svg"), good);
     await symlink(join(base, "secret.svg"), join(root, "assets/icons/secret.svg"));
     expect((await (await DocStore.open(root)).iconFiles()).map(({ name }) => name)).toEqual(["crate"]);
+  });
+
+  it("finds an icon beside a doc from the folder above, and the nearest one wins", async () => {
+    await mkdir(join(root, "team/plans"), { recursive: true });
+    await mkdir(join(root, "team/assets/icons"), { recursive: true });
+    await writeFile(join(root, "team/assets/icons/truck.svg"), good);
+    await writeFile(join(root, "team/assets/icons/crate.svg"), svg('<path d="M20 20L30 30"/>'));
+    await writeFile(join(root, "team/plans/a.md"), "```mermaid\nflowchart LR\naccTitle: Stock\nA[sketch:truck Stock] --> B\n```\n");
+    expect((await galley("check", "team/plans/a.md")).out).not.toContain("no icon");
+    const files = await (await DocStore.open(root)).iconFiles("team/plans/a.md");
+    expect(files.map(({ name }) => name)).toEqual(["crate", "truck"]);
+    expect(files[0]!.source).toContain("M20 20L30 30");
+    expect((await (await DocStore.open(root)).iconFiles("other/b.md")).map(({ name }) => name)).toEqual(["crate"]);
+  });
+
+  it("reads no more of a file than an icon may hold, and skips what is not a plain file", async () => {
+    await writeFile(join(root, "assets/icons/huge.svg"), "x".repeat(5_000_000));
+    await mkdir(join(root, "assets/icons/folder.svg"));
+    execFileSync("mkfifo", [join(root, "assets/icons/pipe.svg")]);
+    await writeFile(join(root, "assets/icons/locked.svg"), good, { mode: 0o000 });
+    const files = await (await DocStore.open(root)).iconFiles();
+    expect(files.map(({ name }) => name)).toEqual(["crate", "huge"]);
+    expect(files[1]!.source.length).toBeLessThan(40_000);
+    expect(withOwnIcons(files).refused["huge"]).toContain("larger than");
   });
 
   it("the app gets the files, but only with its key", async () => {

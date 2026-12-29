@@ -49,7 +49,7 @@ test("a gutter opens the Markdown source and Cmd+E returns to reading", async ()
   await waitFor(() => expect(document.querySelector(".cm-content")).toBeNull());
 });
 
-const svgOf = async (code: string) => decodeURIComponent((await diagram(code)).split(",")[1]!);
+const svgOf = async (code: string) => decodeURIComponent((await diagram(code, "plan.md")).split(",")[1]!);
 
 test("diagrams are drawn by hand and carry their own size and lettering", async () => {
   const svg = await svgOf("flowchart LR\nA-->B");

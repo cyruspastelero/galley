@@ -48,6 +48,7 @@ export function useCopy(path: string, notify: (message: string) => void) {
     busy,
     kit: kit?.path === path && (
       <PasteKit
+        path={path}
         data={kit.data}
         close={() => setKit(undefined)}
         repeat={() => copy(kit.target, kit.data)}
@@ -57,18 +58,18 @@ export function useCopy(path: string, notify: (message: string) => void) {
   };
 }
 
-function AssetRow({ asset, replace }: { asset: Asset; replace: () => void }) {
+function AssetRow({ asset, doc, replace }: { asset: Asset; doc: string; replace: () => void }) {
   const [src, setSrc] = useState(asset.src);
   const [status, setStatus] = useState<"ready" | "busy" | "copied" | "failed">("ready");
   useEffect(() => {
     if (asset.kind === "diagram") {
-      void diagram(asset.code).then(setSrc, () => setStatus("failed"));
+      void diagram(asset.code, doc).then(setSrc, () => setStatus("failed"));
     }
-  }, [asset]);
+  }, [asset, doc]);
   async function copyImage() {
     setStatus("busy");
     try {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": png(asset) })]);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png(asset, doc) })]);
       setStatus("copied");
       replace();
     } catch {
@@ -92,11 +93,13 @@ function AssetRow({ asset, replace }: { asset: Asset; replace: () => void }) {
 }
 
 function PasteKit({
+  path,
   data,
   repeat,
   close,
   busy,
 }: {
+  path: string;
   data: CopyResult;
   repeat: () => void;
   close: () => void;
@@ -126,7 +129,12 @@ function PasteKit({
           <p>Replace each marker with its image. Copying an image replaces the text on your clipboard.</p>
           <ol>
             {data.assets.map((asset) => (
-              <AssetRow key={JSON.stringify(asset)} asset={asset} replace={() => setImage(true)} />
+              <AssetRow
+                key={JSON.stringify(asset)}
+                asset={asset}
+                doc={path}
+                replace={() => setImage(true)}
+              />
             ))}
           </ol>
         </>

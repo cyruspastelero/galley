@@ -10,6 +10,8 @@ export const ICON_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const LEAST_WIDTH = 1.5;
 const MOST_WIDTH = 3;
 const MARGIN = 3;
+/** No honest icon draws this far outside its square, and huge numbers stop being numbers once they are added up. */
+const FARTHEST = ICON_SIZE * 4;
 const MOST_STROKES = 24;
 
 const PAINTS = ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "opacity"];
@@ -66,6 +68,11 @@ function marksOf(element: Element, inherited: Record<string, string> = {}): Mark
   if (element.tag === "svg" || element.tag === "g") return element.children.flatMap((child) => (typeof child === "string" ? [] : marksOf(child, paints)));
   const paths = pathsOf(element);
   if (!paths) throw new IconError(`The numbers on <${element.tag}> cannot be read. Check them.`);
+  if (!paths.length) throw new IconError(`<${element.tag}> draws nothing. Check its numbers, or remove it.`);
+  const isNear = (values: readonly number[]): boolean => values.every((value) => Math.abs(value) <= FARTHEST);
+  if (!paths.every(({ start, segments }) => isNear(start) && segments.every((segment) => isNear(segment.isLine ? segment.end : segment.curve))))
+    throw new IconError(`<${element.tag}> goes far outside the icon. Keep every number between 0 and ${ICON_SIZE}.`);
+  if (!isNear([Number.parseFloat(paints["stroke-width"] ?? "") || 0])) throw new IconError(`stroke-width is far too large. Set it between ${LEAST_WIDTH} and ${MOST_WIDTH}.`);
   return [{ paths, paints }];
 }
 
