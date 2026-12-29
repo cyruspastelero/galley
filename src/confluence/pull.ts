@@ -15,6 +15,8 @@ export interface PullOptions {
   docsRoot: string;
   /** What pages were under before they were just moved, by id. Confluence may still answer with that. */
   stale?: ReadonlyMap<string, string>;
+  /** Runs once Confluence has answered, before anything here is looked at. The first time it brings in the docs that are pages. */
+  adopt: () => Promise<void>;
   /** Runs before every step, and throws to stop there. */
   check: () => void;
   /** Keeps what is known so far, so a sync that stops halfway does not look like changes made here. */
@@ -25,10 +27,11 @@ type Fate = { state: "present" } | { state: "unknown" } | { state: "gone"; reaso
 
 /** Makes the mirror folder match the space. Everything is asked first, so a request that fails changes nothing here. */
 export async function pull(client: ConfluenceClient, record: MirrorRecord, options: PullOptions): Promise<void> {
-  const { store, links, docsRoot, stale = new Map(), check, save } = options;
+  const { store, links, docsRoot, stale = new Map(), adopt, check, save } = options;
   const known = new Map(record.nodes.map((node) => [node.id, node]));
   const { name: spaceName, homePageId: homeId } = await client.space(record.spaceId);
   const space = await readSpace(client, record.spaceId, homeId, known);
+  await adopt();
   const pages = new Set(space.filter(({ kind }) => kind === "page").map(({ id }) => id));
   const { linked } = await readDocs(store, links, record);
   if (pages.size === 0 && linked.size > 0) throw new ConfluenceError(502, `Confluence listed no pages at all in "${spaceName}", so nothing was changed here.`);

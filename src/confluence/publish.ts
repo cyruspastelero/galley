@@ -10,6 +10,7 @@ import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "
 import { assertMaySend, type MirrorRecord } from "./mirrors.js";
 import { findParent, type PageLink, type PageLinks } from "./links.js";
 import { type Originals, summarizeLosses } from "./originals.js";
+import { replacesPage } from "./strays.js";
 import { type Draft, draftPage, type Finished } from "./page-body.js";
 import { adfToMarkdown } from "./to-markdown.js";
 
@@ -177,7 +178,8 @@ export class Publisher {
     const notes = [...draft.notes];
     const uploads = await this.collect(draft.assets, request.pictures, notes);
     const unsent = draft.losesPicture ? draft.assets.filter(({ index }) => !uploads.has(index)) : [];
-    const losses = [...draft.losses, ...unsent.map((asset) => `${markerFor(asset)} cannot be sent. The page would show this name in place of a picture.`)];
+    const guess = linked && all[request.path]?.isGuess ? [replacesPage(linked.title)] : [];
+    const losses = [...guess, ...draft.losses, ...unsent.map((asset) => `${markerFor(asset)} cannot be sent. The page would show this name in place of a picture.`)];
     if (linked) this.assertAgreed(linked, all[request.path], losses, request.overwrite);
     const existing = linked ?? (await this.findUnlinked(request, doc, all, losses));
     if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
