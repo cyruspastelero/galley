@@ -32,6 +32,7 @@ export function looksLikeDrawio(bytes: Uint8Array): boolean {
 /** Unpacks every page. One that is damaged does not stop the others. */
 export function openDrawio(bytes: Uint8Array): DrawioFile {
   if (bytes.length > MAX_FILE_BYTES) throw new DrawioError(`It is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+  if (!looksLikeDrawio(bytes)) throw new DrawioError("It is not a draw.io file.");
   const file = parse(decodeText(bytes));
   if (file.tag === "mxGraphModel") return { pages: [{ id: "", name: "Page 1", root: rootOf(file), problem: "" }], vars: {} };
   if (file.tag !== "mxfile") throw new DrawioError(`It is not a draw.io file: it starts with <${file.tag}>.`);

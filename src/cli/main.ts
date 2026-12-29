@@ -11,6 +11,7 @@ import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
+import { diagrams } from "./diagrams.js";
 import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
 import { sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
@@ -35,6 +36,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures, beside the file
                               --out <file.svg> puts them somewhere else
                               --example [kind] prints a diagram to start from  --icons lists the icons
+  galley diagrams <file>      Read a .drawio file, or the draw.io diagrams of a doc: boxes, arrows, words and a Mermaid draft
+                              --against <file.md|file.mmd> lists what a redrawn diagram misses. Exits 1 on a difference
+                              --page <name> reads only that page of the file
   galley list [folder]        List the docs, and which of them are Confluence pages
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
@@ -56,7 +60,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, draw, list, move, publish, import, sync and push
+  --json            Print one JSON object. Works with new, check, draw, diagrams, list, move, publish, import, sync and push
   --version, --help
 `;
 
@@ -160,6 +164,7 @@ async function main(): Promise<void> {
       off: { type: "boolean", default: false },
       out: { type: "string" },
       example: { type: "boolean", default: false },
+      against: { type: "string" },
       icons: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
@@ -192,6 +197,8 @@ async function main(): Promise<void> {
       if (values.example) return printExamples(rest[0]);
       if (values.icons) return printIcons(values.json);
       return draw(needFile(), values.out, values.json);
+    case "diagrams":
+      return diagrams(needFile(), { against: values.against, page: values.page, isJson: values.json });
     case "list":
       return list(rest[0] ?? ".", values.json);
     case "import":
