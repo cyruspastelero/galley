@@ -13,6 +13,7 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, "assets/**"],
     // Atlassian's schema and jsdom are slow to load on a busy machine.
     testTimeout: 30_000,
+    hookTimeout: 30_000,
     maxWorkers: 3,
   },
 });

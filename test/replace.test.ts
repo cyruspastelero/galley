@@ -303,7 +303,7 @@ describe("a failure at any moment", () => {
     await expectFresh(answer.body);
   });
 
-  it("leaves the page whole, and the next run finishes the same copy", { timeout: 300_000 }, async () => {
+  it.each(["before", "after"] as const)("leaves the page whole, and the next run finishes the same copy: %s a request arrived", { timeout: 300_000 }, async (mode) => {
     const { approval } = await planOf();
     const counter = failAt(-1, "before");
     await apply(approval);
@@ -311,28 +311,26 @@ describe("a failure at any moment", () => {
     const total = counter.sent();
     expect(total).toBeGreaterThan(20);
     for (let count = 1; count <= total; count += 1) {
-      for (const mode of ["before", "after"] as const) {
-        await kit.close();
-        kit = await prepareKit();
-        const old = kit.bodyOf("201");
-        const plan = await planOf();
-        const failing = failAt(count, mode);
-        await apply(plan.approval);
-        failing.stop();
-        const where = `request ${count} of ${total}, ${mode} it arrived`;
-        if (kit.fake.pages.has("201")) expect(kit.bodyOf("201"), where).toBe(old);
-        else expect(JSON.stringify(kit.fake.pages.get((await linkOf()).pageId)?.body), where).toContain("all plans");
-        // A sync in between must not take the unfinished copy for a page of its own.
-        if (count % 2) {
-          const { error } = await kit.sync();
-          if (error) expect(error, where).toContain('Choose "Replace with a fresh page"');
-          expect(await kit.docs(), where).toHaveLength(5);
-          expect((await kit.view()).changes, where).toEqual([]);
-        }
-        const next = await planOf();
-        if (next.isNeeded) await expectFresh((await apply(next.approval)).body);
-        else expect(kit.fake.pages.size, where).toBe(5);
+      await kit.close();
+      kit = await prepareKit();
+      const old = kit.bodyOf("201");
+      const plan = await planOf();
+      const failing = failAt(count, mode);
+      await apply(plan.approval);
+      failing.stop();
+      const where = `request ${count} of ${total}, ${mode} it arrived`;
+      if (kit.fake.pages.has("201")) expect(kit.bodyOf("201"), where).toBe(old);
+      else expect(JSON.stringify(kit.fake.pages.get((await linkOf()).pageId)?.body), where).toContain("all plans");
+      // A sync in between must not take the unfinished copy for a page of its own.
+      if (count % 2) {
+        const { error } = await kit.sync();
+        if (error) expect(error, where).toContain('Choose "Replace with a fresh page"');
+        expect(await kit.docs(), where).toHaveLength(5);
+        expect((await kit.view()).changes, where).toEqual([]);
       }
+      const next = await planOf();
+      if (next.isNeeded) await expectFresh((await apply(next.approval)).body);
+      else expect(kit.fake.pages.size, where).toBe(5);
     }
   });
 });

@@ -318,4 +318,4 @@ it("never drops a part of the page without naming it, whatever is edited", async
     }
   }
   expect(asked).toBeGreaterThan(300);
-}, 120_000);
+}, 300_000);

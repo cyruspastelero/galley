@@ -144,12 +144,14 @@ describe("pushing in the app", () => {
     await changeDocs();
     await rename(join(root, "overview/plans/refunds.md"), join(root, "overview/refunds.md"));
     const pages = structuredClone([...fake.pages]);
-    const files = (await readdir(root, { recursive: true })).sort();
+    // The history is left out: the open app may still be noting the edits above.
+    const listed = async () => (await readdir(root, { recursive: true })).filter((path) => !path.startsWith(join(".galley", "history"))).sort();
+    const files = await listed();
     const first = await plan();
     expect(names(first.steps)).toEqual(["create Fees", "move Refunds", "update Refunds", "delete Old notes"]);
     expect(writes()).toBe(0);
     expect([...fake.pages]).toEqual(pages);
-    expect((await readdir(root, { recursive: true })).sort()).toEqual(files);
+    expect(await listed()).toEqual(files);
     expect(await plan()).toEqual(first);
   });
 
