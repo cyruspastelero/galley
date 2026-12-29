@@ -9,9 +9,30 @@ Diagrams are lettered in the Patrick Hand font.
 Copyright (c) 2010-2012 Patrick Wagesreiter
 Licensed under the SIL Open Font License 1.1: see licenses/PatrickHand-OFL.txt
 
+The source tree includes three more fonts in assets/sketch/fonts.
+All three use the SIL Open Font License 1.1.
+
+Architects Daughter
+Copyright (c) 2010, Kimberly Geswein (kimberlygeswein.com)
+See licenses/ArchitectsDaughter-OFL.txt
+https://raw.githubusercontent.com/google/fonts/main/ofl/architectsdaughter/OFL.txt
+
+Kalam
+Copyright (c) 2014, Indian Type Foundry
+See licenses/Kalam-OFL.txt
+https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/OFL.txt
+
+Shantell Sans
+Copyright 2022 The Shantell Sans Project Authors (https://github.com/arrowtype/shantell-sans)
+See licenses/ShantellSans-OFL.txt
+https://raw.githubusercontent.com/google/fonts/main/ofl/shantellsans/OFL.txt
+
 Diagrams are read and laid out by Mermaid.
 Copyright (c) 2014-2026 Knut Sveidqvist (https://github.com/mermaid-js/mermaid)
 Licensed under the MIT License: see licenses/mermaid-MIT.txt
+
+For the packages bundled in the app and the drawing engine and their license terms,
+see dist/web/licenses.md and dist/sketch/licenses.md.
 
 The writing checks in skills/galley-write are adapted from humanizer.
 Copyright (c) 2025 Siqi Chen (https://github.com/blader/humanizer)

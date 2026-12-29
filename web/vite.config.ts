@@ -19,7 +19,7 @@ export default defineConfig({
       },
     },
   ],
-  build: { outDir: "../dist/web", emptyOutDir: true },
+  build: { outDir: "../dist/web", emptyOutDir: true, license: { fileName: "licenses.md" } },
   server: {
     proxy: {
       "/api": "http://127.0.0.1:4517",

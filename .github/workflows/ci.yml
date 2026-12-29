@@ -35,6 +35,9 @@ jobs:
           cd "$consumer"
           printf '{"name":"galley-consumer","private":true}\n' > package.json
           npm install --ignore-scripts --no-audit --no-fund ./galley-docs-*.tgz
+          for bundle in schema sketch web; do
+            test -s "node_modules/galley-docs/dist/$bundle/licenses.md"
+          done
           npm audit --omit=dev
           node_modules/.bin/galley draw --example flow > flow.mmd
           node_modules/.bin/galley draw flow.mmd

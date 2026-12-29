@@ -15,9 +15,23 @@
     "galley": "dist/cli/main.js"
   },
   "files": [
-    "dist",
-    "licenses",
-    "skills",
+    "dist/cli/*.js",
+    "dist/confluence/*.js",
+    "dist/core/*.js",
+    "dist/core/dialects/*.js",
+    "dist/drawio/*.js",
+    "dist/server/*.js",
+    "dist/schema/*.cjs",
+    "dist/schema/licenses.md",
+    "dist/sketch/*.js",
+    "dist/sketch/licenses.md",
+    "dist/web/index.html",
+    "dist/web/licenses.md",
+    "dist/web/assets/*.{css,js,svg,woff2}",
+    "licenses/*.txt",
+    "skills/galley-*/SKILL.md",
+    "skills/galley-diagram/assets.md",
+    "skills/galley-diagram/example-icon.svg",
     "NOTICE"
   ],
   "engines": {

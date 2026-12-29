@@ -13,6 +13,7 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: true,
+    license: { fileName: "licenses.md" },
     rolldownOptions: { output: { entryFileNames: "index.js", chunkFileNames: "[name]-[hash].js" } },
   },
 });
