@@ -53,6 +53,10 @@ Columns hold any blocks. Leave a blank line around each marker:
 Galley sizes tables and diagrams to fit the page, 760 pixels wide or 960 when they need it. Keep tables to about five
 columns with short cells, and diagrams to about 12 boxes. Use \`flowchart TD\` when there are many steps.
 
+Galley draws every diagram in the same hand-drawn style. Write it as Mermaid and set no colors or fonts. Start from
+\`galley draw --example\`, give it an \`accTitle:\`, keep a box to 5 words, and mark the one that matters with \`:::key\`.
+\`galley draw --icons\` lists the icons, and the galley-diagram skill has the rest.
+
 ## Make it worth reading
 
 - Open with what changed, was decided or is needed. Use the real names, numbers and dates.
