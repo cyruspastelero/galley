@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { join, posix } from "node:path";
 import { ConfluenceClient, ConfluenceError, type Person } from "../confluence/client.js";
+import { withDrawings } from "../confluence/drawings.js";
 import { findParent, PageLinks } from "../confluence/links.js";
 import { personalSpaceLink } from "../confluence/import.js";
 import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
@@ -140,6 +141,16 @@ export class ConfluenceRoutes {
 
   private replacer({ client, person, site, publisher }: Session & Connection): Replacer {
     return new Replacer(client, person, site, this.store, this.links, publisher);
+  }
+
+  /** Shows the saved pictures of draw.io diagrams. Reading and saving a doc must work without them. */
+  async withDrawings(doc: Doc): Promise<Doc> {
+    try {
+      return await withDrawings(doc, (await this.links.all())[doc.path], (link) => this.links.originals(link), this.store);
+    } catch (error: unknown) {
+      process.stderr.write(`galley: the draw.io pictures of ${doc.path} are not shown: ${String(error)}\n`);
+      return doc;
+    }
   }
 
   /** Moves a doc and the docs under it. */
