@@ -159,7 +159,7 @@ describe("with two sites connected", () => {
   it("replaces a page on its own site, on the command line and in the app", async () => {
     await importPages(`https://${SITE}/wiki/spaces/7/pages/202`, { into: at(), children: true, isJson: true, site: undefined });
     await importPages(`https://${OTHER}/wiki/spaces/7/pages/900`, { into: at(), children: true, isJson: true, site: undefined });
-    const flags = { yes: false, anyway: false, site: undefined, isJson: true };
+    const flags = { apply: undefined, anyway: false, cancel: false, site: undefined, isJson: true };
     for (const [path, title] of [["refunds.md", "Refunds"], ["handbook.md", "Handbook"]] as const) {
       printed = "";
       await replace(at(path), flags);

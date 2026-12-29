@@ -3,17 +3,19 @@ import { markerFor } from "../../src/core/dialect";
 import { api, RequestError } from "./api";
 import { preparePictures } from "./images";
 import { message } from "./model";
-import { replaceApi, type ReplacePlan, type ReplaceResult } from "./replace";
+import { type CancelPlan, type CancelResult, replaceApi, type ReplacePlan, type ReplaceResult } from "./replace";
 
 export type Phase =
   | { at: "loading" }
   | { at: "plan"; plan: ReplacePlan; hasChanged: boolean }
-  | { at: "running"; label: string }
+  | { at: "running"; label: string; isDropping?: boolean }
+  | { at: "drop"; plan: CancelPlan; hasChanged: boolean }
+  | { at: "dropped"; result: CancelResult }
   | { at: "result"; plan: ReplacePlan; result: ReplaceResult }
   | { at: "error"; text: string; code?: string; /** The answer got lost, so the work may have been done. */ isUnclear: boolean };
 
 /** The server says these before it touches anything. After any other failure nobody knows how far it got. */
-const NOTHING_DONE = new Set(["plan-changed", "cannot-replace", "not-needed", "busy", "new-page", "wrong-site", "unsynced", "local-only", "not-connected"]);
+const NOTHING_DONE = new Set(["plan-changed", "cannot-replace", "cannot-cancel", "not-needed", "busy", "new-page", "wrong-site", "unsynced", "local-only", "not-connected"]);
 
 const jobs = new Map<string, Job>();
 const listeners = new Set<() => void>();
@@ -77,6 +79,34 @@ export class Job {
       const isUnclear = isSent && !(code && NOTHING_DONE.has(code));
       const undrawn = code === "cannot-replace" && missing ? ` Look at ${missing}.` : "";
       this.to({ at: "error", text: (reason instanceof TypeError ? "Can’t reach Galley." : message(reason)) + undrawn, code, isUnclear });
+    }
+    this.hooks.finished();
+  };
+
+  /** Shows what dropping the half-made page would do. */
+  askDrop = async (hasChanged = false) => {
+    if (this.phase.at === "running") return;
+    this.to({ at: "loading" });
+    try {
+      this.to({ at: "drop", plan: await replaceApi.cancelPlan(this.path), hasChanged });
+    } catch (reason) {
+      this.to({ at: "error", text: reason instanceof TypeError ? "Can’t reach Galley. Nothing was changed." : message(reason), code: reason instanceof RequestError ? reason.code : undefined, isUnclear: false });
+    }
+  };
+
+  drop = async (plan: CancelPlan) => {
+    if (this.phase.at !== "drop" || this.phase.plan !== plan) return;
+    this.hasRun = true;
+    this.to({ at: "running", label: "Dropping the half-made page…", isDropping: true });
+    try {
+      this.to({ at: "dropped", result: await replaceApi.cancel(this.path, plan.approval) });
+    } catch (reason) {
+      const code = reason instanceof RequestError ? reason.code : undefined;
+      if (code === "plan-changed") {
+        this.phase = { at: "loading" };
+        return this.askDrop(true);
+      }
+      this.to({ at: "error", text: reason instanceof TypeError ? "Can’t reach Galley. Check again to see if the page is still there." : message(reason), code, isUnclear: false });
     }
     this.hooks.finished();
   };

@@ -3,7 +3,7 @@ import { Check, ExternalLink } from "lucide-react";
 import { pageUrl } from "./confluence";
 import { Dialog } from "./Dialogs";
 import { link } from "./model";
-import type { ReplacePlan, ReplaceResult } from "./replace";
+import type { CancelPlan, CancelResult, ReplacePlan, ReplaceResult } from "./replace";
 import type { Job } from "./replacing";
 
 const listOf = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
@@ -69,7 +69,7 @@ function DocLinks({ paths, titleOf, close }: Docs & { paths: string[] }) {
 }
 
 function Consequences({ plan, titleOf, close }: Docs & { plan: ReplacePlan }) {
-  const { children, lost, linkedFrom, keepsOld, isContinuing } = plan;
+  const { children, lost, linkedFrom, filesUsedBy, newFiles, keepsOld, isContinuing } = plan;
   return (
     <div className="steps">
       <h3>What happens</h3>
@@ -81,6 +81,12 @@ function Consequences({ plan, titleOf, close }: Docs & { plan: ReplacePlan }) {
             <small>{listOf(children)}</small>
           </li>
         )}
+        {newFiles.length > 0 && (
+          <li>
+            Files that came to the old page later are copied too:
+            <small>{listOf(newFiles)}</small>
+          </li>
+        )}
         <li>{keepsOld ? <Sentence text={keepsOld} /> : "After that, the old page goes to Confluence’s trash."}</li>
       </ul>
       {lost.length > 0 && (
@@ -88,9 +94,17 @@ function Consequences({ plan, titleOf, close }: Docs & { plan: ReplacePlan }) {
           <h3>What is lost</h3>
           <ul>
             {lost.map((line) => (
-              <li key={line}>{line}</li>
+              <li key={line}>
+                <Sentence text={line} />
+              </li>
             ))}
           </ul>
+        </>
+      )}
+      {filesUsedBy.length > 0 && (
+        <>
+          <h3>Docs whose pages use files of the old page, and lose them</h3>
+          <DocLinks paths={filesUsedBy} titleOf={titleOf} close={close} />
         </>
       )}
       {linkedFrom.length > 0 && (
@@ -132,6 +146,13 @@ function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: R
       )}
       {!plan.blocked && isAsking && <Consequences plan={plan} {...docs} />}
       {plan.blocked && isAsking && <PageLink url={plan.url}>Open the page</PageLink>}
+      {plan.canCancel && (
+        <p>
+          <button className="drop" onClick={() => void job.askDrop()}>
+            Drop the half-made page…
+          </button>
+        </p>
+      )}
       <div className="actions">
         {!isAsking && <button onClick={() => want(true)}>Replace it anyway</button>}
         <button className={isAsking ? undefined : "primary"} onClick={docs.close}>
@@ -146,6 +167,63 @@ function PlanView({ job, plan, hasChanged, ...docs }: Docs & { job: Job; plan: R
           <ConfirmButton className={plan.keepsOld ? "primary" : "danger"} confirm={() => void job.run(plan)}>
             {plan.isContinuing ? "Continue" : "Replace the page"}
           </ConfirmButton>
+        )}
+      </div>
+    </>
+  );
+}
+
+function DropView({ job, plan, hasChanged }: { job: Job; plan: CancelPlan; hasChanged: boolean }) {
+  const { copyTitle, copyUrl, blocked } = plan;
+  return (
+    <>
+      {hasChanged && <p role="alert">Something changed after you saw this, so nothing was done. This is how it is now.</p>}
+      {blocked ? (
+        <p role="alert">
+          <Sentence text={blocked} />
+        </p>
+      ) : (
+        <p>
+          {copyUrl ? `The half-made page “${copyTitle}” goes to Confluence’s trash.` : "The half-made page is gone already. Galley only has to forget about it."} The doc keeps the page it has.
+        </p>
+      )}
+      <PageLink url={copyUrl}>Open the half-made page</PageLink>
+      <div className="actions">
+        <button onClick={() => void job.load()}>Back</button>
+        {blocked ? (
+          <button className="secondary" onClick={() => void job.askDrop()}>
+            Check again
+          </button>
+        ) : (
+          <ConfirmButton className="danger" confirm={() => void job.drop(plan)}>
+            Drop it
+          </ConfirmButton>
+        )}
+      </div>
+    </>
+  );
+}
+
+function DroppedView({ job, result, close }: { job: Job; result: CancelResult; close: () => void }) {
+  return (
+    <>
+      {result.failed ? (
+        <p role="alert">
+          <Sentence text={result.failed} />
+        </p>
+      ) : (
+        <p role="status" className="outcome">
+          <Check /> The half-made page is gone, and the doc has its page as before.
+        </p>
+      )}
+      <div className="actions">
+        <button className={result.failed ? undefined : "primary"} onClick={close}>
+          Done
+        </button>
+        {result.failed && (
+          <button className="primary" onClick={() => void job.askDrop()}>
+            Check again
+          </button>
         )}
       </div>
     </>
@@ -253,6 +331,8 @@ export function ReplaceDialog({ job, connect, titleOf, close: hide }: Props) {
             <p>This can take a minute. You can close this window: the work goes on, and Galley tells you how it ended.</p>
           </>
         )}
+        {phase.at === "drop" && <DropView key={phase.plan.approval} job={job} plan={phase.plan} hasChanged={phase.hasChanged} />}
+        {phase.at === "dropped" && <DroppedView job={job} result={phase.result} close={close} />}
         {phase.at === "result" && <ResultView job={job} plan={phase.plan} result={phase.result} {...docs} />}
         {phase.at === "error" && (
           <>
@@ -281,6 +361,9 @@ export function ReplaceDialog({ job, connect, titleOf, close: hide }: Props) {
 
 function noticeFor({ phase, title, hasRun }: Job): { text: string; isAlert: boolean } | null {
   if (!hasRun) return null;
+  if (phase.at === "running" && phase.isDropping) return { text: `Dropping the half-made page of “${title}”…`, isAlert: false };
+  if (phase.at === "drop") return { text: `The half-made page of “${title}” was not dropped. Something changed first.`, isAlert: true };
+  if (phase.at === "dropped") return { text: phase.result.failed ? `The half-made page of “${title}” may still be there.` : `The half-made page of “${title}” is gone.`, isAlert: !!phase.result.failed };
   if (phase.at === "running") return { text: `Making a fresh page for “${title}”…`, isAlert: false };
   if (phase.at === "error") return { text: `The page of “${title}” may not be replaced yet.`, isAlert: true };
   if (phase.at === "plan") return { text: `The page of “${title}” was not replaced. Something changed first.`, isAlert: true };

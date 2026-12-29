@@ -60,7 +60,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --apply <approval> makes exactly those changes  --space KEY for new docs
                               Deletes only pages you created in your personal space
   galley replace <file.md>    Put a new page in place of the doc's page, because Confluence never takes a name off its list
-                              Shows the plan  --yes does it  --anyway even when only you are listed
+                              Shows the plan  --apply <approval> does exactly that  --anyway even when only you are listed
+                              --cancel drops a new page that is only half made, with a plan and an approval of its own
   galley guide                Print the writing guide for an agent
 
   --site <address>  Which connected site to use, when there are several and the docs do not say
@@ -172,7 +173,7 @@ async function main(): Promise<void> {
       example: { type: "boolean", default: false },
       against: { type: "string" },
       icons: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
+      cancel: { type: "boolean", default: false },
       anyway: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
@@ -215,7 +216,7 @@ async function main(): Promise<void> {
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], site: values.site, isJson: values.json });
     case "replace":
-      return replace(needFile(), { yes: values.yes, anyway: values.anyway, site: values.site, isJson: values.json });
+      return replace(needFile(), { apply: values.apply, anyway: values.anyway, cancel: values.cancel, site: values.site, isJson: values.json });
     case "sync":
       return sync(rest[0] ?? ".", { on: values.on, off: values.off, site: values.site, isJson: values.json });
     case "push":

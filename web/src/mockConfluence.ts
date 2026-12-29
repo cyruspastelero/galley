@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { Doc } from "../../src/core/types";
-import { mockReplace } from "./mockReplace";
+import { mockCancelReplace, mockReplace } from "./mockReplace";
 import { hasMirror, isMirrored, mirrorPage, mirrorPlan, mirrorPush, type Desk } from "./mockMirror";
 
 let connected = false;
@@ -105,6 +105,7 @@ export function mockConfluence(
       if (!data.approval) return { approval: "plan-1", steps: plan };
       return { done: data.approval === "plan-1" ? plan.slice(0, 2) : [], failed: null };
     }
+    case "confluence/replace/cancel":
     case "confluence/replace": {
       if (!connected) break;
       const page = (isMirrored(path) ? mirrorPage(path, files) : pageInfo(path, files)).page;
@@ -112,6 +113,7 @@ export function mockConfluence(
         response.statusCode = 409;
         return { code: "new-page", error: "This doc has no page in Confluence yet." };
       }
+      if (action === "confluence/replace/cancel") return mockCancelReplace({ path, title: files.get(path)!.title, url: page.url, data });
       const moved = (url: string) => {
         const link = links.get(path);
         if (link) links.set(path, { ...link, url, id: url.split("/").pop()!, hash: files.get(path)!.hash });

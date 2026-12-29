@@ -12,6 +12,7 @@ import { addToMirror, adoptLinked, chooseFolder, copyFromMirror, NoLinks } from 
 import { assertAccount, assertSynced, type FoundMirror, isRunning, isStarted, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
 import { Publisher, PublishError, type PublishRequest, type PublishResult } from "./publish.js";
 import { pull } from "./pull.js";
+import { type CancelPlan, type CancelResult, ReplaceCanceller } from "./replace-cancel.js";
 import { type ReplaceOptions, type ReplacePlan, Replacer, type ReplaceResult } from "./replace.js";
 import { type DrawnPictures, Pusher, type PushOptions, type PushPlan, type PushResult, type PushStep } from "./push.js";
 
@@ -294,7 +295,8 @@ export class Mirror {
     return this.sending(session, async (record, own) => {
       const inside = await this.settled(record, own, path);
       const plan = await this.replacer(session, own).plan(inside, options);
-      return { ...plan, path, linkedFrom: plan.linkedFrom.map((other) => `${record.folder}/${other}`) };
+      const fromRoot = (other: string): string => `${record.folder}/${other}`;
+      return { ...plan, path, linkedFrom: plan.linkedFrom.map(fromRoot), filesUsedBy: plan.filesUsedBy.map(fromRoot) };
     });
   }
 
@@ -314,6 +316,22 @@ export class Mirror {
       await this.refresh(session, stale);
       return { ...result, path };
     });
+  }
+
+  async cancelPlan(path: string, session: Session): Promise<CancelPlan> {
+    return this.sending(session, async (record, own) => ({ ...(await this.canceller(session, own).plan(await this.settled(record, own, path))), path }));
+  }
+
+  async cancelReplace(path: string, approval: string, session: Session): Promise<CancelResult> {
+    return this.sending(session, async (record, own) => {
+      const result = await this.canceller(session, own).apply(await this.settled(record, own, path), approval);
+      await this.refresh(session);
+      return { ...result, path };
+    });
+  }
+
+  private canceller(session: Session, own: Own): ReplaceCanceller {
+    return new ReplaceCanceller(session.client, session.person, session.site, own.links, this.publisher(session, own));
   }
 
   /** The path in the mirror, once a doc that was moved by hand has its page back. */

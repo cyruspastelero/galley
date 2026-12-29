@@ -1,3 +1,4 @@
+import { type FormerPage, moveFrom, moveLinks } from "./fresh-links.js";
 import { basename, extname } from "node:path";
 import { markerFor } from "../core/dialect.js";
 import { type ImageSize, imageSize } from "../core/image-size.js";
@@ -65,6 +66,7 @@ export class PublishError extends Error {
       | "not-connected"
       | "no-conflict"
       | "cannot-replace"
+      | "cannot-cancel"
       | "not-needed"
       | "damaged",
     message: string,
@@ -129,6 +131,13 @@ function bodyOf({ content }: Finished): string {
   return JSON.stringify({ type: "doc", version: 1, content });
 }
 
+/** The text of a doc can still have addresses of a page it had before, and of the files there. */
+function withoutFormer(finished: Finished, former: readonly FormerPage[], page: Page): Finished {
+  const move = (nodes: AdfNode[]): AdfNode[] => former.reduce((moved, one) => moved.map((node) => moveLinks(node, moveFrom(one, page))), nodes);
+  const blocks = finished.originals.blocks.map((block) => ({ ...block, nodes: move(block.nodes) }));
+  return { ...finished, content: blocks.length ? blocks.flatMap(({ nodes }) => nodes) : move(finished.content), originals: { ...finished.originals, blocks } };
+}
+
 /** The file a picture in a doc is. Empty for a diagram. */
 export function pathOf(src: string): string {
   return src ? decodeURIComponent(src.slice("/files/".length)) : "";
@@ -150,7 +159,13 @@ export class Publisher {
     if (this.running.has(request.path)) throw new PublishError("busy", "This doc is already being published.");
     this.running.add(request.path);
     try {
-      return await this.run(request);
+      const release = await this.links.claim(request.path);
+      if (!release) throw new PublishError("busy", "Another Galley window or command is working on this page. Try again when it is done.");
+      try {
+        return await this.run(request);
+      } finally {
+        await release();
+      }
     } finally {
       this.running.delete(request.path);
     }
@@ -240,7 +255,8 @@ export class Publisher {
     const originals = saved && isSamePage && page.version === link.version ? await this.refreshed(saved, page) : saved;
     const pictures = await hashFiles(this.store, doc.assets.flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : [])));
     const pageOf = (path: string): string | null => (all[path]?.site === this.site ? `${this.site}/${all[path].pageId}` : null);
-    const draft = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
+    const drafted = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
+    const draft = isSamePage && link?.former?.length ? { ...drafted, finish: (files: Parameters<Draft["finish"]>[0]) => withoutFormer(drafted.finish(files), link.former ?? [], page) } : drafted;
     if (saved || !isSamePage || !link?.lost?.length) return draft;
     return { ...draft, losses: [...draft.losses, `This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] };
   }

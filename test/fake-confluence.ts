@@ -8,6 +8,8 @@ export interface FakePage {
   spaceId: string;
   /** The connected person when left out. */
   authorId?: string;
+  /** The author when left out. */
+  ownerId?: string;
   parentId?: string;
   version: number;
   /** When its last version was made. */
@@ -32,6 +34,14 @@ export interface FakeFolder {
   position?: number;
 }
 
+export interface FakeComment {
+  id: string;
+  /** The page, or the comment that this one answers. */
+  on: string;
+  kind: "footer" | "inline";
+  version?: number;
+}
+
 /** Follows the request and response fields in Atlassian's OpenAPI files for the calls Galley makes. */
 export async function startFakeConfluence() {
   const pages = new Map<string, FakePage>();
@@ -42,7 +52,13 @@ export async function startFakeConfluence() {
    * Who the token belongs to, whether a file has another id on every page and titles are unique, as in Confluence, and how many items a list holds before it goes on in the next one. */
   const settings = { accountId: "me-1", personalSpace: "7", listSize: 250, ownFiles: false, uniqueTitles: false };
   const names = new Map([["me-1", "Sam Reyes"]]);
-  const filesOf = (id: string) => (attachments.get(id) ?? []).map((title) => ({ id: `att-${title}`, title, fileId: settings.ownFiles ? `file-${id}-${title}` : `file-${title}` }));
+  const bytesOf = (id: string, title: string): string => contents.get(`${id}/${title}`) ?? contents.get(title) ?? "picture bytes";
+  const filesOf = (id: string) =>
+    (attachments.get(id) ?? []).map((title) => {
+      const own = settings.ownFiles ? `${id}-${title}` : title;
+      const { version = 1, size = Buffer.byteLength(bytesOf(id, title)) } = uploads.get(`${id}/${title}`) ?? {};
+      return { id: `att-${own}`, title, fileId: `file-${own}`, fileSize: size, version: { number: version } };
+    });
   /** Confluence shows nothing for a file of another page, and refuses a second page with the same title. */
   const refusal = (id: string, input: { title: string; body: { value: string } }, spaceId: string): string | null => {
     const files = settings.ownFiles ? [...input.body.value.matchAll(/"id":"(file-[^"]+)"/g)].map(([, file]) => file) : [];
@@ -53,7 +69,15 @@ export async function startFakeConfluence() {
   /** Status to answer with, by path. 0 drops the connection. With "?cursor" after the path, only for the rest of a long list. */
   const failures = new Map<string, number>();
   const attachments = new Map<string, string[]>();
-  /** What is in an attachment, by its name. "picture bytes" when left out. */
+  /** Version and size of files, by page id and name, such as "201/chart.png". The first version when left out. */
+  const uploads = new Map<string, { version: number; size?: number }>();
+  /** Content properties of pages, by page id. */
+  const properties = new Map<string, { id: string; key: string; value: unknown; version: { number: number } }[]>();
+  const labels = new Map<string, { prefix: string; name: string }[]>();
+  const comments: FakeComment[] = [];
+  /** Data classification levels, by page id. */
+  const levels = new Map<string, string>();
+  /** What is in an attachment, by its name or by page id and name. "picture bytes" when left out. */
   const contents = new Map<string, string>();
   /** The home page of each space, by space id. */
   const homes = new Map<string, string>();
@@ -67,6 +91,7 @@ export async function startFakeConfluence() {
     title: page.title,
     spaceId: page.spaceId,
     authorId: page.authorId ?? "me-1",
+    ownerId: page.ownerId ?? page.authorId ?? "me-1",
     parentId: page.parentId || null,
     parentType: typeOf(page.parentId ?? ""),
     position: page.position ?? null,
@@ -82,7 +107,8 @@ export async function startFakeConfluence() {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request as AsyncIterable<Buffer>) chunks.push(chunk);
-    const raw = Buffer.concat(chunks).toString("utf8");
+    const bytes = Buffer.concat(chunks);
+    const raw = bytes.toString("utf8");
     const path = (request.url ?? "").split("?")[0] ?? "";
     requests.push({ method: request.method ?? "", path, authorization: request.headers.authorization ?? "" });
     const hook = hooks.findIndex(({ method, path: pattern }) => method === request.method && pattern.test(path));
@@ -141,14 +167,51 @@ export async function startFakeConfluence() {
     const trashed = request.method === "GET" && query.getAll("status").includes("trashed") ? trash.get(id) : undefined;
     if (trashed) return send(200, reply({ ...trashed, status: "trashed" }));
     if (path.endsWith("/direct-children")) return send(200, { results: childrenOf(path.split("/").at(-2) ?? ""), _links: {} });
-    if (path === "/media/file") return void response.writeHead(200).end(contents.get(query.get("of") ?? "") ?? "picture bytes");
+    if (path === "/media/file") return void response.writeHead(200).end(bytesOf(query.get("on") ?? "", query.get("of") ?? ""));
     const file = /\/attachment\/att-([^/]+)\/download$/.exec(path)?.[1];
-    if (file) return void response.writeHead(302, { location: `http://localhost:${request.socket.localPort}/media/file?of=${file}` }).end();
+    if (file) return void response.writeHead(302, { location: `http://localhost:${request.socket.localPort}/media/file?on=${id}&of=${settings.ownFiles && file.startsWith(`${id}-`) ? file.slice(id.length + 1) : file}` }).end();
+    const [, commentKind, answered] = /^\/wiki\/api\/v2\/(footer|inline)-comments\/([^/]+)\/children$/.exec(path) ?? [];
+    const commentsOn = (on: string, kind: string) => comments.filter((item) => item.on === on && item.kind === kind).map((item) => ({ id: item.id, status: "current", version: { number: item.version ?? 1 } }));
+    if (commentKind && answered) return sendList(commentsOn(answered, commentKind));
     if (!page) return send(404, { errors: [{ title: "Not found" }] });
     if (path.endsWith("/child/attachment")) {
       if (request.headers["x-atlassian-token"] !== "nocheck") return send(403, {});
-      attachments.set(id, [...new Set([...(attachments.get(id) ?? []), /filename="([^"]+)"/.exec(raw)?.[1] ?? ""])]);
+      const name = /filename="([^"]+)"/.exec(raw)?.[1] ?? "";
+      const had = attachments.get(id) ?? [];
+      const from = bytes.indexOf("\r\n\r\n", bytes.indexOf('name="file"')) + 4;
+      const size = bytes.indexOf("\r\n--", from) - from;
+      uploads.set(`${id}/${name}`, { version: had.includes(name) ? (uploads.get(`${id}/${name}`)?.version ?? 1) + 1 : 1, size });
+      attachments.set(id, [...new Set([...had, name])]);
       return send(200, { results: [] });
+    }
+    const onPage = /^\/wiki\/api\/v2\/pages\/\d+\/(footer|inline)-comments$/.exec(path)?.[1];
+    if (onPage) return sendList(commentsOn(id, onPage));
+    const ownProperties = properties.get(id) ?? [];
+    const propertyId = /\/properties\/([^/]+)$/.exec(path)?.[1];
+    if (path.endsWith("/properties") && request.method === "GET") return sendList(ownProperties);
+    if (path.endsWith("/properties")) {
+      const { key, value } = JSON.parse(raw) as { key: string; value: unknown };
+      if (ownProperties.some((item) => item.key === key)) return send(400, { errors: [{ title: "Property exists" }] });
+      const created = { id: `${id}${ownProperties.length + 1}`, key, value, version: { number: 1 } };
+      properties.set(id, [...ownProperties, created]);
+      return send(200, created);
+    }
+    if (propertyId) {
+      const { key, value, version } = JSON.parse(raw) as { key: string; value: unknown; version: { number: number } };
+      if (ownProperties.find((item) => item.id === propertyId)?.version.number !== version.number - 1) return send(409, {});
+      properties.set(id, ownProperties.map((item) => (item.id === propertyId ? { id: propertyId, key, value, version } : item)));
+      return send(200, { id: propertyId, key, value, version });
+    }
+    if (path.endsWith("/labels")) return sendList((labels.get(id) ?? []).map((label) => ({ id: label.name, ...label })));
+    if (request.method === "POST" && path.endsWith("/label")) {
+      const added = JSON.parse(raw) as { prefix: string; name: string }[];
+      labels.set(id, [...(labels.get(id) ?? []).filter(({ name }) => !added.some((item) => item.name === name)), ...added]);
+      return send(200, { results: labels.get(id) });
+    }
+    if (path.endsWith("/classification-level")) {
+      if (request.method === "PUT") levels.set(id, (JSON.parse(raw) as { id: string }).id);
+      if (request.method === "PUT") return void response.writeHead(204).end();
+      return levels.has(id) ? send(200, { id: levels.get(id), name: "Restricted" }) : send(404, {});
     }
     if (path.endsWith("/versions")) {
       const editors = page.editors ?? [page.authorId ?? "me-1"];
@@ -174,7 +237,7 @@ export async function startFakeConfluence() {
       return void response.writeHead(204).end();
     }
     if (path.endsWith("/attachments")) {
-      return send(200, { results: filesOf(id), _links: {} });
+      return sendList(filesOf(id));
     }
     if (request.method === "PUT") {
       const input = JSON.parse(raw) as { title: string; version: { number: number }; body: { value: string } };
@@ -200,7 +263,12 @@ export async function startFakeConfluence() {
     failures,
     hooks,
     attachments,
+    uploads,
     contents,
+    properties,
+    labels,
+    comments,
+    levels,
     requests,
     close: () => new Promise<void>((resolve) => void server.close(() => resolve())),
   };

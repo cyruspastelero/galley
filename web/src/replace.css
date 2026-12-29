@@ -39,3 +39,7 @@ main > .replacing[role="status"] {
 main > .replacing button {
   text-decoration: underline;
 }
+.replace .drop {
+  margin-left: -12px;
+  text-decoration: underline;
+}

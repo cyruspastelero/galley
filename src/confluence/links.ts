@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { type Claim, endClaim, isAlive, newClaim } from "./claims.js";
+import type { Attachment } from "./client.js";
 import { configFolder } from "./config-folder.js";
 import type { SavedDiagram } from "./drawio.js";
+import type { FormerPage } from "./fresh-links.js";
 import { type Originals, pack, unpack } from "./originals.js";
 
 /** A new page that is taking the place of an old one. Kept until the new one has the title. */
@@ -17,6 +20,10 @@ export interface Replacement {
   /** What the new page is called until the old one is out of the way. */
   temporary: string;
   title: string;
+  /** Files of the old page that are on the new one, as they were when they were copied. */
+  copied?: Attachment[];
+  /** What Confluence did not take for the new page. */
+  refused?: string[];
 }
 
 /** Which Confluence page a doc became. */
@@ -43,6 +50,8 @@ export interface PageLink {
   seenFrom?: string;
   /** While its page is being replaced. The doc has the old page until the new one is complete. */
   replacement?: Replacement | undefined;
+  /** Pages this doc had before. The text can still have their addresses, which publishing changes. */
+  former?: FormerPage[];
   /** True when only the title and some text say that this doc is the page. A person has to agree before it is replaced. */
   isGuess?: boolean;
   /** How many links to other docs the page is missing, because those were not pages yet. */
@@ -66,6 +75,18 @@ function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
 
+/** The file only says who is at work, so a damaged one counts as nobody. */
+function readClaims(text: string): Record<string, Claim> {
+  try {
+    const data: unknown = JSON.parse(text);
+    if (typeof data !== "object" || data === null) return {};
+    return Object.fromEntries(Object.entries(data as Record<string, Partial<Claim> | null>).filter((entry): entry is [string, Claim] => typeof entry[1]?.id === "string" && typeof entry[1].pid === "number" && typeof entry[1].startedAt === "number"));
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
+
 /**
  * Kept in the user's config folder, by absolute file path. It decides which page gets overwritten, so it must not sit
  * among the docs, where any agent could change it.
@@ -75,6 +96,7 @@ export class PageLinks {
   private readonly file = join(this.folder, "pages.json");
   private readonly originalsFolder = join(this.folder, "originals");
   private readonly lock = join(this.folder, "pages.lock");
+  private readonly busyFile = join(this.folder, "busy.json");
 
   /** `root` is the real path of the docs folder. */
   constructor(private readonly root: string) {}
@@ -124,11 +146,50 @@ export class PageLinks {
     }
   }
 
+  /** Only one Galley at a time works on the page of a doc. Null when another one does. */
+  async claim(path: string): Promise<(() => Promise<void>) | null> {
+    const [key, claim] = [this.key(path), newClaim()];
+    const isMine = await this.changeBusy((claims) => (claims[key] && isAlive(claims[key]) ? claims : { ...claims, [key]: claim }), claim);
+    if (!isMine) return null;
+    return async () => {
+      endClaim(claim);
+      await this.changeBusy(({ [key]: _, ...rest }) => rest, claim);
+    };
+  }
+
+  /** Says whether the claim is in the list afterwards. Claims of Galleys that crashed go. */
+  private async changeBusy(update: (claims: Record<string, Claim>) => Record<string, Claim>, { id }: Claim): Promise<boolean> {
+    await mkdir(this.folder, { recursive: true, mode: 0o700 });
+    await this.acquire();
+    try {
+      const claims = await readFile(this.busyFile, "utf8").then(readClaims, (error: unknown) => {
+        if (hasCode(error, "ENOENT")) return {};
+        throw error;
+      });
+      const after = update(Object.fromEntries(Object.entries(claims).filter(([, one]) => isAlive(one))));
+      await this.replace(this.busyFile, JSON.stringify(after));
+      return Object.values(after).some((one) => one.id === id);
+    } finally {
+      await rm(this.lock, { recursive: true, force: true });
+    }
+  }
+
   /** `originals` are saved together with the link. Without them the link keeps the ones it names. */
-  set(path: string, page: PageLink, originals?: Originals): Promise<void> {
+  async set(path: string, page: PageLink, originals?: Originals): Promise<void> {
+    await this.write(path, page, originals);
+  }
+
+  /** Like `set`, but only while the doc still has the link that was `seen`. Answers with the new link, or null. */
+  swap(path: string, seen: PageLink, page: PageLink, originals?: Originals): Promise<PageLink | null> {
+    return this.write(path, page, originals, seen);
+  }
+
+  private async write(path: string, page: PageLink, originals?: Originals, seen?: PageLink): Promise<PageLink | null> {
     const saved = originals ? pack(originals) : null;
     const link = saved ? { ...page, originals: saved.id } : page;
-    return this.change((links) => {
+    let written: PageLink | null = null;
+    await this.change((links) => {
+      if (seen && JSON.stringify(links[this.key(path)]) !== JSON.stringify(seen)) return links;
       const before = links[this.key(path)];
       // Only a push moves pages, so publishing a doc that was moved here must not make it look as if its page moved too.
       const known = isLink(before) && before.pageId === link.pageId ? before : { under: findParent(path, this.inside(links))?.link.pageId ?? "", seenFrom: this.root };
@@ -136,8 +197,12 @@ export class PageLinks {
       const replacement = "replacement" in link || !isLink(before) || before.pageId !== link.pageId ? link.replacement : before.replacement;
       const { under, seenFrom } = link.under === undefined ? known : link;
       const diagrams = link.diagrams ?? (isLink(before) && before.pageId === link.pageId ? before.diagrams : undefined);
-      return { ...links, [this.key(path)]: { ...link, replacement, ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) } };
+      const former = link.former ?? (isLink(before) && before.pageId === link.pageId ? before.former : undefined);
+      const next: PageLink = { ...link, replacement, ...(former ? { former } : {}), ...(under === undefined ? {} : { under }), ...(seenFrom === undefined ? {} : { seenFrom }), ...(diagrams ? { diagrams } : {}) };
+      written = JSON.parse(JSON.stringify(next)) as PageLink;
+      return { ...links, [this.key(path)]: next };
     }, saved);
+    return written;
   }
 
   /** Notes that the page is now below this one. Empty for the top of its space. */
