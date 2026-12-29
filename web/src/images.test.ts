@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { preparePictures } from "./images";
+import { api } from "./api";
+import { diagramSvg, preparePictures } from "./images";
 import type { Asset } from "../../src/core/types";
 
 afterEach(() => {
@@ -46,4 +47,14 @@ test("publishing encodes diagrams at twice their size on white and converts only
   ]);
   expect(fillRect).toHaveBeenCalledWith(0, 0, 400, 200);
   expect(context.fillStyle).toBe("white");
+});
+
+test("a diagram draws an icon the reader made", async () => {
+  const source =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path stroke="#173651" d="M10 10L50 50"/></svg>';
+  const ask = vi.spyOn(api, "icons").mockResolvedValue({ icons: [{ name: "crate", source }] });
+  expect(await diagramSvg("flowchart LR\nA[sketch:crate Stock]")).not.toContain("sketch:");
+  expect(ask).toHaveBeenCalledOnce();
+  await diagramSvg("flowchart LR\nA[sketch:lock Safe] --> B[sketch:phone-screen Home]");
+  expect(ask).toHaveBeenCalledOnce();
 });

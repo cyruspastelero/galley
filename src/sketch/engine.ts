@@ -3,6 +3,7 @@ import { FONT_SIZE, FONT_STACK, fontTable } from "./lettering.js";
 import { fineliner } from "./fineliner.js";
 import { builtInIcons, type IconSet } from "./icons.js";
 import { IN_LABEL, glyph, inlineIcon, labelBox } from "./labels.js";
+import { tidy, type FlowLayout } from "./layout.js";
 import { copySafely, readMarkup } from "./markup.js";
 import { INK, PAPER } from "./pen.js";
 
@@ -77,7 +78,7 @@ const sketchConfig: MermaidConfig = {
     fontSize: `${FONT_SIZE}px`,
     fontFamily: FONT_STACK,
   },
-  flowchart: { nodeSpacing: 44, rankSpacing: 56, minNodeWidth: 62, wrappingWidth: 150 },
+  flowchart: { nodeSpacing: 44, rankSpacing: 48, minNodeWidth: 62, wrappingWidth: 96 },
   er: { entityPadding: 9 },
   sequence: { mirrorActors: false, height: 46, width: 146 },
 };
@@ -105,13 +106,17 @@ export const plainLook: PlainLook = {
   },
 };
 
-function sketchExtension(icons: IconSet, keep: (tree: SyntaxNode) => void): ExtensionPlugin {
+function sketchExtension(icons: IconSet, isSwimlane: boolean, keep: (tree: SyntaxNode) => void): ExtensionPlugin {
   const hasIcon = (name: string): boolean => Object.hasOwn(icons, name);
   return {
     kind: "extension",
     id: "galley-sketch",
     claims: ["icons"],
     postParse: (tree) => (keep(tree as unknown as SyntaxNode), tree),
+    postLayout: (laidOut) => {
+      if (laidOut.units === "px" && laidOut.diagram === "flowchart") tidy({ layout: laidOut.layout, flow: (laidOut.layout as { flow: FlowLayout["flow"] }).flow } as unknown as FlowLayout, isSwimlane);
+      return laidOut;
+    },
     label: { box: (raw, request) => labelBox(raw, request, hasIcon) },
     inline: [{ pattern: IN_LABEL, box: (source, request) => inlineIcon(source, request, hasIcon) }],
     glyphs: { glyph: (name, { size }) => glyph(name, size, hasIcon) },
@@ -136,7 +141,7 @@ export async function drawDiagram(code: string, { icons = builtInIcons, plain = 
   const mermaid = createMermaid();
   const isSketch = !(await wantsPlain(mermaid, code));
   let tree: SyntaxNode | null = null;
-  await mermaid.registerPlugins([isSketch ? sketchExtension(icons, (found) => (tree = found)) : withoutIcons]);
+  await mermaid.registerPlugins([isSketch ? sketchExtension(icons, /^\s*swimlane\b/m.test(code), (found) => (tree = found)) : withoutIcons]);
   // The font tables, not the browser's own measuring, so the app and the command line agree on every line break.
   mermaid.initialize(isSketch ? { ...sketchConfig, deterministic: true, fontTables: [fontTable] } : plain.config);
   const { svg, width, height, diagramType } = await mermaid.render("galley", code);

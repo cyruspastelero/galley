@@ -23,6 +23,10 @@ export class StoreError extends Error {
 const AGENT_FILES = new Set(["agents.md", "claude.md", "gemini.md"]);
 const MAX_MATCHES_PER_DOC = 5;
 const MAX_RESULTS = 50;
+export const ICON_FOLDER = "assets/icons";
+const MAX_ICONS = 500;
+/** More than an icon may have, so a file that is cut off here is still refused for its size. */
+const MAX_ICON_BYTES = 64 * 1024;
 
 /** Disks that ignore case also treat lookalikes such as "ſ" and "s" as one letter. */
 export function foldCase(path: string): string {
@@ -158,6 +162,24 @@ export class DocStore {
   /** Contents of a picture or other file in the folder. */
   async readFile(path: string): Promise<Buffer<ArrayBuffer>> {
     return (await this.readInside(await this.resolve(path), path)).bytes;
+  }
+
+  /** The reader's own icons for diagrams. One that cannot be read, or that leads out of the folder, is left out. */
+  async iconFiles(): Promise<{ name: string; source: string }[]> {
+    const names = await this.resolve(ICON_FOLDER).then((folder) => readdir(folder)).catch((error: unknown) => {
+      if (error instanceof StoreError || hasCode(error, "ENOENT") || hasCode(error, "ENOTDIR")) return [];
+      throw error;
+    });
+    const files = await Promise.all(
+      names.filter((name) => name.endsWith(".svg") && !name.startsWith(".")).sort().slice(0, MAX_ICONS).map(async (file) => {
+        const bytes = await this.readFile(`${ICON_FOLDER}/${file}`).catch((error: unknown) => {
+          if (error instanceof StoreError) return null;
+          throw error;
+        });
+        return bytes && { name: file.slice(0, -".svg".length), source: bytes.subarray(0, MAX_ICON_BYTES).toString("utf8") };
+      }),
+    );
+    return files.filter((file) => file !== null);
   }
 
   /** Absolute path of an existing file in the folder. */

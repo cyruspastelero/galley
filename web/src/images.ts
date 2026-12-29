@@ -1,4 +1,5 @@
 import type { Asset } from "../../src/core/types";
+import { api } from "./api";
 import type { DrawOptions } from "../../src/sketch/engine";
 
 /** The app's own font, for diagrams that opt out of the sketch with `look: classic`. */
@@ -16,10 +17,20 @@ async function plainLook(): Promise<NonNullable<DrawOptions["plain"]>> {
   };
 }
 
+/** The reader's own icons are only asked for when a diagram names one we do not have. */
+async function iconsFor(code: string) {
+  const [{ builtInIcons }, { isScreen }] = await Promise.all([import("../../src/sketch/icons"), import("../../src/sketch/labels")]);
+  const names = [...code.matchAll(/\bsketch:([a-z][a-z0-9-]*)|\bicon:\s*"([a-z][a-z0-9-]*)"/g)].map((match) => match[1] ?? match[2]!);
+  const isKnown = names.every((name) => Object.hasOwn(builtInIcons, name) || isScreen(name));
+  if (isKnown) return builtInIcons;
+  const { withOwnIcons } = await import("../../src/sketch/own-icons");
+  return withOwnIcons((await api.icons()).icons).icons;
+}
+
 /** The finished SVG. Its boxes, arrows and groups keep Mermaid's `data-id` and `data-ast`. */
 export async function diagramSvg(code: string): Promise<string> {
   const { drawDiagram } = await import("../../src/sketch/engine");
-  return (await drawDiagram(code, { plain: await plainLook() })).svg;
+  return (await drawDiagram(code, { plain: await plainLook(), icons: await iconsFor(code) })).svg;
 }
 
 export async function diagram(code: string) {

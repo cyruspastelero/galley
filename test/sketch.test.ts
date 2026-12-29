@@ -105,7 +105,7 @@ describe("the list of shapes, lines and icons", () => {
   const items = catalogue().flatMap(({ title, items }) => items.map((item) => ({ ...item, title })));
 
   it.each(items)("$title: $name draws", async (item) => {
-    const { drawing, findings } = await checkDiagram(wholeDiagram(item));
+    const { drawing, findings } = await checkDiagram(wholeDiagram(item).replace("\n", "\naccTitle: Sample\n"));
     expect(findings).toEqual([]);
     expect(open(drawing!.svg).querySelectorAll("path").length).toBeGreaterThan(0);
     expect(drawing!.svg).not.toContain("sketch:");

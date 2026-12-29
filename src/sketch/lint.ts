@@ -1,5 +1,6 @@
 import { drawDiagram, type Drawing, type SyntaxNode } from "./engine.js";
-import { builtInIcons, closestNames, type IconSet } from "./icons.js";
+import { builtInIcons, closestNames } from "./icons.js";
+import type { OwnIcons } from "./own-icons.js";
 import { SCREENS, isScreen } from "./labels.js";
 
 /** Something wrong with a diagram, or that makes it hard to read. */
@@ -22,9 +23,16 @@ export interface CheckedDiagram {
 export const KINDS = ["flowchart", "swimlane", "sequenceDiagram", "stateDiagram-v2", "erDiagram", "classDiagram", "mindmap"];
 const MOST_BOXES = 12;
 const MOST_WORDS = 5;
+const MOST_ARROWS = 15;
+/** More advice than this at once is not read. */
+const MOST_FINDINGS = 8;
 /** Wider than this, the lettering gets too small once the drawing is fitted to a page. */
 const WIDEST = 1300;
 const BOX_TYPES = new Set(["Node", "State", "Entity", "Class", "ClassRef", "Participant", "ParticipantRef"]);
+const ARROW_TYPES = new Set(["Edge", "Transition", "Relationship", "Relation", "Message"]);
+/** The kinds that can carry a description for people who cannot see them. */
+const DESCRIBED = /^\s*(?:flowchart|graph|swimlane|sequenceDiagram|stateDiagram|erDiagram|classDiagram)/m;
+const ANSWER = /\b(?:returns?|respon[sd]\w*|repl(?:y|ies)|answers?|results?|status|acknowledge\w*|confirm\w*|receipt|ok|done|success|data|token)\b/i;
 const LINK = /\s*(?:<?-->|<?---?>?|-\.->?|==+>?|~~~|\|)/;
 const PAIRS: Record<string, string> = { "[": "]", "(": ")", "{": "}", "|": "|" };
 
@@ -38,12 +46,12 @@ interface SyntaxProblem {
 const isSyntaxProblem = (error: unknown): error is Error & SyntaxProblem => error instanceof Error && "shortMessage" in error && "code" in error;
 
 /** Draws a diagram and says what is wrong with it, in words that say how to fix it. */
-export async function checkDiagram(code: string, icons: IconSet = builtInIcons): Promise<CheckedDiagram> {
+export async function checkDiagram(code: string, { icons, refused }: OwnIcons = { icons: builtInIcons, refused: {} }): Promise<CheckedDiagram> {
   const lines = code.split(/\r?\n/);
   const at = (line: number): string => (lines[line - 1] ?? "").trim();
   try {
     const drawing = await drawDiagram(code, { icons });
-    const findings = drawing.isSketch ? advice(code, lines, drawing, icons) : [];
+    const findings = drawing.isSketch ? advice(code, lines, drawing, { icons, refused }) : [];
     return { drawing, findings: findings.map((finding) => ({ ...finding, source: at(finding.line) })) };
   } catch (error: unknown) {
     if (!isSyntaxProblem(error)) throw error;
@@ -128,27 +136,65 @@ const labelOf = (node: SyntaxNode): string => {
   return (typeof label === "string" ? label : label?.text) ?? description ?? alias?.text ?? "";
 };
 
-function advice(code: string, lines: string[], drawing: Drawing, icons: IconSet): Advice[] {
+/** What to improve, the most important first. */
+function advice(code: string, lines: string[], drawing: Drawing, own: OwnIcons): Advice[] {
   const nodes = nodesOf(drawing.tree);
   const lineOf = (node: SyntaxNode): number => code.slice(0, node.range?.start ?? 0).split("\n").length;
-  const boxes = new Map(nodes.filter(({ type }) => BOX_TYPES.has(type)).map((node) => [String(node["name"]), node]));
-  const warn = (line: number, message: string, fix: string): Advice => ({ level: "warning", line, message, fix });
-  const found: Advice[] = [...unknownIcons(lines, icons), ...unknownClasses(lines), ...splitNames(lines, drawing.kind)];
-  if (boxes.size > MOST_BOXES) found.push(warn(1, `It has ${boxes.size} boxes. More than ${MOST_BOXES} is hard to read.`, "Split it into two diagrams, or merge steps that always happen together."));
-  for (const node of nodes) {
-    const label = labelOf(node).replace(/sketch:[\w-]+/g, "").replace(/<[^>]*>/g, " ").trim();
-    if (label.includes("\\n")) found.push(warn(lineOf(node), "\\n is drawn as written.", "Use <br/> for a new line, or leave it out: long labels wrap by themselves."));
-    const words = label.split(/\s+/).filter(Boolean).length;
-    if (words > MOST_WORDS && node.type !== "Note") found.push(warn(lineOf(node), `"${label}" has ${words} words.`, `Keep a label to ${MOST_WORDS} words. Put the rest in the text around the diagram.`));
-  }
+  const first = Math.max(1, lines.findIndex((line) => DESCRIBED.test(line)) + 1);
+  return [
+    ...splitNames(lines, drawing.kind),
+    ...unknownIcons(lines, own),
+    ...tooMuch(nodes, first),
+    ...unlabelledExits(nodes, lineOf),
+    ...answers(code, nodes, lineOf),
+    ...tooManyMarks(lines),
+    ...tooWide(nodes, drawing, lines, first),
+    ...(DESCRIBED.test(code) && !/^\s*accTitle\s*:\s*\S/m.test(code) ? [warn(first, "It has no accTitle, so a screen reader cannot say what it shows.", "Add a line under this one: accTitle: How a refund is paid")] : []),
+    ...longLabels(nodes, lineOf),
+    ...unknownClasses(lines),
+  ].slice(0, MOST_FINDINGS);
+}
+
+const warn = (line: number, message: string, fix: string): Advice => ({ level: "warning", line, message, fix });
+
+function tooMuch(nodes: SyntaxNode[], first: number): Advice[] {
+  const boxes = new Set(nodes.filter(({ type }) => BOX_TYPES.has(type)).map(({ name }) => name)).size;
+  const arrows = nodes.filter(({ type }) => ARROW_TYPES.has(type)).length;
+  const fix = "Split it into an overview and a detail, or merge steps that always happen together.";
+  if (boxes > MOST_BOXES) return [warn(first, `It has ${boxes} boxes. More than ${MOST_BOXES} is hard to read.`, fix)];
+  return arrows > MOST_ARROWS ? [warn(first, `It has ${arrows} arrows. More than ${MOST_ARROWS} is hard to follow.`, fix)] : [];
+}
+
+/** In a flowchart, an arrow back that only carries the answer adds a line and says nothing. */
+function answers(code: string, nodes: SyntaxNode[], lineOf: (node: SyntaxNode) => number): Advice[] {
+  const edges = nodes.filter(({ type }) => type === "Edge");
+  return edges.flatMap((edge, index): Advice[] => {
+    const { start = 0, end = 0 } = (edge["linkRange"] as SyntaxNode["range"]) ?? {};
+    const label = labelOf(edge).trim();
+    const isBack = edges.slice(0, index).some(({ from, to }) => from === edge["to"] && to === edge["from"]);
+    if (!isBack || !(label === "" || ANSWER.test(label) || code.slice(start, end).includes("-."))) return [];
+    return [warn(lineOf(edge), `There are two arrows between ${String(edge["to"])} and ${String(edge["from"])}, and this one is only the answer.`, "Remove it. If the order of calls matters, draw a sequence diagram.")];
+  });
+}
+
+function tooManyMarks(lines: string[]): Advice[] {
+  const marked = lines.flatMap((line, index) => Array.from(line.match(/:::key\b|^\s*class\s+\S.*\skey\s*;?\s*$/g) ?? [], () => index + 1));
+  return marked.length > 1 ? [warn(marked[1]!, `${marked.length} things are highlighted, so none stands out.`, "Keep :::key on the one box to notice, and remove the others.")] : [];
+}
+
+function tooWide(nodes: SyntaxNode[], drawing: Drawing, lines: string[], first: number): Advice[] {
   const direction = nodes.find(({ type }) => type === "Header")?.["direction"];
-  if (drawing.kind.startsWith("flowchart") && (direction === "LR" || direction === "RL") && !/^\s*swimlane/m.test(code) && drawing.width > WIDEST) {
-    found.push(warn(1, "This left-to-right diagram is so wide that its text gets small on a page.", "Change LR to TD on the first line, or use fewer steps in a row."));
-  }
-  found.push(...unlabelledExits(nodes, lineOf));
-  const marked = code.match(/:::key\b|^\s*class\s+\S.*\skey\s*;?\s*$/gm)?.length ?? 0;
-  if (marked > 2) found.push(warn(1, `${marked} things are highlighted, so none stands out.`, "Keep :::key on the one step that matters most."));
-  return found.sort((a, b) => a.line - b.line);
+  const isRow = drawing.kind.startsWith("flowchart") && (direction === "LR" || direction === "RL") && !/^\s*swimlane/.test(lines[first - 1] ?? "");
+  return isRow && drawing.width > WIDEST ? [warn(first, "This left-to-right diagram is so wide that its text gets small on a page.", "Change LR to TD on this line, or use fewer steps in a row.")] : [];
+}
+
+function longLabels(nodes: SyntaxNode[], lineOf: (node: SyntaxNode) => number): Advice[] {
+  return nodes.flatMap((node): Advice[] => {
+    const label = labelOf(node).replace(/sketch:[\w-]+/g, "").replace(/<[^>]*>/g, " ").trim();
+    if (label.includes("\\n")) return [warn(lineOf(node), "\\n is drawn as written.", "Remove it: long labels wrap by themselves.")];
+    const words = label.split(/\s+/).filter(Boolean).length;
+    return BOX_TYPES.has(node.type) && words > MOST_WORDS ? [warn(lineOf(node), `"${label}" has ${words} words.`, `Keep a box to ${MOST_WORDS} words. Put the rest in the text around the diagram.`)] : [];
+  });
 }
 
 /** Mermaid reads `In review --> Done` as two states, "In" and "review", and says nothing. */
@@ -173,11 +219,12 @@ function unlabelledExits(nodes: SyntaxNode[], lineOf: (node: SyntaxNode) => numb
   });
 }
 
-function unknownIcons(lines: string[], icons: IconSet): Advice[] {
+function unknownIcons(lines: string[], { icons, refused }: OwnIcons): Advice[] {
   const names = { ...Object.fromEntries(Object.entries(icons).map(([name, { also }]) => [name, also])), ...Object.fromEntries(Object.keys(SCREENS).map((name) => [name, []])) };
   return lines.flatMap((text, index) =>
     [...text.matchAll(/\bsketch:([\w-]*)|\bfa[bdklrs]?:(?:fa-)?([\w-]+)|\bicon:\s*"(?!sketch:)([^"]+)"/g)].flatMap(([written, sketch, awesome, bare]): Advice[] => {
       const name = sketch ?? awesome ?? bare ?? "";
+      if (awesome === undefined && Object.hasOwn(refused, name)) return [warn(index + 1, `Your icon "${name}" cannot be used. ${refused[name]!}`, `Run: galley check assets/icons/${name}.svg`)];
       if ((sketch !== undefined || bare !== undefined) && (Object.hasOwn(icons, name) || (sketch !== undefined && isScreen(name)))) return [];
       const close = closestNames(name.replace(/^.*:/, ""), names);
       const fix = close.length ? `Closest: ${close.map((found) => `sketch:${found}`).join(", ")}.` : "`galley draw --icons` lists every name.";

@@ -106,7 +106,7 @@ export function inkIcon(source: string): string {
       const { fill = "#000", stroke, opacity } = paints;
       const color = [INK, MARKER].find((known) => known === fill.toLowerCase()) ?? PAPER;
       const body = isPainted(fill) ? paint(paths.map(dataOf).join(""), color) : "";
-      const weight = ((Number.parseFloat(paints["stroke-width"] ?? "1") || 1) * 0.75) / NIB;
+      const weight = ((Number.parseFloat(paints["stroke-width"] ?? "1") || 1) * 0.95) / NIB;
       const lines = isPainted(stroke) ? paths.map((path) => (path.isClosed ? outline(pen, path, null, { weight }) : connector(pen, path, { weight }))).join("") : "";
       return `<g${writeAttrs({ opacity: Number.parseFloat(opacity ?? "") || undefined })}>${body}${lines}</g>`;
     })

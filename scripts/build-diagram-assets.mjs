@@ -1,4 +1,4 @@
-// Rebuilds everything made from assets/sketch: the font and icons the app draws with.
+// Rebuilds everything made from assets/sketch: the font and icons the app draws with, then the asset list and its page.
 // Run with `pnpm assets` after adding an icon.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -28,3 +28,5 @@ export const PATRICK_HAND = ${JSON.stringify({ metrics: { ascent, descent, lineG
 export const ICONS: Record<string, { body: string; use: string; also: string[] }> = ${JSON.stringify(await drawnIcons(), null, 1)};
 `,
 );
+const { writePages } = await load("scripts/diagram-pages.ts");
+await writePages(root);

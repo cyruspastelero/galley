@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildCopy } from "../core/document.js";
 import { guide } from "../core/guide.js";
@@ -11,6 +11,7 @@ import { startServer, VERSION } from "../server/server.js";
 import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, importPages, list, move, publish, push } from "./confluence.js";
+import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
@@ -27,7 +28,10 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   galley init [folder]        Set up a new or existing folder for agents: an AGENTS.md and three skills
   galley skills               Install the skills for every project, in ~/.claude and ~/.agents
   galley new <file.md>        Create a doc     --template ${templates.map(({ id }) => id).join("|")}  --title "…"
-  galley check <file.md>...   List what will not survive a paste. Exits 1 on warnings
+  galley check <file.md>...   List what will not survive a paste, and mistakes in diagrams. Exits 1 on warnings
+                              Also checks an icon you made: assets/icons/<name>.svg
+  galley draw <file>          Draw the diagrams of a doc or a .mmd file as SVG pictures  --out <file.svg>
+                              --example [kind] prints a diagram to start from  --icons lists the icons
   galley list [folder]        List the docs, and which of them are Confluence pages
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
@@ -43,7 +47,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
 
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, list, move, publish, import and push
+  --json            Print one JSON object. Works with new, check, draw, list, move, publish, import and push
   --version, --help
 `;
 
@@ -88,8 +92,16 @@ async function check(files: string[], isJson: boolean): Promise<void> {
   let warnings = 0;
   const results = [];
   for (const file of files) {
+    if (extname(file).toLowerCase() === ".svg") {
+      const notes = await iconNotes(file);
+      warnings += notes.length;
+      results.push({ file, notes, pictures: 0 });
+      if (!isJson) print(notes.length ? notes.map(({ message }) => `${file}: ${message}`).join("\n") : `${file}: ready.`);
+      continue;
+    }
     const { root, path } = locate(file, process.cwd());
-    const { notes, assets } = await (await DocStore.open(root)).read(path);
+    const { notes: found, assets, markdown } = await (await DocStore.open(root)).read(path);
+    const notes = [...found, ...(await diagramNotes(markdown, root))];
     warnings += notes.filter((note) => note.level === "warning").length;
     results.push({ file, notes, pictures: assets.length });
     if (isJson) continue;
@@ -134,6 +146,9 @@ async function main(): Promise<void> {
       overwrite: { type: "string" },
       mine: { type: "boolean", default: false },
       apply: { type: "string" },
+      out: { type: "string" },
+      example: { type: "boolean", default: false },
+      icons: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -161,6 +176,10 @@ async function main(): Promise<void> {
     case "check":
       needFile();
       return check(rest, values.json);
+    case "draw":
+      if (values.example) return printExamples(rest[0]);
+      if (values.icons) return printIcons(values.json);
+      return draw(needFile(), values.out, values.json);
     case "list":
       return list(rest[0] ?? ".", values.json);
     case "import":
