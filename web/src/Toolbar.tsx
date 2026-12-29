@@ -5,9 +5,11 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CloudOff,
   Copy,
   Ellipsis,
   FilePenLine,
+  Files,
   FileText,
   Link2,
   PanelLeft,
@@ -80,9 +82,21 @@ function Menu({
   );
 }
 
+/** Without `run` it only says why the doc can't go. */
+export interface Send {
+  label: string;
+  /** For narrow windows. */
+  short?: string;
+  run?: () => void;
+  isQuiet?: boolean;
+}
+
 interface Props {
   page?: { url: string; isCurrent: boolean } | null;
-  publish: () => void;
+  /** The one way this doc can go to Confluence. */
+  send?: Send;
+  /** Only for a doc in the Confluence view. */
+  copyHere?: () => void;
   path: string;
   show?: () => void;
   count: number;
@@ -142,14 +156,39 @@ export function Toolbar(p: Props) {
             <span>{p.editing ? "Read" : "Edit"}</span>
           </button>
           <CopyButton {...p} />
-          <button className="primary send" onClick={p.publish}>
-            {p.page ? "Update page" : "Publish"}
-          </button>
+          {p.send?.run && (
+            <button
+              className={(p.send.isQuiet ? "secondary" : "primary") + " send"}
+              aria-label={p.send.short && p.send.label}
+              onClick={p.send.run}
+            >
+              {p.send.short ? (
+                <>
+                  <span className="long">{p.send.label}</span>
+                  <span className="short">{p.send.short}</span>
+                </>
+              ) : (
+                p.send.label
+              )}
+            </button>
+          )}
+          {p.send && !p.send.run && (
+            <span className="not-synced" title="Turn syncing on to update this page.">
+              <CloudOff />
+              {p.send.label}
+            </span>
+          )}
           <Menu label="Document menu" icon={<Ellipsis />}>
             <button disabled={p.dirty} onClick={() => p.operation("rename")}>
               <FilePenLine />
               Rename or move
             </button>
+            {p.copyHere && (
+              <button disabled={p.dirty} onClick={p.copyHere}>
+                <Files />
+                Copy to My docs
+              </button>
+            )}
             <button onClick={p.file}>
               <Link2 />
               Copy file path

@@ -60,6 +60,7 @@ export function useOutput(
     page,
     kit,
     toast,
+    notify,
     busy: clipboard.busy,
     copyPrimary: () => (dirty ? notify("Finish saving before copying.") : copy("confluence")),
     file: () => copyPlain(root.replace(/[\\/]$/, "") + "/" + path, "File path copied"),

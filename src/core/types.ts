@@ -77,6 +77,6 @@ export interface SearchResult {
 }
 
 export interface DocEvent {
-  type: "added" | "changed" | "removed";
+  type: "added" | "changed" | "removed" | "mirror";
   path: string;
 }

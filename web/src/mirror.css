@@ -1,0 +1,254 @@
+.views {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0 4px 16px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--selected);
+}
+.views button {
+  flex: 1;
+  min-width: 0;
+  min-height: max(28px, var(--target));
+  padding: 0 8px;
+  color: var(--muted);
+}
+.views button:hover {
+  color: var(--ink);
+  background: none;
+}
+.views button[aria-selected="true"] {
+  background: var(--page);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.views button:focus-visible {
+  box-shadow: var(--focus);
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.view nav > p {
+  margin: 0;
+  padding: 8px;
+}
+.space {
+  flex: none;
+  /* A long list of conflicts leaves room for the pages. */
+  max-height: 55%;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+.library .space .folder-title a {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  padding: 0 8px;
+  margin-left: -8px;
+}
+.folder-title a .lucide {
+  width: 12px;
+  color: var(--muted);
+}
+.sync {
+  padding: 0 0 0 12px;
+}
+.library .sync-status {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 16px;
+  white-space: normal;
+}
+.library .sync-status span {
+  white-space: normal;
+}
+.space[data-off] .sync-status {
+  color: var(--ink);
+  font-weight: 500;
+}
+/* Out of step with Confluence, so the pages step back. */
+.space[data-off] ~ nav a:not([aria-current]) > .lucide {
+  opacity: .5;
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+}
+.switch:enabled:is(:hover, :active) {
+  background: none;
+}
+.switch::before,
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  border-radius: 10px;
+}
+.switch::before {
+  inset-inline: 0;
+  height: 18px;
+  background: var(--gray-600);
+}
+.switch::after {
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: var(--page);
+  transition: left .15s;
+}
+.switch[aria-checked="true"]::before {
+  background: var(--ink);
+}
+.switch[aria-checked="true"]::after {
+  left: 16px;
+}
+[aria-disabled="true"] {
+  cursor: default;
+}
+[aria-disabled="true"] > .lucide {
+  opacity: .5;
+}
+.space [role="alert"] {
+  margin: 4px 4px 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.space [role="alert"] button {
+  display: flex;
+  margin: 4px 0 -6px -12px;
+  text-decoration: underline;
+}
+.pending {
+  min-height: var(--small);
+  padding: 0 4px 0 12px;
+  color: var(--ink);
+}
+.pending > :first-child {
+  margin-left: 0;
+}
+.conflicts {
+  margin: 8px 4px 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--page);
+}
+.conflicts h3 {
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: normal;
+  color: var(--ink);
+}
+.conflicts ul {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.library .conflicts a {
+  justify-content: start;
+  width: 100%;
+  padding: 0;
+  color: var(--link);
+}
+.library .conflicts small {
+  display: block;
+  margin-bottom: 8px;
+  white-space: normal;
+}
+.conflicts li button {
+  width: 100%;
+}
+.setup {
+  max-height: none;
+  padding: 0 12px 16px;
+}
+.setup h3 {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: -0.28px;
+  color: var(--ink);
+}
+.setup p {
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.setup .primary {
+  width: 100%;
+  margin-top: 8px;
+}
+.empty-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--small);
+  margin: 0;
+  padding: 0 8px;
+}
+.empty-folder small {
+  margin-left: auto;
+}
+.mark {
+  display: inline-flex;
+  margin-left: auto;
+}
+.mark .lucide {
+  width: 14px;
+}
+.mark[data-mark="conflict"] {
+  color: var(--amber-900);
+}
+.not-synced {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--small);
+  padding: 0 10px;
+  border: 1px dashed var(--rule-active);
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.publish.connect {
+  padding: 0;
+}
+/* The open list may reach past the edge of a small dialog. */
+dialog:has(.picker [role="listbox"]) {
+  overflow: visible;
+}
+.send .short {
+  display: none;
+}
+@container workspace (width < 640px) {
+  .send .long {
+    display: none;
+  }
+  .send .short {
+    display: inline;
+  }
+}
+/* Too little height for two scrolling parts, so they scroll as one. */
+@media (max-width: 759px), (max-height: 640px) {
+  .view {
+    overflow: auto;
+  }
+  .space {
+    max-height: none;
+  }
+  .library .view nav {
+    flex: none;
+    overflow: visible;
+  }
+}

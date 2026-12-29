@@ -67,7 +67,7 @@ const documentCheck = shape<Doc>({
   headings: array(shape<Heading>({ level: number, text: string, slug: string })),
 });
 const eventCheck = shape<DocEvent>({
-  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed",
+  type: (v): v is DocEvent["type"] => v === "added" || v === "changed" || v === "removed" || v === "mirror",
   path: string,
 });
 

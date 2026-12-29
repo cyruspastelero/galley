@@ -52,7 +52,7 @@ interface PanelProps {
   close: () => void;
 }
 
-function ConnectForm({ connect }: { connect: (request: Promise<Connection>) => void }) {
+export function ConnectForm({ connect }: { connect: (request: Promise<Connection>) => void }) {
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -129,7 +129,7 @@ function Success({ result }: { result: Publication }) {
   );
 }
 
-function useAccount() {
+export function useAccount() {
   const [account, setAccount] = useState<Connection>();
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");

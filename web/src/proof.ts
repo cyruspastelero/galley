@@ -190,6 +190,18 @@ export class Proof {
 }
 
 const sessions = new Map<string, Proof>();
+/** Before docs move or are replaced. Typed text belongs to a path, so it must be in the file by then. */
+export async function saveEverything() {
+  for (const session of sessions.values()) {
+    const { draft, saving } = session.snapshot();
+    if (!draft && !saving) continue;
+    try {
+      await session.savedDocument();
+    } catch {
+      throw new Error("Some of your edits are not saved yet. Open that doc, save it, then try again.");
+    }
+  }
+}
 function keyFor(root: string, path: string) {
   return JSON.stringify(["galley", root, path]);
 }

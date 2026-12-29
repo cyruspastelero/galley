@@ -1,0 +1,62 @@
+import type { Action } from "./Dialogs";
+import type { Desk } from "./main";
+import { viewNames, type View } from "./mirror";
+import type { Send } from "./Toolbar";
+
+const other = (view: View): View => (view === "confluence" ? "mine" : "confluence");
+
+/** What the button in the toolbar does for the open doc. */
+export function sendFor({ views, page, publish, push, show }: Desk): Send {
+  const { mirror, place } = views;
+  const update = { label: "Update page", run: publish };
+  if (!mirror) return page.info?.page ? update : { label: "Publish", run: publish };
+  if (place === "mine") return { label: "Add to Confluence", short: "Add", run: () => show("add"), isQuiet: true };
+  if (!mirror.isSynced) return { label: "Not synced" };
+  // A page that isn't in Confluence yet goes up with the plan, which knows its place in the tree.
+  return page.info?.page ? update : { label: "Review changes", run: push };
+}
+
+export function mirrorActions(desk: Desk): Action[] {
+  const { views, session, push, reveal } = desk;
+  const { mirror, place, view } = views;
+  const go = {
+    label: "Show " + viewNames[other(view)],
+    run: () => {
+      views.showView(other(view));
+      reveal();
+    },
+  };
+  const start = () => {
+    views.showView("confluence");
+    reveal();
+    views.start();
+  };
+  const send = sendFor(desk);
+  const sending: Action[] = [];
+  if (session.doc && send.run) sending.push({ label: mirror ? send.label : "Publish to Confluence", run: send.run });
+  if (!mirror)
+    return [
+      { label: "Push all changes to Confluence", run: push },
+      ...sending,
+      go,
+      { label: "Copy my personal space here", run: start },
+    ];
+  const actions = [...sending, go];
+  if (session.doc && place === "confluence" && !desk.dirty) actions.push({ label: "Copy to My docs", run: views.copy });
+  if (!mirror.isSynced) return [...actions, { label: "Turn syncing on", run: views.toggle }];
+  actions.push({ label: "Sync now", run: views.sync });
+  if (view === "confluence" && send.run !== push) actions.push({ label: "Review changes for Confluence", run: push });
+  return [...actions, { label: "Turn syncing off", run: views.toggle }];
+}
+
+/** True when the key did something. */
+export function mirrorKeys({ views, push, reveal }: Desk, key: string) {
+  const { mirror, view } = views;
+  if (key === "v") {
+    views.showView(other(view));
+    reveal();
+  } else if (key === "s" && mirror?.isSynced) views.sync();
+  else if (key === "r" && mirror?.isSynced && view === "confluence") push();
+  else return false;
+  return true;
+}

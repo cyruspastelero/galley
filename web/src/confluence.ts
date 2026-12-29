@@ -50,7 +50,7 @@ const connected = shape({ connected: boolean, site: string, personName: string }
 const connection: Check<Connection> = (value): value is Connection =>
   shape({ connected: boolean })(value) && (!value.connected || connected(value));
 
-function nullable<T>(check: Check<T>): Check<T | null> {
+export function nullable<T>(check: Check<T>): Check<T | null> {
   return (value): value is T | null => value === null || check(value);
 }
 
@@ -65,7 +65,7 @@ const pageInfo = shape<PageInfo>({
   suggestedParent: nullable(shape({ path: string, pageId: string, spaceId: string })),
 });
 
-function oneOf<T extends string>(...values: T[]): Check<T> {
+export function oneOf<T extends string>(...values: T[]): Check<T> {
   return (value): value is T => values.some((item) => item === value);
 }
 const noUrl = (value: unknown): value is string => value === "";

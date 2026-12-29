@@ -1,0 +1,168 @@
+import { useEffect, useState } from "react";
+import { CloudDownload, ExternalLink, Plus, RefreshCw } from "lucide-react";
+import { ago, viewNames, type Mirror, type View } from "./mirror";
+import { link } from "./model";
+import type { Views } from "./useViews";
+
+const order: View[] = ["confluence", "mine"];
+
+export function ViewTabs({ view, show }: { view: View; show: (view: View) => void }) {
+  function move(event: React.KeyboardEvent<HTMLDivElement>) {
+    const next =
+      event.key === "Home" ? order[0] : event.key === "End" ? order.at(-1) : /^Arrow(Left|Right)$/.test(event.key) && order.find((item) => item !== view);
+    if (!next) return;
+    event.preventDefault();
+    show(next);
+    event.currentTarget.querySelector<HTMLElement>("#view-" + next)?.focus();
+  }
+  return (
+    <div className="views" role="tablist" aria-label="Library view" onKeyDown={move}>
+      {order.map((item) => (
+        <button
+          key={item}
+          id={"view-" + item}
+          role="tab"
+          aria-selected={item === view}
+          aria-controls="library-view"
+          tabIndex={item === view ? 0 : -1}
+          onClick={() => show(item)}
+        >
+          {viewNames[item]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function useNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 20_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+function Status({ mirror, running }: { mirror: Mirror; running: boolean }) {
+  const now = useNow();
+  let text = "Not synced yet";
+  if (running) text = "Syncing…";
+  else if (!mirror.isSynced) text = "Not synced: nothing comes in or goes out";
+  else if (mirror.lastSyncedAt) text = "Synced";
+  return (
+    <span className="sync-status" role="status">
+      {text}
+      {/* The minutes tick by, and a screen reader should not read each one out. */}
+      {text === "Synced" && <span aria-live="off"> {ago(mirror.lastSyncedAt!, now)}</span>}
+    </span>
+  );
+}
+
+function Failure({ views, mirror }: { views: Views; mirror?: Mirror }) {
+  const { failure, running } = views;
+  const text = failure?.text ?? (mirror?.isSynced ? mirror.error : null);
+  if (!text || running) return null;
+  return (
+    <div role="alert">
+      {text}
+      {failure?.needsConnection ? (
+        <button onClick={() => views.connectThen(views.sync)}>Connect</button>
+      ) : (
+        mirror?.isSynced && <button onClick={views.sync}>Try again</button>
+      )}
+    </div>
+  );
+}
+
+function Conflicts({ views, mirror }: { views: Views; mirror: Mirror }) {
+  if (!mirror.conflicts.length) return null;
+  return (
+    <section className="conflicts" aria-label="Conflicts">
+      <h3>{mirror.conflicts.length === 1 ? "1 conflict" : mirror.conflicts.length + " conflicts"}</h3>
+      {mirror.isSynced && <small>To keep yours, open the doc and choose Update page.</small>}
+      <ul>
+        {mirror.conflicts.map((conflict) => (
+          <li key={conflict.path}>
+            <a href={link(conflict.path)} onClick={() => views.select(conflict.path)}>
+              {conflict.title}
+            </a>
+            <small>{conflict.reason}</small>
+            {mirror.isSynced && (
+              <button
+                className="secondary"
+                aria-label={"Use Confluence’s version of " + conflict.title}
+                onClick={() => views.askResolve(conflict)}
+              >
+                Use Confluence’s version
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function SpaceHeader({ views, review, create }: { views: Views; review: () => void; create: () => void }) {
+  const mirror = views.mirror!;
+  const count = mirror.changes.length;
+  return (
+    <div className="space" data-off={!mirror.isSynced || undefined}>
+      <div className="row folder-title">
+        <a href={mirror.spaceUrl} target="_blank" rel="noreferrer" title={"Open the space on " + mirror.site}>
+          <strong translate="no">{mirror.spaceName}</strong>
+          <ExternalLink />
+        </a>
+        <button aria-label="New document" title="New document" onClick={create}>
+          <Plus />
+        </button>
+      </div>
+      <div className="row sync">
+        <button
+          className="switch"
+          role="switch"
+          aria-checked={mirror.isSynced}
+          aria-label="Synced"
+          title={mirror.isSynced ? "Turn syncing off" : "Turn syncing on"}
+          aria-disabled={views.busy}
+          onClick={views.toggle}
+        />
+        <Status mirror={mirror} running={views.running} />
+        {mirror.isSynced && (
+          <button aria-label="Sync now" title="Sync now" aria-disabled={views.running} onClick={views.sync}>
+            <RefreshCw />
+          </button>
+        )}
+      </div>
+      <Failure views={views} mirror={mirror} />
+      {count > 0 && (
+        <div className="row pending">
+          <span>{count === 1 ? "1 change" : count + " changes"} made here</span>
+          {mirror.isSynced && (
+            <button className="secondary" onClick={review}>
+              Review
+            </button>
+          )}
+        </div>
+      )}
+      <Conflicts views={views} mirror={mirror} />
+    </div>
+  );
+}
+
+/** Asks nothing of Confluence until the button is pressed. */
+export function SpaceSetup({ views }: { views: Views }) {
+  return (
+    <div className="space setup">
+      <h3>Your personal space, copied here</h3>
+      <p>The same pages in the same order. New edits in Confluence come in by themselves. Yours go up only after you approve them.</p>
+      <p>Docs here that are already pages in that space move to this view. All others stay in My docs, on this computer.</p>
+      <Failure views={views} />
+      <button className="primary" disabled={views.busy} onClick={views.start}>
+        <CloudDownload />
+        Copy my personal space
+      </button>
+      <p role="status">{views.starting && "Copying your pages…"}</p>
+    </div>
+  );
+}

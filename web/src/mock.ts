@@ -1,5 +1,6 @@
 // Loaded by Vite's dev server only. Changes live in memory until Vite restarts.
-import { mockConfluence } from "./mockConfluence";
+import { isConnected, mockConfluence } from "./mockConfluence";
+import { mockMirror, setScene, type Desk, type Scene } from "./mockMirror";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core/templates";
@@ -81,6 +82,17 @@ for (const [path, title] of [
 ] as const)
   write(path, "# " + title + "\n\n## Next steps\n\n- [ ] Confirm the owner.\n- [ ] Schedule a review.");
 
+const desk: Desk = {
+  files,
+  write,
+  remove(path) {
+    files.delete(path);
+    notify("removed", path);
+  },
+  changed: () => notify("mirror", ""),
+};
+export const scene = (name: Scene) => setScene(name, desk);
+
 async function payload(request: IncomingMessage): Promise<Record<string, unknown>> {
   let body = "";
   for await (const chunk of request) body += chunk;
@@ -143,6 +155,16 @@ function read(action: string, params: URLSearchParams) {
   return doc;
 }
 
+async function answer(request: IncomingMessage, response: ServerResponse, url: URL, action: string) {
+  if (action === "scene") {
+    scene(url.searchParams.get("name") as Scene);
+    return {};
+  }
+  if (action.startsWith("mirror")) return mockMirror(action, await payload(request), isConnected(), desk, response);
+  if (action.startsWith("confluence")) return mockConfluence(url, action, await payload(request), desk, response);
+  return request.method === "GET" ? read(action, url.searchParams) : mutation(request, response, action);
+}
+
 export async function serve(request: IncomingMessage, response: ServerResponse) {
   const url = new URL(request.url ?? "/", "http://localhost");
   const action = url.pathname.slice(1);
@@ -153,11 +175,7 @@ export async function serve(request: IncomingMessage, response: ServerResponse) 
     response.on("close", () => listeners.delete(response));
     return;
   }
-  const data = action.startsWith("confluence")
-    ? mockConfluence(url, action, await payload(request), files, response)
-    : request.method === "GET"
-      ? read(action, url.searchParams)
-      : await mutation(request, response, action);
+  const data = await answer(request, response, url, action);
   if (!data) response.statusCode = 404;
   response.setHeader("Content-Type", "application/json");
   response.end(JSON.stringify(data ?? { error: "File not found. Choose another document." }));

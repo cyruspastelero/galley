@@ -1,7 +1,9 @@
 import type { ServerResponse } from "node:http";
 import type { Doc } from "../../src/core/types";
+import { hasMirror, isMirrored, mirrorPage, mirrorPlan, mirrorPush, type Desk } from "./mockMirror";
 
 let connected = false;
+export const isConnected = () => connected;
 const site = "example.atlassian.net";
 const personName = "Alex Morgan";
 const spaces = [
@@ -61,9 +63,11 @@ export function mockConfluence(
   url: URL,
   action: string,
   data: Record<string, unknown>,
-  files: Map<string, Doc>,
+  desk: Desk,
   response: ServerResponse,
 ) {
+  const { files } = desk;
+  const path = String(data.path ?? url.searchParams.get("path") ?? "");
   switch (action) {
     case "confluence/connect":
       if (typeof data.token !== "string" || data.token.length < 8) {
@@ -84,12 +88,13 @@ export function mockConfluence(
       return { pages };
     }
     case "confluence/page":
-      return pageInfo(url.searchParams.get("path") ?? "", files);
+      return isMirrored(path) ? mirrorPage(path, files) : pageInfo(path, files);
     case "confluence/import":
       if (!connected) break;
       return { pages: [{ path: "overview.md", title: "Overview", result: "created", reason: "", lost: ["mentions"] }] };
     case "confluence/push": {
       if (!connected) break;
+      if (hasMirror()) return data.approval ? mirrorPush(data.approval, desk, response) : mirrorPlan(files);
       const step = { path: "old.md", title: "Old plan", url: urlFor("300"), detail: "", notes: [] };
       const plan = [
         { ...step, action: "move", path: "a.md", title: "Moved plan", detail: "Archive" },
@@ -100,6 +105,10 @@ export function mockConfluence(
       return { done: data.approval === "plan-1" ? plan.slice(0, 2) : [], failed: null };
     }
     case "confluence/publish":
+      if (hasMirror() && !isMirrored(path)) {
+        response.statusCode = 409;
+        return { code: "local-only", error: "This doc is in My docs. Add it to Confluence first." };
+      }
       return publish(data, files, response);
   }
   if (action === "confluence/import" || action === "confluence/push") {

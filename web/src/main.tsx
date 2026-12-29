@@ -1,21 +1,27 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CloudDownload, Copy, Plus } from "lucide-react";
 import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } from "./Dialogs";
 import { rememberKey } from "./access";
+import type { State } from "./api";
 import { Library } from "./Library";
+import { placeOf } from "./mirror";
+import { MirrorModals, ParentField } from "./MirrorDialogs";
+import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
 import { useOutput } from "./output";
 import { Reader } from "./Reader";
 import { ImportDialog, PushDialog } from "./Sync";
 import { Toolbar } from "./Toolbar";
-import { link } from "./model";
+import { folderOf, link } from "./model";
 import { useProof } from "./proof";
+import { useViews, type MirrorModal } from "./useViews";
 import { useMedia, useTheme, useWorkspace } from "./workspace";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./tokens.css";
 import "./style.css";
 import "./library.css";
+import "./mirror.css";
 import "./overlays.css";
 import "./workspace.css";
 import "./document.css";
@@ -23,7 +29,7 @@ import "./markup.css";
 import "./publish.css";
 const Editor = lazy(() => import("./Editor"));
 
-type Modal = Operation | "import" | "push" | "commands" | "help" | "drawer";
+type Modal = Operation | MirrorModal | "import" | "push" | "commands" | "help" | "drawer";
 
 type Session = ReturnType<typeof useProof>;
 
@@ -60,8 +66,24 @@ function useDesk() {
   const [hidden, hide] = useState(false);
   const mobile = useMedia("(max-width:759px)");
   const theme = useTheme();
+  const next = useRef<Modal>(undefined);
+  const visible = !mobile && !hidden;
+  const reveal = () => (mobile ? show("drawer") : hide(false));
+  const views = useViews(workspace, {
+    notify: output.notify,
+    show,
+    reveal,
+    isLibraryOpen: visible || modal === "drawer",
+    review: () => {
+      next.current = "push";
+    },
+  });
 
-  useEffect(() => show(undefined), [session.proof]);
+  // Another doc closes what was open, except the plan that adding a doc leads to.
+  useEffect(() => {
+    show(next.current);
+    next.current = undefined;
+  }, [session.proof]);
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme.dark ? "dark" : "light";
@@ -72,14 +94,16 @@ function useDesk() {
   return {
     ...review,
     ...output,
+    views,
     workspace,
     session,
     modal,
     show,
     theme,
     mobile,
-    visible: !mobile && !hidden,
+    visible,
     toggleLibrary: () => (mobile ? show("drawer") : hide(!hidden)),
+    reveal,
     close: () => show(undefined),
     create: () => show("new"),
     bring: () => show("import"),
@@ -89,7 +113,7 @@ function useDesk() {
   };
 }
 
-type Desk = ReturnType<typeof useDesk>;
+export type Desk = ReturnType<typeof useDesk>;
 
 function paletteActions(desk: Desk) {
   const {
@@ -108,13 +132,12 @@ function paletteActions(desk: Desk) {
   const actions: Action[] = [
     { label: "New document", run: create },
     { label: "Import from Confluence", run: desk.bring },
-    { label: "Push all changes to Confluence", run: desk.push },
+    ...mirrorActions(desk),
     { label: "Keyboard shortcuts", run: help },
     { label: theme.dark ? "Use light mode" : "Use dark mode", run: theme.toggle },
   ];
   if (doc)
     actions.push(
-      { label: "Publish to Confluence", run: desk.publish },
       { label: cursor ? "Read" : "Edit", run: toggleEdit },
       { label: "Copy for Confluence", run: copyPrimary },
       { label: "Copy file path", run: file },
@@ -153,6 +176,7 @@ function useKeys(desk: Desk) {
       else if (command && doc && event.shiftKey && key === "c") copyPrimary();
       else if (command || typing) return;
       else if (key === "?") help();
+      else if (mirrorKeys(desk, key)) return event.preventDefault();
       else if (key === "n" || key === "p") move(key === "n" ? 1 : -1);
       else return;
       event.preventDefault();
@@ -261,7 +285,8 @@ function Header({ desk }: { desk: Desk }) {
   const status = saveStatus(desk.session, !!cursor);
   return (
     <Toolbar
-      publish={desk.publish}
+      send={sendFor(desk)}
+      copyHere={desk.views.place === "confluence" ? desk.views.copy : undefined}
       page={desk.page.info?.page}
       path={doc ? path : ""}
       show={visible ? undefined : toggleLibrary}
@@ -283,27 +308,47 @@ function Header({ desk }: { desk: Desk }) {
 }
 
 function SyncDialog({ desk, modal }: { desk: Desk; modal: "import" | "push" }) {
-  const Panel = modal === "import" ? ImportDialog : PushDialog;
+  const { views, workspace } = desk;
+  const close = () => {
+    desk.close();
+    desk.page.reload();
+    void workspace.refresh();
+  };
+  const connect = () => views.connectThen(() => desk.show(modal));
+  if (modal === "import") return <ImportDialog close={close} connect={connect} hasMirror={!!views.mirror} />;
+  return <PushDialog close={close} connect={connect} />;
+}
+
+function NewDialog({ desk, state, complete }: { desk: Desk; state: State; complete: (path: string) => void }) {
+  const { views, workspace, close } = desk;
+  const { path, docs } = workspace;
+  const { mirror, view, place } = views;
+  const here = place === view ? path : "";
+  const inSpace = mirror && view === "confluence";
   return (
-    <Panel
-      close={() => {
-        desk.close();
-        desk.page.reload();
-      }}
-      connect={() => {
-        desk.close();
-        desk.publish();
-      }}
+    <FileDialog
+      mode="new"
+      state={state}
+      path={path}
+      folder={folderOf(here)}
+      place={inSpace ? <ParentField mirror={mirror} docs={docs} path={here} /> : undefined}
+      close={close}
+      complete={complete}
     />
   );
 }
 
 function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
   const { workspace, modal, close } = desk;
-  const { docs, path, state } = workspace;
+  const { docs, path, state, mirror } = workspace;
+  const complete = (target: string) => {
+    close();
+    workspace.complete(target);
+  };
   return (
     <>
       {" "}
+      <MirrorModals modal={modal} views={desk.views} path={path} close={close} />
       {modal === "drawer" && (
         <Dialog title="Library" kind="drawer" close={close}>
           {library}
@@ -313,25 +358,19 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
       {modal === "commands" && (
         <Palette
           docs={docs}
+          place={(target) => placeOf(target, mirror)}
           actions={paletteActions(desk)}
           close={close}
           open={(target) => {
+            desk.views.select(target);
             location.hash = link(target);
           }}
         />
       )}
       {(modal === "import" || modal === "push") && <SyncDialog desk={desk} modal={modal} />}
-      {state && (modal === "new" || modal === "rename" || modal === "trash") && (
-        <FileDialog
-          mode={modal}
-          state={state}
-          path={path}
-          close={close}
-          complete={(target) => {
-            close();
-            workspace.complete(target);
-          }}
-        />
+      {state && modal === "new" && <NewDialog desk={desk} state={state} complete={complete} />}
+      {state && (modal === "rename" || modal === "trash") && (
+        <FileDialog mode={modal} state={state} path={path} close={close} complete={complete} />
       )}
     </>
   );
@@ -341,13 +380,16 @@ function App() {
   const desk = useDesk();
   useKeys(desk);
   const { workspace, visible, close, mobile, toggleLibrary, theme, create, help, toast } = desk;
-  const { state, docs, path } = workspace;
+  const { state, path } = workspace;
   const library = (
     <Library
       state={state}
-      docs={docs}
+      views={desk.views}
       path={path}
-      select={close}
+      select={(target) => {
+        desk.views.select(target);
+        close();
+      }}
       hide={mobile ? close : toggleLibrary}
       theme={theme.toggle}
       dark={theme.dark}
