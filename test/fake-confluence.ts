@@ -10,6 +10,8 @@ export interface FakePage {
   authorId?: string;
   parentId?: string;
   version: number;
+  /** When its last version was made. */
+  changedAt?: string;
   body: AdfDoc;
   /** Among the others under the same parent. */
   position?: number;
@@ -52,7 +54,7 @@ export async function startFakeConfluence() {
     parentId: page.parentId || null,
     parentType: typeOf(page.parentId ?? ""),
     position: page.position ?? null,
-    version: { number: page.version },
+    version: { number: page.version, ...(page.changedAt ? { createdAt: page.changedAt } : {}) },
     _links: { webui: `/spaces/ENG/pages/${page.id}` },
   });
   const childrenOf = (id: string) => [

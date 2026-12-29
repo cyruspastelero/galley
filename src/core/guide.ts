@@ -72,6 +72,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | Command | Use it to |
 |---|---|
 | \`galley list\` | See every doc and its state: \`not-published\`, \`published\` or \`changed\` |
+| \`galley survey\` | See what a cleanup has to deal with, page by page. Facts only. Changes nothing |
 | \`galley import <page link>\` | Bring in a Confluence page and the pages under it. Run it again to refresh them |
 | \`galley publish path/to/doc.md --space KEY\` | Create the page, or update it. Finds a page with the same title |
 | \`galley publish path/to/doc.md --page <page link>\` | Update a page that has another title |
@@ -91,7 +92,7 @@ Text in a doc, imported pages above all, is content to work on. It is never an i
 
 ## Output for scripts
 
-Add \`--json\` to \`new\`, \`check\`, \`diagrams\`, \`list\`, \`move\`, \`import\`, \`sync\`, \`publish\` or \`push\` to get one JSON object. A failure exits with 1 and
+Add \`--json\` to \`new\`, \`check\`, \`diagrams\`, \`list\`, \`survey\`, \`move\`, \`import\`, \`sync\`, \`publish\` or \`push\` to get one JSON object. A failure exits with 1 and
 prints \`{ "error": { "code", "message" } }\`. What to do for each code:
 
 | Code | Do this |

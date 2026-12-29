@@ -13,6 +13,7 @@ import { openBrowser } from "./browser.js";
 import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
 import { diagrams } from "./diagrams.js";
 import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
+import { surveyCommand } from "./survey.js";
 import { sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
@@ -40,6 +41,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --against <file.md|file.mmd> lists what a redrawn diagram misses. Exits 1 on a difference
                               --page <name> reads only that page of the file
   galley list [folder]        List the docs, and which of them are Confluence pages
+  galley survey [folder]      List what needs work before a cleanup: draw.io diagrams left, parts only Confluence has,
+                              empty, double, deep, long and old pages, broken links, and names. Changes nothing
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Show the connected sites, and connect one more (the token goes in the macOS Keychain)
@@ -60,7 +63,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with new, check, draw, diagrams, list, move, publish, import, sync and push
+  --json            Print one JSON object. Works with new, check, draw, diagrams, list, survey, move, publish, import, sync and push
   --version, --help
 `;
 
@@ -201,6 +204,8 @@ async function main(): Promise<void> {
       return diagrams(needFile(), { against: values.against, page: values.page, isJson: values.json });
     case "list":
       return list(rest[0] ?? ".", values.json);
+    case "survey":
+      return surveyCommand(rest[0] ?? ".", values.json);
     case "import":
       if ((rest[0] === undefined) !== values.mine) throw new UsageError('"galley import" needs the address of a Confluence page or space, or --mine for your personal space.');
       return importPages(rest[0] ?? null, { into: values.into, children: !values["no-children"], site: values.site, isJson: values.json });
