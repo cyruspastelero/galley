@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Redo2, Undo2 } from "lucide-react";
+import { holdPage, onceFree } from "../address";
 import { Dialog } from "../Dialogs";
 import { diagramSvg } from "../images";
 import { message } from "../model";
@@ -16,7 +17,7 @@ import SourceText from "./SourceText";
 import { Starters } from "./Starters";
 import { problemIn, useDrawing } from "./useDrawing";
 import { useHistory } from "./useHistory";
-import { FileChange } from "./FileChange";
+import { CopyText, FileChange } from "./FileChange";
 import "./diagram.css";
 
 interface DiagramEditorProps {
@@ -37,8 +38,11 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
   const [from, setFrom] = useState<string | null>(null);
   const [tab, setTab] = useState<"click" | "text">("click");
   const [refusal, setRefusal] = useState("");
+  const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const [isLeaving, setLeaving] = useState(false);
+  /** Where the reader wanted to go when the question came up. */
+  const destination = useRef<() => void>(undefined);
   const area = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const focusWords = useRef(false);
@@ -57,7 +61,14 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
     if (!isChanged) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    const release = holdPage((next) => {
+      destination.current = next;
+      setLeaving(true);
+    });
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      release();
+    };
   }, [isChanged]);
   // Nothing to lose here yet, so the editor follows the file.
   useEffect(() => {
@@ -109,7 +120,15 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
     if (from !== null) setFrom(null);
     else if (isChanged && !isLeaving) setLeaving(true);
     else if (!isChanged) close();
-    else setLeaving(false);
+    else stay();
+  }
+  function stay() {
+    destination.current = undefined;
+    setLeaving(false);
+  }
+  function discard() {
+    if (destination.current) onceFree(destination.current);
+    close();
   }
 
   function key(event: KeyboardEvent) {
@@ -133,13 +152,15 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
     if (!isChanged) return close();
     setBusy(true);
     setRefusal("");
+    setFailure("");
     try {
       const problem = await diagramSvg(text, path).then(() => null, (error: unknown) => problemIn(text, error));
       if (problem) return setRefusal(`Not saved. Line ${problem.line}: ${problem.message}`);
-      const { state } = await saveDiagram(proof, target, text);
-      if (state === "saved" || state === "pending") close();
+      const saved = await saveDiagram(proof, target, text);
+      if (saved.state === "saved" || saved.state === "pending") close();
+      if (saved.state === "failed") setFailure(saved.reason);
     } catch (error) {
-      setRefusal(message(error));
+      setFailure(message(error));
     } finally {
       setBusy(false);
     }
@@ -212,6 +233,11 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
             )}
           </div>
         </div>
+        {failure && (
+          <div role="alert">
+            Not saved. {failure} Try Done again, or copy your diagram’s text. <CopyText text={text} />
+          </div>
+        )}
         {refusal && (
           <div role="alert">
             {refusal}{" "}
@@ -222,8 +248,8 @@ export default function DiagramEditor({ proof, path, opened, close }: DiagramEdi
           {isLeaving ? (
             <>
               <span role="alert">Discard your changes to this diagram?</span>
-              <button autoFocus onClick={() => setLeaving(false)}>Keep editing</button>
-              <button className="danger" onClick={close}>
+              <button autoFocus onClick={stay}>Keep editing</button>
+              <button className="danger" onClick={discard}>
                 Discard
               </button>
             </>

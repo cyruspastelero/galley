@@ -131,6 +131,13 @@ export class Proof {
     this.patch({ failure: undefined });
     this.schedule();
   };
+  /** Puts another draft in place of this one, or none. */
+  replaceDraft = (draft?: Draft) => {
+    clearTimeout(this.timer);
+    this.persist(draft);
+    this.patch({ conflict: undefined, failure: undefined });
+    if (draft) this.schedule();
+  };
   private schedule() {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(this.save, 600);
@@ -202,6 +209,19 @@ export async function saveEverything() {
     }
   }
 }
+/** A draft belongs to a path, so it has to follow a doc that moved. */
+export function draftGoesAlong(from: Proof, to: Proof) {
+  const { draft } = from.snapshot();
+  if (!draft || to.snapshot().draft) return;
+  to.replaceDraft(draft);
+  from.replaceDraft();
+}
+export function sessionFor(root: string, path: string) {
+  const key = keyFor(root, path);
+  const session = sessions.get(key) ?? new Proof(path, key);
+  sessions.set(key, session);
+  return session;
+}
 function keyFor(root: string, path: string) {
   return JSON.stringify(["galley", root, path]);
 }
@@ -213,12 +233,7 @@ export function unread(root: string, path: string, modified: string) {
   }
 }
 export function useProof(root: string, path: string, revision: number) {
-  const proof = useMemo(() => {
-    const key = keyFor(root, path);
-    const session = sessions.get(key) ?? new Proof(path, key);
-    sessions.set(key, session);
-    return session;
-  }, [root, path]);
+  const proof = useMemo(() => sessionFor(root, path), [root, path]);
   const snapshot = useSyncExternalStore(proof.subscribe, proof.snapshot);
   useEffect(() => {
     if (root && path) void proof.refresh();

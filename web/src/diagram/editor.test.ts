@@ -1,52 +1,14 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://localhost/?mock"}
-import { afterEach, expect, vi } from "vitest";
+import { afterEach, expect } from "vitest";
 import { api } from "../api";
-import { Events, button, path, test, waitFor } from "../testDesk";
+import { button, path, test, waitFor } from "../testDesk";
 import { Proof } from "../proof";
 import { targetIn } from "./fence";
 import { saveDiagram } from "./save";
+import { FLOW, click, dialog, docOf, editButtons, hit, isClosed, onDisk, open, press, rename, write } from "./testEditor";
 import { step } from "./useHistory";
 
-const FLOW = "flowchart LR\n  A[Start] --> B[Finish]\n  %% keep me";
-const docOf = (...codes: string[]) => ["# Webhook delivery", ...codes.map((code) => "```mermaid\n" + code + "\n```"), "The end."].join("\n\n") + "\n";
-const onDisk = async () => (await api.doc(path)).markdown;
-async function write(markdown: string, isSeen = true) {
-  await api.save(path, markdown, (await api.doc(path)).hash);
-  if (isSeen) Events.stream.change();
-}
-const dialog = () => document.querySelector<HTMLDialogElement>("dialog.diagram-editor");
-const editButtons = () => [...document.querySelectorAll<HTMLElement>(".diagram [data-edit-diagram]")];
-const hit = (id: string) => {
-  const found = document.querySelector<SVGElement>(`[data-id="${id}"][data-hit]`);
-  if (!found) throw new Error("Not in the drawing: " + id);
-  return found;
-};
-const click = (target: Element) => target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-const press = (target: Element, key: string, more: KeyboardEventInit = {}) => target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
-async function typeWords(words: string) {
-  const field = await waitFor(() => dialog()!.querySelector("textarea") ?? expect.fail("No words field"));
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-}
-async function open(markdown: string, index = 0) {
-  await write(markdown);
-  const codes = markdown.split("```mermaid").length - 1;
-  await waitFor(() => {
-    expect(document.querySelector("article")!.textContent).toContain("The end.");
-    expect(editButtons()).toHaveLength(codes);
-  });
-  await new Promise((done) => setTimeout(done, 50));
-  editButtons()[index]!.click();
-  await waitFor(() => expect(dialog()).toBeTruthy());
-}
-async function rename(id: string, words: string) {
-  await waitFor(() => hit(id));
-  click(hit(id));
-  await typeWords(words);
-  await waitFor(() => expect(hit(id).getAttribute("aria-label")).toContain(words));
-}
-const isClosed = () => waitFor(() => expect(dialog()).toBeNull());
 
 afterEach(async () => {
   if (!dialog()) return;
@@ -223,18 +185,4 @@ test("unsaved typing in the doc survives together with the diagram when the file
   expect(proof.snapshot().draft?.text).toBe("Typed before. " + docOf(code));
   expect(proof.snapshot().conflict?.markdown).toContain("An agent's line.");
   expect(await onDisk()).toContain("An agent's line.");
-});
-
-test("a diagram stays in the draft when the file cannot be written", async () => {
-  await write(docOf(FLOW));
-  const proof = new Proof(path, "another test of its own");
-  await proof.refresh();
-  const save = vi.spyOn(api, "save").mockRejectedValue(new Error("Disk is full."));
-  const code = FLOW.replace("Start", "Mine");
-  try {
-    expect(await saveDiagram(proof, targetIn(docOf(FLOW), FLOW, 0), code)).toEqual({ state: "pending" });
-  } finally {
-    save.mockRestore();
-  }
-  expect(proof.snapshot()).toMatchObject({ failure: "Disk is full.", draft: { text: docOf(code) } });
 });
