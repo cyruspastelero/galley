@@ -47,6 +47,9 @@ function simplify(node: AdfNode, canonical: Canonical): AdfNode {
     const { url } = node.attrs;
     return simplify({ type: "text", text: url, marks: [{ type: "link", attrs: { href: url } }] }, canonical);
   }
+  if (node.type === "blockCard" && typeof node.attrs?.["url"] === "string" && !node.attrs["datasource"]) {
+    return simplify({ type: "paragraph", content: [{ type: "inlineCard", attrs: { url: node.attrs["url"] } }] }, canonical);
+  }
   if (PICTURES.has(node.type) && node.attrs?.["type"] !== "external") return { type: node.type, ...(node.marks?.length ? { marks: node.marks } : {}) };
   const marks = (node.marks ?? []).flatMap((mark) => simplifyMark(mark, node.text ?? "", canonical)).sort((a, b) => a.type.localeCompare(b.type));
   const attrs = simplifyAttrs(node);

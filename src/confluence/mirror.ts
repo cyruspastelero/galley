@@ -1,0 +1,403 @@
+import { mkdir } from "node:fs/promises";
+import { join, posix } from "node:path";
+import type { Doc } from "../core/types.js";
+import { withoutKept } from "../core/kept.js";
+import { type DocStore, StoreError } from "../server/store.js";
+import { type ConfluenceClient, ConfluenceError, type Person } from "./client.js";
+import { ImportError, type ImportedPage, Importer, type ImportOptions } from "./import.js";
+import { PageLinks } from "./links.js";
+import { findChanges, isEdited, type MirrorChange, originOf, Places, readDocs } from "./mirror-docs.js";
+import { addToMirror, adoptLinked, chooseFolder, copyFromMirror, NoLinks } from "./mirror-files.js";
+import { assertAccount, assertSynced, type FoundMirror, isRunning, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
+import { Publisher, PublishError, type PublishRequest, type PublishResult } from "./publish.js";
+import { pull } from "./pull.js";
+import { type DrawnPictures, Pusher, type PushOptions, type PushPlan, type PushResult, type PushStep } from "./push.js";
+
+export interface Session {
+  client: ConfluenceClient;
+  person: Person;
+  site: string;
+}
+/** What is known here, without asking Confluence. Every path is relative to the docs root. */
+export interface MirrorView {
+  folder: string;
+  site: string;
+  spaceName: string;
+  spaceUrl: string;
+  isSynced: boolean;
+  isRunning: boolean;
+  lastSyncedAt: string | null;
+  error: string | null;
+  errorCode: string | null;
+  /** Docs in Confluence's order, and folders there without docs, which end in "/". */
+  order: string[];
+  folders: Record<string, string>;
+  changes: MirrorChange[];
+  conflicts: { path: string; title: string; reason: string }[];
+}
+
+const BUSY_WAIT_MS = 60_000;
+
+export function codeOf(error: unknown): string {
+  if (error instanceof PublishError || error instanceof StoreError) return error.code;
+  if (error instanceof ConfluenceError) return "confluence";
+  return error instanceof ImportError ? "usage" : "failed";
+}
+
+/** The folder of a docs root that copies the connected person's own space, and everything that can be done with it. */
+export class Mirror {
+  private readonly mirrors = new Mirrors();
+  private readonly links: PageLinks;
+  private syncing: Promise<void> | null = null;
+  private isStopped = false;
+
+  constructor(
+    private readonly store: DocStore,
+    private readonly onChange: () => void = () => undefined,
+  ) {
+    this.links = new PageLinks(store.root);
+  }
+
+  record(): Promise<MirrorRecord | null> {
+    return this.mirrors.of(this.store.root);
+  }
+
+  async view(): Promise<MirrorView | null> {
+    try {
+      const record = await this.record();
+      return record && (await this.describe(record));
+    } catch (error: unknown) {
+      if (!(error instanceof PublishError) || error.code !== "damaged") throw error;
+      // Not null: without a mirror every doc may be published.
+      const { folder, site } = await this.mirrors.salvage();
+      const nothing = { spaceName: "Confluence", isSynced: false, isRunning: false, lastSyncedAt: null, order: [], folders: {}, changes: [], conflicts: [] };
+      return { ...nothing, folder, site, spaceUrl: site && `https://${site}/wiki`, error: error.message, errorCode: error.code };
+    }
+  }
+
+  private async describe(record: MirrorRecord): Promise<MirrorView> {
+    const { folder, site, spaceName, spaceKey, isSynced, lastSyncedAt, error, errorCode } = record;
+    const view = { folder, site, spaceName, spaceUrl: `https://${site}/wiki/spaces/${encodeURIComponent(spaceKey)}`, isSynced, isRunning: isRunning(record) && record.running?.isSync === true, lastSyncedAt, error, errorCode };
+    const own = await this.own(record).catch((problem: unknown) => {
+      if (problem instanceof StoreError) return problem;
+      throw problem;
+    });
+    // Without its folder every page would look deleted here.
+    if (own instanceof StoreError) return { ...view, error: own.message, errorCode: own.code, order: [], folders: {}, changes: [], conflicts: [] };
+    const docs = await readDocs(own.store, own.links, record);
+    const places = new Places(record.nodes, docs, record.homeId);
+    const titles = new Map(record.nodes.map(({ id, title }) => [id, title]));
+    const out = (path: string): string => posix.join(folder, path);
+    const paths = record.nodes.flatMap(({ id, kind }) => {
+      if (kind === "page") return docs.linked.get(id)?.path ?? [];
+      const inside = places.folderFor(id);
+      return inside && !docs.docs.some(({ path }) => path.startsWith(`${inside}/`)) ? `${inside}/` : [];
+    });
+    return {
+      ...view,
+      order: paths.map(out),
+      folders: Object.fromEntries([...places.folderPaths()].map(([path, id]) => [out(path), titles.get(id) ?? path])),
+      changes: findChanges(docs, places, record.nodes, new Set(record.conflicts.map(({ pageId }) => pageId))).map((change) => ({ ...change, path: out(change.path) })),
+      conflicts: record.conflicts.map(({ pageId, path, title, reason }) => ({ path: out(docs.linked.get(pageId)?.path ?? path), title, reason })),
+    };
+  }
+
+  /** Makes the mirror and fills it. When there is one already, this only syncs it. */
+  async start(session: Session): Promise<void> {
+    const before = await this.record();
+    if (!before) await this.create(session);
+    else await this.forgetMissing(before);
+    const { folder } = await this.require();
+    await mkdir(join(this.store.root, folder), { recursive: true });
+    await this.sync(session);
+  }
+
+  /** When the whole folder was deleted, starting again brings everything back. It must not look like docs deleted here. */
+  private async forgetMissing(record: MirrorRecord): Promise<void> {
+    assertSynced(record);
+    try {
+      await this.own(record);
+    } catch (error: unknown) {
+      if (!(error instanceof StoreError) || error.code !== "missing") throw error;
+      for (const path of Object.keys(await this.links.all())) if (path.startsWith(`${record.folder}/`)) await this.links.remove(path);
+    }
+  }
+
+  private async create({ client, person, site }: Session): Promise<void> {
+    const { root } = this.store;
+    const other = (await mirrorAbove(root)) ?? (await mirrorsBelow(root))[0];
+    if (other) throw new PublishError("nested", `The folder ${other.root} already has a copy of a space. Open that folder instead.`);
+    const key = await client.personalSpace();
+    const space = key === null ? null : await client.spaceByKey(key);
+    if (!space) throw new ImportError("Your Confluence account has no personal space.");
+    const base = { site, accountId: person.accountId, spaceId: space.id, spaceKey: space.key, spaceName: space.name, homeId: null };
+    const folder = await chooseFolder(this.store, this.links, base);
+    const empty = { isSynced: true, isReady: false, lastSyncedAt: null, error: null, errorCode: null, nodes: [], conflicts: [], running: null };
+    await this.mirrors.change(root, (record) => record ?? { ...base, folder, ...empty });
+    this.onChange();
+  }
+
+  /** Brings what changed in Confluence. `waitMs` is how long to wait for a push, or for another Galley. */
+  sync(session: Session, waitMs = BUSY_WAIT_MS): Promise<void> {
+    this.syncing ??= this.runSync(session, waitMs).finally(() => (this.syncing = null));
+    return this.syncing;
+  }
+
+  private async runSync(session: Session, waitMs: number): Promise<void> {
+    const record = await this.require();
+    assertSynced(record);
+    await this.reporting(async () => assertAccount(record, { site: session.site, accountId: session.person.accountId }));
+    await this.exclusive(true, waitMs, () => this.reporting(() => this.pull(session)));
+  }
+
+  /** Keeps the reason a sync failed, so it can be shown later. */
+  private async reporting(work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error: unknown) {
+      await this.fail(error);
+      throw error;
+    }
+  }
+
+  async fail(error: unknown): Promise<void> {
+    if (this.isStopped || (error instanceof PublishError && error.code === "damaged")) return; // It cannot be written down, and `view` says it anyway.
+    const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : codeOf(error);
+    await this.mirrors.update(this.store.root, { error: error instanceof Error ? error.message : String(error), errorCode: code });
+    this.onChange();
+  }
+
+  private async pull({ client }: Session, stale: ReadonlyMap<string, string> = new Map()): Promise<void> {
+    const record = await this.require();
+    assertSynced(record); // It may have been turned off during the wait.
+    if (!record.isReady) {
+      await adoptLinked(this.store, this.links, record);
+      await this.mirrors.update(this.store.root, { isReady: true });
+    }
+    const save = (values: Partial<MirrorRecord>): Promise<void> => this.mirrors.update(this.store.root, values);
+    await pull(client, record, { ...(await this.own(record)), docsRoot: this.store.root, stale, check: () => this.assertRunning(), save });
+  }
+
+  async setSynced(isSynced: boolean, session: Session | null): Promise<void> {
+    const record = await this.require();
+    if (!isSynced) {
+      // Waits for a sync or push that is running, so nothing changes any more once this returns.
+      await this.exclusive(false, BUSY_WAIT_MS, () => this.mirrors.update(this.store.root, { isSynced: false, error: null, errorCode: null }));
+      return;
+    }
+    if (!session) throw new PublishError("not-connected", "Connect to Confluence first.");
+    assertAccount(record, { site: session.site, accountId: session.person.accountId });
+    await this.mirrors.update(this.store.root, { isSynced: true });
+    this.onChange();
+    await this.sync(session);
+  }
+
+  async add(path: string, under: string | null): Promise<string> {
+    await this.store.locate(path);
+    if (under !== null) await this.store.locate(under);
+    const record = await this.require();
+    const own = await this.own(record);
+    const home = (await readDocs(own.store, own.links, record)).linked.get(record.homeId ?? "");
+    const added = await addToMirror(this.store, this.links, record, home ? `${record.folder}/${home.path}` : null, path, under);
+    this.onChange();
+    return added;
+  }
+
+  async copy(path: string): Promise<{ path: string; leftOut: number }> {
+    await this.store.locate(path);
+    return copyFromMirror(this.store, this.links, await this.require(), path);
+  }
+
+  /** Takes Confluence's version of a doc in a conflict. The one here goes to the trash first. */
+  async resolve(path: string, session: Session): Promise<void> {
+    await this.store.locate(path);
+    const before = await this.require();
+    assertAccount(before, { site: session.site, accountId: session.person.accountId });
+    assertSynced(before);
+    await this.exclusive(true, BUSY_WAIT_MS, async () => {
+      const record = await this.require();
+      assertSynced(record);
+      const own = await this.own(record);
+      const docs = await readDocs(own.store, own.links, record);
+      const conflict = record.conflicts.find(({ pageId, path: old }) => posix.join(record.folder, docs.linked.get(pageId)?.path ?? old) === path);
+      if (!conflict) throw new PublishError("no-conflict", `"${path}" is not in conflict with Confluence any more.`);
+      const { pageId, isMoved } = conflict;
+      const page = await session.client.pageStatus(pageId);
+      const doc = docs.linked.get(pageId);
+      if (!doc) {
+        for (const [old, link] of Object.entries(await own.links.all())) if (link.pageId === pageId && link.site === record.site) await own.links.remove(old);
+      } else if (page?.status !== "current" || page.spaceId !== record.spaceId) {
+        await own.store.trash(doc.path);
+        await own.links.remove(doc.path);
+      } else {
+        const version = record.nodes.find(({ id }) => id === pageId)?.version ?? 0;
+        if (isEdited(doc) || version > doc.link.version) {
+          await own.store.copyToTrash(doc.path);
+          // Said to be the text of an old import, so it may be replaced. If it changes before that, it is not.
+          const link = { ...doc.link, version: -1, hash: doc.hash, isImported: true };
+          const [item] = await new Importer(session.client, record.site, own.store, own.links).bring([{ id: pageId, title: doc.title, path: doc.path, link }], {});
+          if (item?.result === "skipped") throw new ConfluenceError(502, `Nothing was replaced. ${item.reason}`);
+        }
+        if (isMoved) await this.agree(record, new Map([[pageId, new Places(record.nodes, docs, record.homeId).parentOf(doc.path)]]));
+      }
+      await this.reporting(() => this.pull(session));
+    });
+  }
+
+  /** Notes that both sides now have these pages under these parents. */
+  private agree(record: MirrorRecord, parents: ReadonlyMap<string, string>): Promise<void> {
+    return this.mirrors.update(this.store.root, { nodes: record.nodes.map((node) => ({ ...node, parentId: parents.get(node.id) ?? node.parentId })) });
+  }
+
+  /** One page that is in Confluence already. A new one needs a place in the tree, which only the push plan shows. */
+  async publish(request: PublishRequest, session: Session): Promise<PublishResult> {
+    return this.sending(session, async (record, own) => {
+      const path = this.inside(record, request.path);
+      const doc = (await readDocs(own.store, own.links, record)).docs.find((item) => item.path === path);
+      if (doc && !doc.link) throw new PublishError("new-page", "This doc is not in Confluence yet. Review the changes and push them to make its page.");
+      const result = await this.publisher(session, own).publish({ ...request, path });
+      await this.refresh(session);
+      return result;
+    });
+  }
+
+  async plan(options: PushOptions, session: Session): Promise<PushPlan> {
+    return this.sending(session, async (record, own) => {
+      const { approval, steps } = await this.pusher(session, own).plan({ ...options, spaceId: record.spaceId });
+      return { approval, steps: steps.map((step) => toRoot(step, record)) };
+    });
+  }
+
+  async push(approval: string, options: PushOptions, pictures: DrawnPictures, session: Session): Promise<PushResult> {
+    return this.sending(session, async (record, own) => {
+      const drawn = new Map([...pictures].map(([path, drawing]) => [this.inside(record, path), drawing]));
+      const { done, failed } = await this.pusher(session, own).apply(approval, { ...options, spaceId: record.spaceId }, drawn);
+      const docs = await readDocs(own.store, own.links, record);
+      const places = new Places(record.nodes, docs, record.homeId);
+      const movedPaths = new Set(done.filter(({ action }) => action === "move").map(({ path }) => path));
+      const moved = new Map([...docs.linked].flatMap(([id, { path }]) => (movedPaths.has(path) ? [[id, places.parentOf(path)] as const] : [])));
+      if (moved.size) await this.agree(record, moved);
+      await this.refresh(session, new Map(record.nodes.flatMap(({ id, parentId }) => (moved.has(id) ? [[id, parentId]] : []))));
+      return { done: done.map((step) => toRoot(step, record)), failed: failed && toRoot(failed, record) };
+    });
+  }
+
+  /** What was sent stays sent when this fails. The reason shows with the mirror, and the next sync tries again. */
+  private async refresh(session: Session, stale?: ReadonlyMap<string, string>): Promise<void> {
+    try {
+      await this.pull(session, stale);
+    } catch (error: unknown) {
+      await this.fail(error);
+    }
+  }
+
+  /** Into the trash of the mirror, so a push knows which page the doc had. */
+  async trash(path: string): Promise<string> {
+    const record = await this.require();
+    const own = await this.own(record);
+    const inside = this.inside(record, path);
+    const trashedTo = await own.store.trash(inside);
+    await own.links.move(inside, trashedTo);
+    return `${record.folder}/${trashedTo}`;
+  }
+
+  /** Lets a sync finish the page it is on. */
+  async stop(): Promise<void> {
+    this.isStopped = true;
+    await this.syncing?.catch(() => undefined); // Whoever asked for it gets the error.
+  }
+
+  private assertRunning(): void {
+    if (this.isStopped) throw new PublishError("busy", "Galley is closing.");
+  }
+
+  private async sending<T>(session: Session, work: (record: MirrorRecord, own: Own) => Promise<T>): Promise<T> {
+    const check = (record: MirrorRecord): void => {
+      assertSynced(record);
+      assertAccount(record, { site: session.site, accountId: session.person.accountId });
+    };
+    check(await this.require());
+    return this.exclusive(false, BUSY_WAIT_MS, async () => {
+      const record = await this.require();
+      check(record);
+      return work(record, await this.own(record));
+    });
+  }
+
+  private async exclusive<T>(isSync: boolean, waitMs: number, work: () => Promise<T>): Promise<T> {
+    const release = await this.mirrors.claim(this.store.root, isSync, waitMs);
+    if (!release) throw new PublishError("busy", "Another sync or push is still running. Try again when it is done.");
+    if (isSync) this.onChange();
+    try {
+      return await work();
+    } finally {
+      await release();
+      this.onChange();
+    }
+  }
+
+  private inside({ folder }: MirrorRecord, path: string): string {
+    if (path.startsWith(`${folder}/`)) return path.slice(folder.length + 1);
+    throw new PublishError("local-only", `"${path}" stays on this computer. Only docs in "${folder}" go to Confluence. Add it there first.`);
+  }
+
+  private async own({ folder }: MirrorRecord): Promise<Own> {
+    const store = await this.store.within(folder);
+    return { store, links: new PageLinks(store.root) };
+  }
+
+  private publisher({ client, person, site }: Session, { store, links }: Own): Publisher {
+    return new Publisher(client, person, site, store, links);
+  }
+
+  private pusher(session: Session, own: Own): Pusher {
+    return new Pusher(session.client, session.site, own.store, own.links, this.publisher(session, own));
+  }
+
+  private async require(): Promise<MirrorRecord> {
+    const record = await this.record();
+    if (!record) throw new PublishError("no-mirror", "This folder has no copy of your Confluence space yet.");
+    return record;
+  }
+}
+
+interface Own {
+  store: DocStore;
+  links: PageLinks;
+}
+
+function toRoot<T extends PushStep>(step: T, { folder }: MirrorRecord): T {
+  return { ...step, path: `${folder}/${originOf(step.path)}` };
+}
+
+/**
+ * Copies pages for reading. Next to a mirror they are plain docs without a page, and stay out of the mirror. Without one
+ * they are linked to their pages, as before.
+ */
+export async function importInto(store: DocStore, { client, site }: Session, page: string, options: ImportOptions): Promise<ImportedPage[]> {
+  const above = await mirrorAbove(store.root);
+  if (above && (store.root === above.folder || store.root.startsWith(`${above.folder}/`))) {
+    throw new PublishError("mirrored", `"${above.record.folder}" is a copy of your Confluence space. Import into another folder.`);
+  }
+  const avoid = [...(above ? [above] : []), ...(await mirrorsBelow(store.root))].map((found) => posix.relative(store.root, found.folder));
+  if (!above) return new Importer(client, site, store, new PageLinks(store.root)).run(page, { ...options, avoid });
+  const { onPage, ...rest } = options;
+  const items = await new Importer(client, site, store, new NoLinks(store.root)).run(page, { ...rest, avoid });
+  for (const item of items) {
+    if (item.result === "created") await detach(store, await store.read(item.path));
+    onPage?.(item);
+  }
+  return items;
+}
+
+async function detach(store: DocStore, doc: Doc): Promise<void> {
+  const { markdown, count } = withoutKept(doc.markdown);
+  if (count) await store.save(doc.path, markdown, doc.hash);
+}
+
+/** The mirror a file is in, with its path from the docs root. Null for a file that is in none. */
+export async function mirrorOf(file: string): Promise<(FoundMirror & { path: string }) | null> {
+  const found = await mirrorAbove(file);
+  if (!found || !file.startsWith(`${found.folder}/`)) return null;
+  return { ...found, path: file.slice(found.root.length + 1) };
+}

@@ -214,7 +214,7 @@ export function ImportDialog({ close, connect, hasMirror }: ImportProps) {
                 <small>
                   {results[page.result]}
                   {page.reason && ": " + page.reason}
-                  {page.lost.length > 0 && ". Not included: " + page.lost.join(", ")}
+                  {page.lost.length > 0 && ". Kept in Confluence, not editable here: " + page.lost.join(", ")}
                 </small>
               </li>
             ))}

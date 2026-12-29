@@ -5,6 +5,9 @@ import type { Asset, Doc } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import type { PageLink, PageLinks } from "./links.js";
+import { originOf, Places, readDocs } from "./mirror-docs.js";
+import type { MirrorRecord } from "./mirrors.js";
+import { summarizeLosses } from "./originals.js";
 import { countUnlinked, NOT_A_PAGE_YET, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
 
 export type PushAction = "create" | "update" | "move" | "delete" | "blocked";
@@ -49,6 +52,8 @@ interface Work {
   page: Page | null;
   /** Where a new or moved page goes. */
   place: Place | null;
+  /** The pictures and diagrams that have to be sent. */
+  assets: Asset[];
   /** Resolves to what the page is missing. */
   run: (() => Promise<string[]>) | null;
 }
@@ -60,8 +65,12 @@ interface Place {
   parentId: string | null;
   parentPath: string | null;
   isTop: boolean;
+  /** True for a folder in Confluence. */
+  isFolder?: true;
 }
 interface Context {
+  /** Set when the folder copies a space: that space, and what its page tree was at the last sync. */
+  mirror: { record: MirrorRecord; places: Places } | null;
   docs: ReadonlyMap<string, Tracked>;
   spaceId: string | null;
   options: PushOptions;
@@ -85,7 +94,7 @@ const ORDER: Record<PushAction, number> = { create: 0, move: 1, update: 2, delet
 
 const linkNotes = (notes: string[]): string[] => notes.filter((note) => note.includes(NOT_A_PAGE_YET));
 
-async function inChunks<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+export async function inChunks<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   for (let start = 0; start < items.length; start += AT_ONCE) results.push(...(await Promise.all(items.slice(start, start + AT_ONCE).map(work))));
   return results;
@@ -93,11 +102,6 @@ async function inChunks<T, R>(items: readonly T[], work: (item: T) => Promise<R>
 
 function cannotShow({ kind, src }: Asset): boolean {
   return kind === "image" && src.startsWith("/files/") && !PICTURE_TYPES[extname(src).toLowerCase()];
-}
-
-/** Where a doc was before Galley put it in its trash folder. */
-function originOf(path: string): string {
-  return path.replace(/^\.galley\/trash\/[^/]+\//, "");
 }
 
 function mostCommon(values: string[]): string | null {
@@ -137,7 +141,7 @@ export class Pusher {
     const { approval: current, work, tracked } = await this.prepare(options, pictures);
     if (current !== approval) throw new PublishError("plan-changed", "Something changed after you saw the plan. Look at the new one, then push again.");
     for (const { from, doc } of tracked) if (from !== null) await this.links.move(from, doc.path);
-    const undrawn = work.find((item) => item.run && item.step.action !== "move" && item.tracked && this.lacksPicture(item.tracked.doc, options, pictures));
+    const undrawn = work.find((item) => item.run && item.step.action !== "move" && item.tracked && this.lacksPicture(item.tracked.doc.path, item.assets, options, pictures));
     if (undrawn) return { done: [], failed: { ...undrawn.step, reason: "One of its diagrams or pictures could not be drawn, so nothing was sent. Open the doc to see which, then push again." } };
     const done: PushStep[] = [];
     const waiting = new Map<number, Work>();
@@ -172,14 +176,15 @@ export class Pusher {
   }
 
   /** Without its picture, a page would get a marker in place of a diagram it may already show. */
-  private lacksPicture({ path, assets }: Doc, { canDraw }: PushOptions, pictures: DrawnPictures): boolean {
+  private lacksPicture(path: string, assets: Asset[], { canDraw }: PushOptions, pictures: DrawnPictures): boolean {
     return canDraw && assets.some((asset) => (asset.kind === "diagram" || cannotShow(asset)) && !pictures.get(path)?.has(asset.index));
   }
 
   private async prepare(options: PushOptions, pictures: DrawnPictures): Promise<{ approval: string; work: Work[]; tracked: Tracked[] }> {
-    const { tracked, gone } = await this.track();
+    const record = await this.publisher.maySend(null);
+    const { tracked, gone } = await this.track(record);
     const docs = new Map(tracked.map((item) => [item.doc.path, item]));
-    const spaceId = options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site ? [link.spaceId] : [])));
+    const spaceId = record?.spaceId ?? options.spaceId ?? mostCommon(tracked.flatMap(({ link }) => (link?.site === this.site ? [link.spaceId] : [])));
     const spaces = new Map<string, ReturnType<ConfluenceClient["space"]>>();
     const spaceOf: Context["spaceOf"] = (id) => {
       const space = spaces.get(id) ?? this.client.space(id);
@@ -187,7 +192,9 @@ export class Pusher {
       return space;
     };
     const ownPages = new Set([...tracked.flatMap(({ doc, link }) => (link && doc.path !== "index.md" ? [link.pageId] : [])), ...gone.map(({ page }) => page.id)]);
-    const context: Context = { docs, spaceId, options, pictures, ...(await this.findAbove()), ownPages, spaceOf };
+    const mirror = record && { record, places: new Places(record.nodes, await readDocs(this.store, this.links, record), record.homeId) };
+    const above = record ? { above: null, isNested: false } : await this.findAbove();
+    const context: Context = { mirror, docs, spaceId, options, pictures, ...above, ownPages, spaceOf };
     const planned = (await inChunks(tracked, (item) => this.planDoc(item, context))).flat();
     const work = this.addNotes(this.blockUnder(planned.sort(inOrder), docs), context);
     work.push(...(await this.planDeletes(gone, work, spaceOf)));
@@ -216,7 +223,7 @@ export class Pusher {
       if (!item.tracked || (item.step.action !== "create" && item.step.action !== "update")) return item;
       const { notes } = toPageBody(item.tracked.doc, (path) => (isPage(path) ? "https://galley.invalid/" : null));
       const links = linkNotes(notes.map(({ message }) => message));
-      const pictures = options.canDraw ? [] : item.tracked.doc.assets.filter(cannotShow);
+      const pictures = options.canDraw ? [] : item.assets.filter(cannotShow);
       return { ...item, step: { ...item.step, notes: [...links, ...pictures.map((asset) => `${markerFor(asset)} is a kind of picture Confluence cannot show. The app can convert it.`)] } };
     });
   }
@@ -231,7 +238,9 @@ export class Pusher {
   }
 
   /** `homeSpaceId` is the space whose home page it goes under when there is no doc above it. */
-  private async placeOf(path: string, { docs, above, spaceId, spaceOf }: Context, homeSpaceId: string | null): Promise<Place> {
+  private async placeOf(path: string, { mirror, docs, above, spaceId, spaceOf }: Context, homeSpaceId: string | null): Promise<Place> {
+    const folder = mirror?.places.folder(mirror.places.parentOf(path));
+    if (mirror && folder) return { title: `the folder ${folder.title}`, spaceId: mirror.record.spaceId, parentId: folder.id, parentPath: null, isTop: false, isFolder: true };
     const parent = parentOf(path, docs);
     if (parent) {
       let linked: Tracked | null = parent;
@@ -252,15 +261,16 @@ export class Pusher {
   }
 
   /** Pairs docs with their pages. A file moved by hand is recognised by its content, or else by its title. */
-  private async track(): Promise<{ tracked: Tracked[]; gone: Gone[] }> {
+  private async track(mirror: MirrorRecord | null): Promise<{ tracked: Tracked[]; gone: Gone[] }> {
     const links = await this.links.all();
     const docs = await inChunks(await this.store.list(), ({ path }) => this.store.read(path));
     const paths = new Set(docs.map(({ path }) => path));
     const missing = Object.entries(links).filter(([path, link]) => !paths.has(path) && link.site === this.site);
     const found = await inChunks(missing, async ([path, link]): Promise<Gone | null> => {
       if (await this.links.ownerOf(this.site, link.pageId, path)) return null; // Another doc has this page now.
+      if (!path.startsWith(".galley/") && !(await this.store.isGone(path))) return null; // It is there, but cannot be shown.
       const page = await this.client.page(link.pageId);
-      return page && { path, link, page };
+      return page && (!mirror || page.spaceId === mirror.spaceId) ? { path, link, page } : null;
     });
     // A page can be left behind by more than one file.
     const gone = found.filter((item) => item !== null).filter((item, index, all) => all.findIndex(({ page }) => page.id === item.page.id) === index);
@@ -281,7 +291,7 @@ export class Pusher {
 
   private planDoc(tracked: Tracked, context: Context): Promise<Work[]> {
     const { doc, link } = tracked;
-    const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, run: null };
+    const work: Work = { step: { action: "blocked", path: doc.path, title: doc.title, url: link?.url ?? "", detail: "", notes: [] }, tracked, page: null, place: null, assets: doc.assets, run: null };
     if (!link) return this.planCreate(work, doc, context);
     if (link.site === this.site) return this.planChange(work, tracked, link, context);
     return Promise.resolve([blocked(work, `It is a page on ${link.site}, but you are connected to ${this.site}.`)]);
@@ -294,7 +304,7 @@ export class Pusher {
       const detail = "A page with this title is already in Confluence. Import that page, or give this doc another title.";
       return [blocked({ ...work, page: same, step: { ...work.step, url: same.url } }, detail)];
     }
-    const problem = this.problemWith(doc, context);
+    const problem = this.problemWith(doc, doc.assets, context);
     if (problem) return [blocked(work, problem)];
     return [{ ...work, place, step: { ...work.step, action: "create", detail: place.title }, run: () => this.create(doc, context, place) }];
   }
@@ -303,6 +313,7 @@ export class Pusher {
     const { doc } = tracked;
     const page = await this.client.page(link.pageId);
     if (!page) return [blocked(base, "Its page was deleted in Confluence. Publish the doc to make the page again, or delete the file.")];
+    if (context.mirror && page.spaceId !== context.mirror.record.spaceId) return [blocked(base, `Its page is not in "${context.mirror.record.spaceName}", the space this folder copies.`)];
     const work = { ...base, page };
     const result: Work[] = [];
     const place = await this.newPlace(doc, link, page, context);
@@ -311,6 +322,8 @@ export class Pusher {
       result.push(
         place.isTop && !place.parentId
           ? blocked(work, "It would go to the top of the space, but the space has no home page. Move it in Confluence.")
+          : place.isFolder
+          ? blocked(work, `It would go into ${place.title}, and only Confluence itself can move a page into a folder. Move it there.`)
           : place.spaceId === page.spaceId
           ? { ...work, place, step, run: () => this.move(doc, page, place) }
           : blocked(work, `It would go under "${place.title}", which is in another space. Move it in Confluence.`),
@@ -318,26 +331,29 @@ export class Pusher {
     }
     const canLinkMore = link.unlinked !== undefined && countUnlinked(doc, (path) => context.docs.get(path)?.link?.site === this.site) < link.unlinked;
     if (doc.hash === link.hash && !canLinkMore) return result;
-    const problem =
-      page.version !== link.version
-        ? "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep."
-        : link.lost?.length
-          ? `The page has parts Galley could not import: ${link.lost.join(", ")}. Publish this doc by itself to decide.`
-          : this.problemWith(doc, context);
+    if (page.version !== link.version) return [...result, blocked(work, "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep.")];
+    const { losses, assets } = await this.publisher.draft(doc, link, page);
+    const problem = losses.length ? `${summarizeLosses(losses).join(" ")} Publish this doc by itself to decide.` : this.problemWith(doc, assets, context);
     if (problem) return [...result, blocked(work, problem)];
     const step: PushStep = { ...work.step, action: "update" };
-    return [...result, { ...work, step, run: () => this.publish(doc, context, link.spaceId, null) }];
+    return [...result, { ...work, assets, step, run: () => this.publish(doc, context, link.spaceId, null) }];
   }
 
-  private problemWith(doc: Doc, { options }: Context): string {
+  private problemWith(doc: Doc, assets: Asset[], { options }: Context): string {
     const missing = doc.notes.find(({ message }) => message.endsWith("is missing from this folder."));
     if (missing) return `${missing.message} Put it back, or move docs with "galley move", which keeps their pictures.`;
-    return doc.assets.some(({ kind }) => kind === "diagram") && !options.canDraw ? "It has a diagram, which only the app can draw. Push from the app." : "";
+    return assets.some(({ kind }) => kind === "diagram") && !options.canDraw ? "It has a diagram, which only the app can draw. Push from the app." : "";
   }
 
   /** Where the page should go now, when its doc has another parent than the last time both matched. */
   private async newPlace(doc: Doc, link: PageLink, page: Page, context: Context): Promise<Place | null> {
-    const { docs, isNested, ownPages, spaceOf } = context;
+    const { mirror, docs, isNested, ownPages, spaceOf } = context;
+    const base = mirror?.places.baseOf(page.id);
+    if (mirror && base !== undefined) {
+      if (mirror.places.isHome(page.id) || !mirror.places.isMove(base, mirror.places.parentOf(doc.path))) return null;
+      const target = await this.placeOf(doc.path, context, null);
+      return target.parentId !== null && target.parentId === page.parentId ? null : target;
+    }
     if (link.under === undefined || page.id === (await spaceOf(page.spaceId)).homePageId) return null;
     const parent = parentOf(doc.path, docs);
     if (!parent) {
@@ -409,7 +425,7 @@ export class Pusher {
       }
     }
     return checked.map(({ path, page, problem }): Work => {
-      const item: Work = { step: { action: "delete", path: originOf(path), title: page.title, url: page.url, detail: "", notes: [] }, tracked: null, page, place: null, run: null };
+      const item: Work = { step: { action: "delete", path: originOf(path), title: page.title, url: page.url, detail: "", notes: [] }, tracked: null, page, place: null, assets: [], run: null };
       return problem ? blocked(item, problem) : { ...item, run: () => this.trash(path, page, leaving) };
     });
   }

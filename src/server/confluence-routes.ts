@@ -1,12 +1,17 @@
 import type { ServerResponse } from "node:http";
+import { join, posix } from "node:path";
 import { ConfluenceClient, type Person } from "../confluence/client.js";
 import { findParent, PageLinks } from "../confluence/links.js";
-import { Importer, personalSpaceLink } from "../confluence/import.js";
-import { Publisher } from "../confluence/publish.js";
-import { Pusher } from "../confluence/push.js";
+import { personalSpaceLink } from "../confluence/import.js";
+import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
+import { assertReachable, isWithin, mirrorAbove } from "../confluence/mirrors.js";
+import { moveByHand } from "../confluence/mirror-files.js";
+import { Publisher, PublishError, type PublishRequest } from "../confluence/publish.js";
+import { Pusher, type PushOptions } from "../confluence/push.js";
 import { forgetCredentials, loadCredentials, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, sendJson } from "./http.js";
-import type { DocStore } from "./store.js";
+import type { Doc } from "../core/types.js";
+import { DocStore } from "./store.js";
 
 interface Connection {
   client: ConfluenceClient;
@@ -24,7 +29,10 @@ export class ConfluenceRoutes {
   readonly links: PageLinks;
   private connection: Promise<Connection | null> | null = null;
 
-  constructor(private readonly store: DocStore) {
+  constructor(
+    private readonly store: DocStore,
+    private readonly mirror: Mirror,
+  ) {
     this.links = new PageLinks(store.root);
   }
 
@@ -68,8 +76,8 @@ export class ConfluenceRoutes {
 
   async publish(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
     const optional = (field: string): string | null => (body[field] === undefined || body[field] === null ? null : requireString(body, field));
-    const { publisher } = await this.require();
-    const result = await publisher.publish({
+    const session = await this.require();
+    const request: PublishRequest = {
       path: requireString(body, "path"),
       spaceId: optional("spaceId"),
       parentId: optional("parentId"),
@@ -77,29 +85,72 @@ export class ConfluenceRoutes {
       baseHash: requireString(body, "baseHash"),
       pictures: parsePictures(body["pictures"]),
       overwrite: optional("overwrite"),
+    };
+    const place = await this.placeInMirror(request.path);
+    sendJson(response, 200, place ? await place.mirror.publish({ ...request, path: place.path }, session) : await session.publisher.publish(request));
+  }
+
+  /** Moves a doc and the docs under it. */
+  move(from: string, to: string): Promise<Doc> {
+    return moveByHand(this.store, this.links, from, to);
+  }
+
+  async trash(path: string): Promise<string> {
+    // While the settings are damaged, trashing still works. The next sync then brings the page back.
+    const place = await this.placeInMirror(path).catch((error: unknown) => {
+      if (error instanceof PublishError && error.code === "damaged") return null;
+      throw error;
     });
-    sendJson(response, 200, result);
+    if (place) return posix.relative(this.store.root, join(place.root, await place.mirror.trash(place.path)));
+    const trashedTo = await this.store.trash(path);
+    await this.updateLinks((links) => links.move(path, trashedTo));
+    return trashedTo;
+  }
+
+  /** The mirror this doc is in, which can belong to another docs folder than the open one. */
+  private async placeInMirror(path: string): Promise<{ mirror: Mirror; root: string; path: string } | null> {
+    const found = await mirrorOf(await this.store.locate(path));
+    if (!found) return null;
+    assertReachable(this.store.root, found);
+    const mirror = found.root === this.store.root ? this.mirror : new Mirror(await DocStore.open(found.root));
+    return { mirror, root: found.root, path: found.path };
+  }
+
+  /** True when the open folder has a mirror. Then only that is pushed. */
+  private async hasMirror(): Promise<boolean> {
+    const { root } = this.store;
+    const above = await mirrorAbove(root);
+    if (above && (root === above.folder || isWithin(root, above.folder))) {
+      throw new PublishError("nested", `This folder is part of the copy of your space in ${above.root}. Open that folder to push.`);
+    }
+    return above?.root === root;
   }
 
   /** Copies pages here. Without a page, the connected person's own space. */
   async import(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
-    const { client, site } = await this.require();
-    const page = body["page"] === null ? await personalSpaceLink(client, site) : requireString(body, "page");
-    const pages = await new Importer(client, site, this.store, this.links).run(page, { folder: "", children: true });
+    const session = await this.require();
+    if (body["page"] === null && (await mirrorAbove(this.store.root))) {
+      throw new PublishError("mirrored", "Your personal space is already copied here. Sync it instead.");
+    }
+    const page = body["page"] === null ? await personalSpaceLink(session.client, session.site) : requireString(body, "page");
+    const pages = await importInto(this.store, session, page, { folder: "", children: true });
     sendJson(response, 200, { pages });
   }
 
   async pushPlan(spaceId: string | null, response: ServerResponse): Promise<void> {
-    sendJson(response, 200, await (await this.require()).pusher.plan({ spaceId: spaceId || null, canDraw: true }));
+    const session = await this.require();
+    const options: PushOptions = { spaceId: spaceId || null, canDraw: true };
+    sendJson(response, 200, (await this.hasMirror()) ? await this.mirror.plan(options, session) : await session.pusher.plan(options));
   }
 
   async push(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
-    const { pusher } = await this.require();
+    const session = await this.require();
     const byPath = body["pictures"] ?? {};
     if (typeof byPath !== "object") throw new HttpError(400, '"pictures" must be an object.');
     const pictures = new Map(Object.entries(byPath).map(([path, drawn]) => [path, parsePictures(drawn)] as const));
     const spaceId = typeof body["spaceId"] === "string" ? body["spaceId"] : "";
-    sendJson(response, 200, await pusher.apply(requireString(body, "approval"), { spaceId: spaceId || null, canDraw: true }, pictures));
+    const [approval, options] = [requireString(body, "approval"), { spaceId: spaceId || null, canDraw: true }];
+    sendJson(response, 200, (await this.hasMirror()) ? await this.mirror.push(approval, options, pictures, session) : await session.pusher.apply(approval, options, pictures));
   }
 
   /** The file has already moved, so a problem with its page link must not look like a failed move. */
@@ -112,11 +163,15 @@ export class ConfluenceRoutes {
   }
 
   private current(): Promise<Connection | null> {
-    this.connection ??= this.open().catch((error: unknown) => {
-      this.connection = null; // Try again next time: the network or the Keychain may be back.
-      throw error;
-    });
-    return this.connection;
+    if (this.connection) return this.connection;
+    const opening = this.open();
+    this.connection = opening;
+    const forget = (): void => {
+      if (this.connection === opening) this.connection = null;
+    };
+    // Try again next time: the network or the Keychain may be back, or "galley connect" was run meanwhile.
+    opening.then((connection) => connection ?? forget(), forget);
+    return opening;
   }
 
   private async open(): Promise<Connection | null> {
@@ -131,7 +186,7 @@ export class ConfluenceRoutes {
     return { client, person, site, publisher, pusher: new Pusher(client, site, this.store, this.links, publisher) };
   }
 
-  private async require(): Promise<Connection> {
+  async require(): Promise<Session & Connection> {
     const connection = await this.current();
     if (!connection) throw new HttpError(409, "Connect to Confluence first.", "not-connected");
     return connection;

@@ -257,6 +257,12 @@ article :is(th, td) + :is(th, td) {
   border-radius: 6px;
   color: var(--muted);
 }
+span.kept {
+  padding: 1px 6px;
+  border: 1px dashed var(--rule);
+  border-radius: 4px;
+  color: var(--muted);
+}
 @media (max-width: 640px) {
   .columns {
     grid-auto-flow: row;

@@ -20,12 +20,20 @@ const require = createRequire(import.meta.url);
 
 /** Turns Galley's Confluence HTML into a page body, using the schema and nesting rules of Atlassian's own editor. */
 export function htmlToAdf(html: string): AdfDoc {
+  return { type: "doc", version: 1, content: blocksToAdf([html])[0] ?? [] };
+}
+
+/** The same for each block by itself. */
+export function blocksToAdf(blocks: string[]): AdfNode[][] {
   const { JSDOM } = require("jsdom") as typeof import("jsdom");
   const { DOMParser } = require("prosemirror-model") as typeof import("prosemirror-model");
   const { defaultSchema } = require("@atlaskit/adf-schema/schema-default") as typeof import("@atlaskit/adf-schema/schema-default");
-  const { document } = new JSDOM(html).window;
-  const parsed = clean(DOMParser.fromSchema(defaultSchema).parse(document.body, { preserveWhitespace: true }).toJSON() as AdfNode);
-  return { type: "doc", version: 1, content: parsed.content ?? [] };
+  const { document } = new JSDOM("").window;
+  const parser = DOMParser.fromSchema(defaultSchema);
+  return blocks.map((html) => {
+    document.body.innerHTML = html;
+    return clean(parser.parse(document.body, { preserveWhitespace: true }).toJSON() as AdfNode).content ?? [];
+  });
 }
 
 /** Drops what only the running editor uses: empty attributes, private ones, and ids that must be unique. */
@@ -88,6 +96,11 @@ export function assetLink(index: number): string {
 function assetIndex(node: AdfNode): number | null {
   const href = node.marks?.find((mark) => mark.type === "link")?.attrs?.["href"];
   return typeof href === "string" && href.startsWith(ASSET_LINK) ? Number(href.slice(ASSET_LINK.length)) : null;
+}
+
+/** The numbers of the pictures and diagrams that are waiting to be placed in these blocks. */
+export function assetsIn(nodes: AdfNode[]): number[] {
+  return nodes.flatMap((node) => [...(assetIndex(node) ?? -1) >= 0 ? [assetIndex(node) as number] : [], ...assetsIn(node.content ?? [])]);
 }
 
 export interface PlacedFile {

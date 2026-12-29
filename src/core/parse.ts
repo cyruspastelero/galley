@@ -34,6 +34,9 @@ export interface SourceBlock {
   node: FlowNode;
   key: string;
   line: number;
+  /** Line it ends on. */
+  end: number;
+  source: string;
 }
 
 export interface ParsedDoc {
@@ -81,7 +84,7 @@ export function parseDoc(markdown: string): ParsedDoc {
   if (tree === null) {
     const node: FlowNode = { type: "code", value: body };
     problems.push("This doc is nested too deeply to format, so it is shown as plain text.");
-    return { frontmatter: data, problems, isFormatted: false, references, blocks: [{ node, key: hashText(body), line: 1 }], title: metaTitle || null };
+    return { frontmatter: data, problems, isFormatted: false, references, blocks: [wholeText(node, body)], title: metaTitle || null };
   }
   collectReferences(tree, references);
   const heading = tree.children.find((node) => node.type === "heading" && node.depth === 1);
@@ -99,7 +102,11 @@ export function parseDoc(markdown: string): ParsedDoc {
 export function plainDoc(markdown: string, problem: string): ParsedDoc {
   const node: FlowNode = { type: "code", value: markdown };
   const references: References = { definitions: new Map(), footnotes: new Set() };
-  return { frontmatter: {}, problems: [problem], isFormatted: false, references, blocks: [{ node, key: hashText(markdown), line: 1 }], title: null };
+  return { frontmatter: {}, problems: [problem], isFormatted: false, references, blocks: [wholeText(node, markdown)], title: null };
+}
+
+function wholeText(node: FlowNode, source: string): SourceBlock {
+  return { node, key: hashText(source), line: 1, end: source.split("\n").length, source };
 }
 
 /** Null when the document is nested beyond what can be parsed or drawn. */
@@ -133,7 +140,8 @@ function toSourceBlocks(nodes: RootContent[], markdown: string, references: Refe
       const hash = hashText(source);
       const count = seen.get(hash) ?? 0;
       seen.set(hash, count + 1);
-      return { node, key: count === 0 ? hash : `${hash}-${count}`, line: first.position?.start.line ?? 1 };
+      const line = first.position?.start.line ?? 1;
+      return { node, key: count === 0 ? hash : `${hash}-${count}`, line, end: last.position?.end.line ?? line, source };
     });
 }
 
@@ -170,6 +178,16 @@ function groupBlocks(nodes: FlowNode[], references: References, isTopLevel: bool
 export function markerIn(node: FlowNode): string | null {
   const only = node.type === "paragraph" && node.children.length === 1 ? node.children[0] : undefined;
   return only?.type === "text" ? (/^\{(\/?[a-z]+)\}$/i.exec(only.value.trim())?.[1]?.toLowerCase() ?? null) : null;
+}
+
+/** `{kept:jira macro}` stands for a part of a Confluence page that Markdown cannot show. */
+export const KEPT_TOKEN = /\{kept:([^{}\n]+)\}/i;
+
+/** The name in a paragraph that holds nothing but `{kept:name}`. */
+export function keptIn(node: FlowNode): string | null {
+  const only = node.type === "paragraph" && node.children.length === 1 ? node.children[0] : undefined;
+  const match = only?.type === "text" ? KEPT_TOKEN.exec(only.value.trim()) : null;
+  return match && match[0] === match.input ? (match[1]?.trim() ?? null) : null;
 }
 
 const MOST_LAYOUT_COLUMNS = 3;

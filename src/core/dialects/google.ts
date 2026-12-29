@@ -49,6 +49,7 @@ export const google: Dialect = {
   expand: (title, inner) => `<p><strong>${escapeHtml(title)}</strong></p>${inner}`,
   columns: (inners) => inners.join(""),
   macro: () => "",
+  kept: (label, isAlone) => (isAlone ? `<p><strong>[${escapeHtml(label)}]</strong></p>` : `<strong>[${escapeHtml(label)}]</strong>`),
   taskList: (items) =>
     `<ul style="list-style-type:none">${items
       .map(({ done, text, nested, after }) => `<li>${done ? "☑" : "☐"} ${text}${nested}${after}</li>`)

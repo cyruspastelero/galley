@@ -144,9 +144,13 @@ use **Import from Confluence** above the list of docs.
 Run it again to refresh. Docs you haven't edited are updated. Docs you have edited are left alone, and so are docs written
 here that hold more than their page can, such as diagram source.
 
-Markdown can't hold everything a Confluence page can. What gets lost is usually a macro, a mention or an inline comment.
-Galley compares each doc with its page, tells you what is missing, and won't replace that page until you confirm. It
-doesn't count column widths and table layout, and publishing resets them.
+Markdown can't hold everything a Confluence page can, such as macros, text colours and inline comments. Galley remembers
+those, and shows a macro as a card with its name (`{kept:jira macro}` in the file). When you publish, every block you didn't
+touch goes back exactly as it was. Only the blocks you edited are written again from Markdown. If one of them would lose
+something, Galley names the block and what it would lose, and waits for you to decide. It doesn't count column widths and
+table layout, and publishing resets those in the tables you edited.
+
+Pages imported with Galley 0.2 or earlier have nothing remembered yet. For those, Galley asks before it replaces a page with such parts.
 
 ## Rearrange here, then push
 
@@ -206,6 +210,7 @@ Confluence blocks. Table columns get widths that follow their text:
 | `{date:2026-01-31}` | A date |
 | `<details><summary>Title</summary>` | An expand |
 | `{toc}` `{children}` | A table of contents, a list of child pages |
+| `{kept:jira macro}` | A part only the Confluence page has. Imports write it. Move it or delete it, but don't reword it |
 | `{columns}` … `{column}` … `{/columns}` | Two or three columns |
 | A `mermaid` code block | A diagram, copied as a picture |
 

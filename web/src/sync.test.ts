@@ -18,7 +18,7 @@ test("copies the personal space here and says what is missing", async () => {
   await confluence.connect("example.atlassian.net", "reader@example.test", "mock-only-value");
   button("Import from Confluence").click();
   (await waitFor(() => button("Import"))).click();
-  await waitFor(() => expect(dialog()).toContain("Copied here. Not included: mentions"));
+  await waitFor(() => expect(dialog()).toContain("Copied here. Kept in Confluence, not editable here: mentions"));
   button("Done").click();
 });
 

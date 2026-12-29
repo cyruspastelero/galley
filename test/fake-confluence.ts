@@ -11,34 +11,54 @@ export interface FakePage {
   parentId?: string;
   version: number;
   body: AdfDoc;
+  /** Among the others under the same parent. */
+  position?: number;
+  /** "current" when left out. */
+  status?: "archived" | "trashed";
+}
+export interface FakeFolder {
+  title: string;
+  parentId: string;
+  /** "folder" when left out. */
+  type?: string;
+  position?: number;
 }
 
 /** Follows the request and response fields in Atlassian's OpenAPI files for the calls Galley makes. */
 export async function startFakeConfluence() {
   const pages = new Map<string, FakePage>();
-  const folders = new Map<string, { title: string; parentId: string }>();
-  /** Status to answer with, by path. 0 drops the connection. */
+  const folders = new Map<string, FakeFolder>();
+  /** Pages Confluence keeps in its trash. */
+  const trash = new Map<string, FakePage>();
+  /** Who the token belongs to, and how many items a list holds before it goes on in the next one. */
+  const settings = { accountId: "me-1", personalSpace: "7", listSize: 250 };
+  /** Status to answer with, by path. 0 drops the connection. With "?cursor" after the path, only for the rest of a long list. */
   const failures = new Map<string, number>();
   const attachments = new Map<string, string[]>();
   /** The home page of each space, by space id. */
   const homes = new Map<string, string>();
   /** Each runs once, before the first request it matches is answered: somebody working in Confluence at the same time. */
   const hooks: { method: string; path: RegExp; change: () => void }[] = [];
+  const typeOf = (id: string): string | null => (folders.has(id) ? (folders.get(id)?.type ?? "folder") : id ? "page" : null);
   const requests: { method: string; path: string; authorization: string }[] = [];
   const reply = (page: FakePage) => ({
     id: page.id,
-    status: "current",
+    status: page.status ?? "current",
     title: page.title,
     spaceId: page.spaceId,
     authorId: page.authorId ?? "me-1",
-    parentId: page.parentId ?? null,
+    parentId: page.parentId || null,
+    parentType: typeOf(page.parentId ?? ""),
+    position: page.position ?? null,
     version: { number: page.version },
     _links: { webui: `/spaces/ENG/pages/${page.id}` },
   });
   const childrenOf = (id: string) => [
-    ...[...pages.values()].filter((page) => page.parentId === id).map((page) => ({ id: page.id, title: page.title, type: "page", status: "current" })),
-    ...[...folders].filter(([, folder]) => folder.parentId === id).map(([key, folder]) => ({ id: key, title: folder.title, type: "folder", status: "current" })),
+    ...[...pages.values()].filter((page) => page.parentId === id).map((page) => ({ id: page.id, title: page.title, type: "page", status: page.status ?? "current", childPosition: page.position ?? null })),
+    ...[...folders].filter(([, folder]) => folder.parentId === id).map(([key, folder]) => ({ id: key, title: folder.title, type: folder.type ?? "folder", status: "current", childPosition: folder.position ?? null })),
   ];
+  const descendantsOf = (id: string, depth: number): object[] =>
+    depth === 0 ? [] : childrenOf(id).flatMap((child) => [{ ...child, parentId: id }, ...descendantsOf(child.id, depth - 1)]);
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request as AsyncIterable<Buffer>) chunks.push(chunk);
@@ -51,12 +71,20 @@ export async function startFakeConfluence() {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
-    const failure = failures.get(path);
+    const query = new URL(request.url ?? "", "http://localhost").searchParams;
+    const start = Number(query.get("cursor") ?? 0);
+    const failure = failures.get(start ? `${path}?cursor` : path);
+    const sendList = (items: object[]): void => {
+      const end = start + settings.listSize;
+      const next = new URLSearchParams([...query].filter(([name]) => name !== "cursor"));
+      next.set("cursor", String(end));
+      send(200, { results: items.slice(start, end), _links: end < items.length ? { next: `${path}?${next}` } : {} });
+    };
     if (failure === 0) return void request.socket.destroy();
     if (failure !== undefined) return send(failure, {});
     const id = /\/(?:pages|content)\/(\d+)/.exec(path)?.[1] ?? "";
     const page = pages.get(id);
-    if (path === "/wiki/rest/api/user/current") return send(200, { type: "known", accountId: "me-1", displayName: "Sam Reyes", personalSpace: { key: "7" } });
+    if (path === "/wiki/rest/api/user/current") return send(200, { type: "known", accountId: settings.accountId, displayName: "Sam Reyes", personalSpace: { key: settings.personalSpace } });
     if (request.method === "POST" && path === "/wiki/api/v2/pages") {
       const input = JSON.parse(raw) as { title: string; spaceId: string; parentId?: string; body: { value: string } };
       const created = { ...input, id: String(100 + pages.size), version: 1, body: JSON.parse(input.body.value) as AdfDoc };
@@ -64,16 +92,26 @@ export async function startFakeConfluence() {
       return send(200, reply(created));
     }
     const space = (key: string) => ({ id: key, key, name: key, homepageId: homes.get(key) ?? null });
-    const query = new URL(request.url ?? "", "http://localhost").searchParams;
     if (path === "/wiki/api/v2/spaces") return send(200, { results: [space(query.get("keys") ?? "7")], _links: {} });
     const spaceOnly = /^\/wiki\/api\/v2\/spaces\/([^/]+)$/.exec(path)?.[1];
     if (spaceOnly) return send(200, space(spaceOnly));
     const spaceId = /^\/wiki\/api\/v2\/spaces\/([^/]+)\/pages$/.exec(path)?.[1];
     if (spaceId) {
       const title = new URL(request.url ?? "", "http://localhost").searchParams.get("title");
-      const matches = [...pages.values()].filter((item) => item.spaceId === spaceId && (title === null || item.title === title) && (query.get("depth") !== "root" || !item.parentId));
-      return send(200, { results: matches.map(reply), _links: {} });
+      const wanted = query.getAll("status");
+      const matches = [...pages.values()].filter((item) => (!wanted.length || wanted.includes(item.status ?? "current")) && item.spaceId === spaceId && (title === null || item.title === title) && (query.get("depth") !== "root" || !item.parentId));
+      return sendList(matches.map(reply));
     }
+    const above = /^\/wiki\/api\/v2\/pages\/(\d+)\/descendants$/.exec(path)?.[1];
+    if (above) return pages.has(above) ? sendList(descendantsOf(above, Number(query.get("depth") ?? 2))) : send(404, {});
+    const [, kind = "", containerId = ""] = /^\/wiki\/api\/v2\/(folder|whiteboard|database|embed)s\/(\d+)$/.exec(path) ?? [];
+    if (kind) {
+      const folder = folders.get(containerId);
+      if (!folder || (folder.type ?? "folder") !== kind) return send(404, {});
+      return send(200, { id: containerId, type: kind, status: "current", title: folder.title, parentId: folder.parentId || null, parentType: typeOf(folder.parentId), position: folder.position ?? null });
+    }
+    const trashed = request.method === "GET" && query.getAll("status").includes("trashed") ? trash.get(id) : undefined;
+    if (trashed) return send(200, reply({ ...trashed, status: "trashed" }));
     if (path.endsWith("/direct-children")) return send(200, { results: childrenOf(path.split("/").at(-2) ?? ""), _links: {} });
     if (path === "/media/file") return void response.writeHead(200).end("picture bytes");
     if (path.endsWith("/download")) return void response.writeHead(302, { location: `http://localhost:${request.socket.localPort}/media/file` }).end();
@@ -91,6 +129,7 @@ export async function startFakeConfluence() {
     if (request.method === "DELETE") {
       // Confluence moves the pages under a deleted one up.
       for (const child of pages.values()) if (child.parentId === id) child.parentId = page.parentId ?? "";
+      trash.set(id, page);
       pages.delete(id);
       return void response.writeHead(204).end();
     }
@@ -111,6 +150,8 @@ export async function startFakeConfluence() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     pages,
     folders,
+    trash,
+    settings,
     homes,
     failures,
     hooks,

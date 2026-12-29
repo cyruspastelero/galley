@@ -1,15 +1,19 @@
 import { basename, extname } from "node:path";
-import { confluence } from "../core/dialects/confluence.js";
-import type { Dialect } from "../core/dialect.js";
 import { markerFor } from "../core/dialect.js";
-import { buildCopyWith } from "../core/document.js";
-import { escapeHtml } from "../core/html.js";
 import { type ImageSize, imageSize } from "../core/image-size.js";
+import { hashText } from "../core/parse.js";
 import type { Asset, Doc, Note } from "../core/types.js";
 import { type DocStore, StoreError } from "../server/store.js";
-import { type AdfDoc, assetLink, htmlToAdf, type PlacedFile, placeAssets } from "./adf.js";
+import { addressesIn, hashFiles } from "./addresses.js";
+import type { AdfNode, PlacedFile } from "./adf.js";
 import { type ConfluenceClient, ConfluenceError, type Page, type Person } from "./client.js";
+import { assertMaySend, type MirrorRecord } from "./mirrors.js";
 import { findParent, type PageLink, type PageLinks } from "./links.js";
+import { type Originals, summarizeLosses } from "./originals.js";
+import { type Draft, draftPage, type Finished } from "./page-body.js";
+import { adfToMarkdown } from "./to-markdown.js";
+
+export { countUnlinked, NOT_A_PAGE_YET, toPageBody } from "./page-body.js";
 
 export interface PublishRequest {
   path: string;
@@ -48,7 +52,18 @@ export class PublishError extends Error {
       | "busy"
       | "plan-changed"
       | "cannot-format"
-      | "wrong-site",
+      | "wrong-site"
+      | "wrong-account"
+      | "wrong-space"
+      | "unsynced"
+      | "local-only"
+      | "new-page"
+      | "no-mirror"
+      | "nested"
+      | "mirrored"
+      | "not-connected"
+      | "no-conflict"
+      | "damaged",
     message: string,
     readonly url = "",
     /** Set when the reader may agree. Send it back as `overwrite`. */
@@ -59,7 +74,6 @@ export class PublishError extends Error {
   }
 }
 
-export const NOT_A_PAGE_YET = "is not a Confluence page yet";
 export const PICTURE_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -87,27 +101,34 @@ function sizeOnPage(content: Uint8Array, isDiagram: boolean): ImageSize | null {
   return { width: Math.ceil(size.width / DIAGRAM_SCALE), height: Math.ceil(size.height / DIAGRAM_SCALE) };
 }
 
-function approvalOf(page: Page): string {
-  return `${page.id}@${page.version}`;
+/** Covers what the reader was told, so an edit that would lose more asks again. */
+function approvalOf(page: Page, losses: string[] = []): string {
+  return `${page.id}@${page.version}${losses.length ? `-${hashText(losses.join("\n"))}` : ""}`;
 }
 
-/** Pictures are links to `assetLink(n)` until `placeAssets` swaps them for uploaded files. */
-export function toPageBody(
-  { path, markdown }: Pick<Doc, "path" | "markdown">,
-  pageUrl: (path: string) => string | null,
-): { adf: AdfDoc; isFormatted: boolean; assets: Asset[]; notes: Note[] } {
-  const dialect: Dialect = {
-    ...confluence,
-    asset: (asset) => `<a href="${assetLink(asset.index)}">${escapeHtml(markerFor(asset))}</a>`,
-    resolveLocal: pageUrl,
-  };
-  const { html, isFormatted, assets, notes } = buildCopyWith(path, markdown, dialect, { dropTitle: true });
-  return { adf: htmlToAdf(html), isFormatted, assets, notes: notes.filter((note) => !note.message.startsWith("The first heading is left out")) };
+const UNKNOWN_LINKS = { picture: () => null, link: (href: string) => href };
+
+/** The page as it is now. The same version can hold more than Galley sent: ids Confluence added, or a new comment. */
+export function refresh(originals: Originals, content: AdfNode[]): Originals {
+  const known = originals.blocks.flatMap(({ nodes }) => nodes);
+  if (known.length !== content.length || known.some(({ type }, index) => type !== content[index]?.type)) return originals;
+  let next = 0;
+  const blocks = originals.blocks.map((block) => {
+    const nodes = content.slice(next, (next += block.nodes.length));
+    if (JSON.stringify(nodes) === JSON.stringify(block.nodes)) return block;
+    const { lost } = adfToMarkdown("", nodes, UNKNOWN_LINKS);
+    return { ...block, nodes, lost: lost.includes("inline comments") && !block.lost.includes("inline comments") ? [...block.lost, "inline comments"] : block.lost };
+  });
+  return { ...originals, blocks };
 }
 
-/** Links to docs that are not pages. */
-export function countUnlinked(doc: Pick<Doc, "path" | "markdown">, isPage: (path: string) => boolean): number {
-  return toPageBody(doc, (path) => (isPage(path) ? "https://galley.invalid/" : null)).notes.filter(({ message }) => message.includes(NOT_A_PAGE_YET)).length;
+function bodyOf({ content }: Finished): string {
+  return JSON.stringify({ type: "doc", version: 1, content });
+}
+
+/** The file a picture in a doc is. Empty for a diagram. */
+function pathOf(src: string): string {
+  return src ? decodeURIComponent(src.slice("/files/".length)) : "";
 }
 
 export class Publisher {
@@ -132,37 +153,51 @@ export class Publisher {
     }
   }
 
-  private async run(request: PublishRequest): Promise<PublishResult> {
+  /** Whether docs in this folder, or one of them, may go to Confluence. Returns the mirror they are in, if any. */
+  maySend(path: string | null): Promise<MirrorRecord | null> {
+    return assertMaySend(this.store.root, path, { site: this.site, accountId: this.person.accountId });
+  }
+
+  private async run(asked: PublishRequest): Promise<PublishResult> {
+    const mirror = await this.maySend(asked.path);
+    const request = mirror ? await this.keepInSpace(asked, mirror) : asked;
     const doc = await this.store.read(request.path);
     if (request.baseHash !== null && request.baseHash !== doc.hash) {
       throw new PublishError("changed-locally", "This doc changed after you opened it. Read the new version, then publish.");
     }
     const all = await this.links.all();
-    // A deleted file can leave a link behind, and its page may be deleted next.
-    const pages = new Map((await this.store.list()).flatMap(({ path }) => (all[path]?.site === this.site ? [[path, all[path].url] as const] : [])));
-    const existing = await this.findPage(request, doc, all);
-    const { adf, isFormatted, assets, notes } = toPageBody(doc, (path) => pages.get(path) ?? null);
-    const unlinked = countUnlinked(doc, (path) => pages.has(path));
-    if (!isFormatted) {
+    const linked = await this.findLinked(request, all[request.path]);
+    if (mirror && linked && linked.spaceId !== mirror.spaceId) {
+      throw new PublishError("wrong-space", `Its page is not in "${mirror.spaceName}", the space this folder copies.`, linked.url);
+    }
+    const draft = await this.draft(doc, all[request.path] ?? null, linked);
+    if (!draft.isFormatted) {
       throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
     }
-    const uploads = await this.collect(assets, request.pictures, notes);
+    if (linked) this.assertAgreed(linked, all[request.path], draft.losses, request.overwrite);
+    const existing = linked ?? (await this.findUnlinked(request, doc, all));
+    if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
+    // On a page that never had them, nothing is lost. The reader should still know that they are missing.
+    const missing = linked ? [] : summarizeLosses(draft.losses).map((message): Note => ({ level: "warning", message, line: 1 }));
+    const notes = [...draft.notes, ...missing];
+    const uploads = await this.collect(draft.assets, request.pictures, notes);
 
     let page = existing;
     if (page === null) {
-      page = await this.create(request, doc, adf, all);
+      const first = draft.finish(new Map());
+      page = await this.create(request, draft.title, first, all);
       // Remembered at once, so a failure below cannot lead to a second page.
-      await this.remember(doc, page, uploads.size === 0, unlinked);
+      await this.remember(doc, page, first, uploads.size === 0, draft.unlinked);
     }
     // Pictures need a page to belong to, so a new page is filled in with a second write.
     if (existing !== null || uploads.size > 0) {
-      const files = await this.upload(page.id, uploads, notes);
-      page = await this.client.updatePage(page, { title: doc.title, body: JSON.stringify(placeAssets(adf, files)) });
-      await this.remember(doc, page, true, unlinked);
+      const finished = draft.finish(await this.upload(page.id, uploads, notes));
+      page = await this.client.updatePage(page, { title: draft.title, body: bodyOf(finished) });
+      await this.remember(doc, page, finished, true, draft.unlinked);
     }
     return {
       url: page.url,
-      title: doc.title,
+      title: draft.title,
       created: existing === null,
       isAuthor: page.authorId === this.person.accountId,
       personName: this.person.displayName,
@@ -170,11 +205,35 @@ export class Publisher {
     };
   }
 
-  /** The page to update, or null to create one. */
-  private async findPage(request: PublishRequest, doc: Doc, all: Record<string, PageLink>): Promise<Page | null> {
-    const link = all[request.path];
-    const linked = request.pageId === null || request.pageId === link?.pageId ? await this.findLinked(link, request.overwrite) : null;
-    return linked ?? this.findUnlinked(request, doc, all);
+  private async keepInSpace(request: PublishRequest, { spaceId, spaceName, nodes }: MirrorRecord): Promise<PublishRequest> {
+    const { parentId } = request;
+    const isElsewhere =
+      (request.spaceId !== null && request.spaceId !== spaceId) ||
+      (parentId && !nodes.some(({ id }) => id === parentId) && (await this.client.page(parentId))?.spaceId !== spaceId);
+    if (isElsewhere) throw new PublishError("wrong-space", `Docs in this folder only go to "${spaceName}".`);
+    return { ...request, spaceId };
+  }
+
+  /** What publishing this doc would do to its page, or make when there is none. Reads from Confluence, but changes nothing. */
+  async draft(doc: Doc, linked: PageLink | null, page: Page | null): Promise<Draft> {
+    const all = await this.links.all();
+    // A deleted file can leave a link behind, and its page may be deleted next.
+    const pages = new Map((await this.store.list()).flatMap(({ path }) => (all[path]?.site === this.site ? [[path, all[path].url] as const] : [])));
+    const link = linked?.site === this.site ? linked : null;
+    const saved = link ? await this.links.originals(link) : null;
+    const isSamePage = page !== null && page.id === link?.pageId;
+    const originals = saved && isSamePage && page.version === link.version ? await this.refreshed(saved, page) : saved;
+    const pictures = await hashFiles(this.store, doc.assets.flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : [])));
+    const pageOf = (path: string): string | null => (all[path]?.site === this.site ? `${this.site}/${all[path].pageId}` : null);
+    const draft = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
+    if (saved || !isSamePage || !link?.lost?.length) return draft;
+    return { ...draft, losses: [`This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] };
+  }
+
+  private async refreshed(originals: Originals, { id, version }: Page): Promise<Originals> {
+    const { page, body } = await this.client.body(id);
+    const content = (body as AdfNode | null)?.content;
+    return page.version === version && Array.isArray(content) ? refresh(originals, content) : originals;
   }
 
   /** A page Galley did not make from this doc. Creating a second one would fail or leave two copies, so the reader decides. */
@@ -198,25 +257,25 @@ export class Publisher {
     throw new PublishError("page-exists", message, page.url, approvalOf(page));
   }
 
-  private async findLinked(link: PageLink | undefined, overwrite: string | null): Promise<Page | null> {
-    if (!link) return null;
+  /** The page this doc is linked to. Null when it has none, it is gone, or the reader chose another one. */
+  private async findLinked(request: PublishRequest, link: PageLink | undefined): Promise<Page | null> {
+    if (!link || (request.pageId !== null && request.pageId !== link.pageId)) return null;
     if (link.site !== this.site) {
       throw new PublishError("wrong-site", `This doc was published to ${link.site}, but you are connected to ${this.site}.`, link.url);
     }
-    const page = await this.client.page(link.pageId);
-    if (!page || overwrite === approvalOf(page)) return page;
-    const isEdited = page.version !== link.version;
-    const reasons = [
-      ...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []),
-      ...(link.lost?.length ? [`This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] : []),
-    ];
-    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join(" "), page.url, approvalOf(page));
-    return page;
+    return this.client.page(link.pageId);
   }
 
-  private create(request: PublishRequest, doc: Doc, adf: AdfDoc, all: Record<string, PageLink>): Promise<Page> {
+  private assertAgreed(page: Page, link: PageLink | undefined, losses: string[], overwrite: string | null): void {
+    if (overwrite === approvalOf(page, losses)) return;
+    const isEdited = page.version !== link?.version;
+    const reasons = [...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []), ...summarizeLosses(losses)];
+    if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join("\n"), page.url, approvalOf(page, losses));
+  }
+
+  private create(request: PublishRequest, title: string, finished: Finished, all: Record<string, PageLink>): Promise<Page> {
     const { spaceId, parentId } = this.destination(request, all);
-    return this.client.createPage(spaceId, parentId, { title: doc.title, body: JSON.stringify(placeAssets(adf, new Map())) });
+    return this.client.createPage(spaceId, parentId, { title, body: bodyOf(finished) });
   }
 
   private destination(request: PublishRequest, all: Record<string, PageLink>): { spaceId: string; parentId: string | null } {
@@ -239,7 +298,7 @@ export class Publisher {
   }
 
   private async toUpload(asset: Asset, drawn: Uint8Array<ArrayBuffer> | undefined): Promise<Upload | null> {
-    const path = asset.src ? decodeURIComponent(asset.src.slice("/files/".length)) : "";
+    const path = pathOf(asset.src);
     const name = path ? `${asset.index}-${basename(path).replace(/["\\\p{Cc}]/gu, "-")}` : `diagram-${asset.index}`;
     if (drawn) return { name: `${name.replace(/\.[^.]+$/, "")}.png`, type: "image/png", content: drawn };
     const type = PICTURE_TYPES[extname(path).toLowerCase()];
@@ -265,15 +324,18 @@ export class Publisher {
     return placed;
   }
 
-  private remember(doc: Doc, page: Page, isComplete: boolean, unlinked: number): Promise<void> {
-    return this.links.set(doc.path, {
+  private remember(doc: Doc, page: Page, { lost, isWhole, originals }: Finished, isComplete: boolean, unlinked: number): Promise<void> {
+    const link: PageLink = {
       pageId: page.id,
       spaceId: page.spaceId,
       site: this.site,
       url: page.url,
       version: page.version,
       hash: isComplete ? doc.hash : "",
+      ...(lost.length ? { lost } : {}),
+      ...(isWhole ? { isImported: true } : {}),
       ...(unlinked ? { unlinked } : {}),
-    });
+    };
+    return this.links.set(doc.path, link, originals);
   }
 }

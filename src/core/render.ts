@@ -2,7 +2,7 @@ import type { FootnoteDefinition, List, ListItem, PhrasingContent, Table } from 
 import { toString } from "mdast-util-to-string";
 import type { Dialect, Macro, StatusColor, TaskItem } from "./dialect.js";
 import { classifyLink, encodePath, escapeHtml, slugify } from "./html.js";
-import { type FlowNode, markerIn, type ParsedDoc, recogniseAll, type References } from "./parse.js";
+import { type FlowNode, keptIn, markerIn, type ParsedDoc, recogniseAll, type References } from "./parse.js";
 import { cellText, columnWidths } from "./table-width.js";
 import type { Asset, Heading, Note } from "./types.js";
 
@@ -14,6 +14,8 @@ export interface Rendered {
   headings: Heading[];
   assets: Asset[];
   notes: Note[];
+  /** The same notes, by block. The footnotes come last. */
+  blockNotes: Note[][];
 }
 
 interface Place {
@@ -25,16 +27,26 @@ interface Place {
 }
 
 const MOST_COLUMNS = 7;
-const INLINE_TOKEN = /\{status:(?:(neutral|purple|blue|red|yellow|green):)?([^{}\n]+)\}|\{date:(\d{4}-\d{2}-\d{2})\}/gi;
+const INLINE_TOKEN = /\{status:(?:(neutral|purple|blue|red|yellow|green):)?([^{}\n]+)\}|\{date:(\d{4}-\d{2}-\d{2})\}|\{kept:([^{}\n]+)\}/gi;
 const MACROS: Record<Macro, string> = { toc: "table of contents", children: "list of child pages" };
 /** Words in braces that only mean something alone on a line. */
 const BLOCK_MARKER = /\{(?:toc|children|\/?columns|column)\}/gi;
+/** Ends the name in the note about a `{kept:…}` part. */
+export const ONLY_IN_CONFLUENCE = "is only in Confluence.";
 const PAIRED_TAGS = new Set(["kbd", "sub", "sup", "u"]);
 
 export function renderDoc(doc: ParsedDoc, docPath: string, dialect: Dialect): Rendered {
   const renderer = new Renderer(doc.references, docPath, dialect);
-  const blocks = doc.blocks.map(({ node, line }) => renderer.flow([node], { isNested: false, line }));
-  return { blocks, footnotes: renderer.footnoteList(), headings: renderer.headings, assets: renderer.assets, notes: renderer.notes };
+  const blockNotes: Note[][] = [];
+  const noted = (render: () => string): string => {
+    const before = renderer.notes.length;
+    const html = render();
+    blockNotes.push(renderer.notes.slice(before));
+    return html;
+  };
+  const blocks = doc.blocks.map(({ node, line }) => noted(() => renderer.flow([node], { isNested: false, line })));
+  const footnotes = noted(() => renderer.footnoteList());
+  return { blocks, footnotes, headings: renderer.headings, assets: renderer.assets, notes: renderer.notes, blockNotes };
 }
 
 function misplaced(marker: string): string {
@@ -89,6 +101,8 @@ class Renderer {
       case "paragraph": {
         const marker = place.isNested ? null : markerIn(node);
         if (marker === "toc" || marker === "children") return this.macro(marker, place);
+        const kept = keptIn(node);
+        if (kept !== null) return this.kept(kept, true, place);
         return this.dialect.paragraph(this.inline(node.children, place));
       }
       case "heading": {
@@ -129,6 +143,11 @@ class Renderer {
     const html = this.dialect.macro(macro);
     if (!html) this.note("info", `The ${MACROS[macro]} only works in Confluence, so it is left out here.`, place);
     return html;
+  }
+
+  private kept(label: string, isAlone: boolean, place: Place): string {
+    this.note("info", `"${label}" ${ONLY_IN_CONFLUENCE} It stays on the page as long as its block here is not edited, but it cannot be copied.`, place);
+    return this.dialect.kept(label, isAlone);
   }
 
   private rawHtml(value: string, place: Place): string {
@@ -290,8 +309,9 @@ class Renderer {
     for (const match of value.matchAll(INLINE_TOKEN)) {
       html += escapeHtml(value.slice(end, match.index));
       end = match.index + match[0].length;
-      const [whole, color, label, date] = match;
-      if (label !== undefined) html += this.dialect.status((color?.toLowerCase() ?? "neutral") as StatusColor, label.trim());
+      const [whole, color, label, date, kept] = match;
+      if (kept !== undefined) html += this.kept(kept.trim(), false, place);
+      else if (label !== undefined) html += this.dialect.status((color?.toLowerCase() ?? "neutral") as StatusColor, label.trim());
       else if (date !== undefined && isRealDate(date)) html += this.dialect.date(date);
       else {
         this.warn(`"${whole}" is not a real date.`, place);

@@ -126,6 +126,30 @@ test("a page that already exists is updated only after a second click, in the sp
   button("Close publish panel").click();
 });
 
+test("an edit that would lose part of the page names it, and going back is the easy choice", async () => {
+  await openExistingPage();
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!url.endsWith("/publish")) return transport(url, init);
+    sent.push(JSON.parse(String(init?.body)).overwrite);
+    if (sent.length > 2) return transport(url, init);
+    const error = '"Careful now" was changed. It would lose: text colours.';
+    return Response.json({ code: "would-lose-content", url: "https://example.atlassian.net/wiki/pages/9", error, approval: "9@3-ab" }, { status: 409 });
+  });
+  button("Update page").click();
+  (await waitFor(() => panelButton("Update page"))).click();
+  const back = await waitFor(() => panelButton("Go back"));
+  expect(document.querySelector(".publish [role=alert]")?.textContent).toContain("Careful now");
+  expect(back.className).toBe("primary");
+  expect(document.activeElement).toBe(back);
+  expect(panelButton("Publish without these parts").className).not.toContain("primary");
+  back.click();
+  (await waitFor(() => panelButton("Update page"))).click();
+  (await waitFor(() => panelButton("Publish without these parts"))).click();
+  await waitFor(() => expect(sent).toEqual([undefined, undefined, "9@3-ab"]));
+  button("Close publish panel").click();
+});
+
 test("the publishing save waits for an outstanding write and later keystrokes", async () => {
   const proof = new Proof("README.md", "test-pending");
   await proof.refresh();
