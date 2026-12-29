@@ -1,14 +1,11 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, lutimes, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { lstat, lutimes } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { DocVersion, Fate, Writer } from "../core/types.js";
+import { DOC_FOLDER, isPrivate, makeFolder, namesIn, readFrom, realFolder, remove, TEMPORARY_FILE, TEXT_FILE, VERSION_FILE, writeWhole } from "./history-files.js";
 import { drop, type Entry, thin } from "./history-limits.js";
 
-const FOLDER = [".galley", "history"] as const;
 const TIDY_EVERY_MS = 24 * 60 * 60_000;
-/** A text is written before the version that names it, perhaps by another process. */
-const UNUSED_MS = 60 * 60_000;
 /** Within this time, a change seen on disk and one that says who made it are the same change. */
 const SAME_MS = 10_000;
 const TIME_LENGTH = 9;
@@ -19,7 +16,7 @@ const WORDS: Record<Writer | Fate, string> = {
   found: "First seen by Galley",
   disk: "Changed on disk",
   edited: "Edited in Galley",
-  galley: "Changed by Galley",
+  galley: "Written by Galley",
   synced: "Synced from Confluence",
   restored: "Restored",
   moved: "Moved here from",
@@ -35,7 +32,6 @@ interface Kept extends Entry {
   home: string;
 }
 
-const hasCode = (error: unknown, code: string): boolean => error instanceof Error && "code" in error && error.code === code;
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const slashed = (path: string): string => path.split(sep).join("/");
 /** Disks that ignore case know a doc by several names. */
@@ -48,39 +44,6 @@ function newId(): string {
   return last.toString(36).padStart(TIME_LENGTH, "0") + (randomBytes(4).readUInt32BE() % 36 ** 4).toString(36).padStart(4, "0");
 }
 
-/** Null when it is not there. A link or a pipe is not something Galley put there. */
-async function readPlain(file: string): Promise<string | null> {
-  try {
-    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    try {
-      return (await handle.stat()).isFile() ? await handle.readFile("utf8") : null;
-    } finally {
-      await handle.close();
-    }
-  } catch (error: unknown) {
-    if (["ENOENT", "ENOTDIR", "ELOOP", "ENXIO"].some((code) => hasCode(error, code))) return null;
-    throw error;
-  }
-}
-
-/** Beside the file, then swapped, so nobody ever reads half of it. */
-async function writeWhole(file: string, text: string): Promise<void> {
-  const temporary = join(dirname(file), `.${randomUUID()}.tmp`);
-  try {
-    await writeFile(temporary, text, { flag: "wx", mode: 0o600 });
-    await rename(temporary, file);
-  } catch (error: unknown) {
-    await rm(temporary, { force: true });
-    throw error;
-  }
-}
-
-const isFolder = (path: string): Promise<boolean> => lstat(path).then((info) => info.isDirectory(), () => false);
-
-async function isHome(folder: string): Promise<boolean> {
-  return (await isFolder(join(folder, FOLDER[0]))) && isFolder(join(folder, ...FOLDER));
-}
-
 function parseEntry(id: string, text: string | null): Entry | null {
   let data: unknown = null;
   try {
@@ -89,11 +52,25 @@ function parseEntry(id: string, text: string | null): Entry | null {
     return null; // Not something Galley wrote.
   }
   if (typeof data !== "object" || data === null) return null;
-  const { by, hash, size, other } = data as Partial<Record<keyof Entry, unknown>>;
+  const { by, hash, size, other, held } = data as Partial<Record<keyof Entry, unknown>>;
   if (typeof by !== "string" || !Object.hasOwn(WORDS, by) || typeof hash !== "string" || !HASH.test(hash) || typeof size !== "number") return null;
   const isInside = typeof other === "string" && other.split("/").every((part) => part !== "" && !part.startsWith("."));
-  return { id, time: parseInt(id.slice(0, TIME_LENGTH), 36), by: by as Entry["by"], hash, size, ...(isInside ? { other } : {}) };
+  return { id, time: parseInt(id.slice(0, TIME_LENGTH), 36), by: by as Entry["by"], hash, size, ...(isInside ? { other } : {}), ...(held === true ? { held } : {}) };
 }
+
+const told = new Set<string>();
+/** A command can open the same folder more than once. */
+function tellOnce(message: string): void {
+  if (!told.has(message)) process.stderr.write(`galley: ${message}\n`);
+  told.add(message);
+}
+
+const byId = (a: Entry, b: Entry): number => (a.id < b.id ? -1 : 1);
+
+/** Of the versions of one doc, oldest first. */
+const idsIn = async (home: string, doc: string): Promise<string[]> => (await namesIn(VERSION_FILE, home, "docs", doc)).map((name) => name.slice(0, -".json".length));
+
+const describe = ({ id, time, by, size, other }: Entry): DocVersion => ({ id, time: new Date(time).toISOString(), by, what: other && FATES.has(by) ? `${WORDS[by]} ${other}` : WORDS[by], size });
 
 /**
  * Every version of a doc that Galley saw, in `.galley/history`. Each text and each version is a file of its own that never
@@ -103,9 +80,11 @@ function parseEntry(id: string, text: string | null): Entry | null {
  */
 export class History {
   /** Told once why old versions cannot be kept. */
-  onProblem: (message: string) => void = (message) => void process.stderr.write(`galley: ${message}\n`);
+  onProblem: (message: string) => void = tellOnce;
   problem: string | null = null;
   private readonly known = new Map<string, Map<string, Entry | null>>();
+  /** The text that this process saw last, so a command that reads a doc three times looks here once. */
+  private readonly lastSeen = new Map<string, string>();
   private readonly tidied = new Map<string, number>();
   private tidying: Promise<void> = Promise.resolve();
 
@@ -115,16 +94,33 @@ export class History {
   /** The text of a doc as it is, before anything replaces it. The version that holds it, or null when it could not be kept. */
   seen(file: string, markdown: string): Promise<string | null> {
     return this.trying(async () => {
-      const newest = (await this.entries(file)).at(-1);
+      const newest = await this.newest(file);
       if (newest && !isOver(newest) && newest.hash === sha(markdown)) return newest.id;
       return this.add(file, markdown, newest ? "disk" : "found");
+    });
+  }
+
+  /** The same for a command that only reads the doc. */
+  async read(file: string, markdown: string): Promise<void> {
+    const hash = sha(markdown);
+    if (this.lastSeen.get(file) === hash) return;
+    this.lastSeen.set(file, hash);
+    await this.seen(file, markdown);
+  }
+
+  /** Keeps the newest version from being thinned, for an agent that is told about it. */
+  async hold(file: string): Promise<void> {
+    await this.trying(async () => {
+      const newest = await this.newest(file);
+      if (newest?.by !== "edited" || newest.held) return null;
+      return this.write(newest.home, file, { by: newest.by, hash: newest.hash, size: newest.size, held: true });
     });
   }
 
   /** The text of a doc after Galley changed it. */
   note(file: string, markdown: string, by: Writer): Promise<string | null> {
     return this.trying(async () => {
-      const newest = (await this.entries(file)).at(-1);
+      const newest = await this.newest(file);
       const isSame = newest && !isOver(newest) && newest.hash === sha(markdown);
       const isAnonymous = newest && (newest.by === "disk" || newest.by === "found") && Date.now() - newest.time < SAME_MS;
       return isSame && !isAnonymous ? newest.id : this.add(file, markdown, by);
@@ -135,7 +131,7 @@ export class History {
     await this.trying(async () => {
       let home = await this.homeOf(from);
       while (!to.startsWith(home + sep) && home !== dirname(home)) home = dirname(home);
-      if (!(await isHome(home))) home = this.base;
+      if (!(await this.homes(from)).includes(home)) home = this.base;
       const [source, target] = [from, to].map((file) => slashed(relative(home, file))) as [string, string];
       const id = await this.add(to, markdown, "moved", source, home);
       if (folderFor(source) !== folderFor(target)) await this.add(from, markdown, "left", target, home);
@@ -145,7 +141,7 @@ export class History {
 
   async ended(file: string, by: "trashed" | "deleted"): Promise<void> {
     await this.trying(async () => {
-      const newest = (await this.entries(file)).at(-1);
+      const newest = await this.newest(file);
       if (!newest || isOver(newest)) return null;
       return this.write(await this.homeOf(file), file, { by, hash: newest.hash, size: newest.size });
     });
@@ -153,14 +149,30 @@ export class History {
 
   /** Newest first. What was at this path, and where the doc was before it moved here. */
   async versions(file: string): Promise<DocVersion[]> {
-    return (await this.merged(file)).map(({ id, time, by, size, other }) => ({ id, time: new Date(time).toISOString(), by, what: other && FATES.has(by) ? `${WORDS[by]} ${other}` : WORDS[by], size })).reverse();
+    return joinSame(await this.all(file)).map(describe).reverse();
+  }
+
+  /** One version, also one that the list shows together with another. */
+  async find(file: string, id: string): Promise<DocVersion | null> {
+    const found = await this.entry(file, id);
+    return found ? describe(found) : null;
+  }
+
+  /** True when this is the text of that version. */
+  async isText(file: string, id: string, markdown: string): Promise<boolean> {
+    return (await this.entry(file, id))?.hash === sha(markdown);
   }
 
   /** Null when there is no such version, or its text is gone or was changed. */
   async text(file: string, id: string): Promise<string | null> {
-    const found = (await this.merged(file)).find((entry) => entry.id === id);
-    const text = found ? await readPlain(this.textFile(found.home, found.hash)) : null;
+    const found = await this.entry(file, id);
+    const text = found ? await readFrom(`${found.hash}.md`, found.home, "texts") : null;
     return text !== null && sha(text) === found?.hash ? text : null;
+  }
+
+  /** An id comes from outside. It is only compared, never made part of a path, and has to look like one all the same. */
+  private async entry(file: string, id: string): Promise<Kept | null> {
+    return ID.test(id) ? ((await this.all(file)).find((entry) => entry.id === id) ?? null) : null;
   }
 
   /** Waits for what runs in the background. */
@@ -170,24 +182,21 @@ export class History {
 
   /** Drops what is over the limits, and texts that nothing needs any more. */
   async tidy(home: string): Promise<void> {
-    const docs = join(home, ...FOLDER, "docs");
-    const names = await readdir(docs).catch(() => []);
     const all = new Map<string, Entry[]>();
-    for (const name of names) all.set(join(docs, name), await this.read(join(docs, name)));
+    for (const doc of await namesIn(DOC_FOLDER, home, "docs")) {
+      all.set(doc, await this.entriesIn(home, doc));
+      for (const name of await namesIn(TEMPORARY_FILE, home, "docs", doc)) await remove(name, home, ["docs", doc], true);
+    }
     const over = new Set(drop([...all.values()], Date.now()));
     const used = new Set<string>();
-    for (const [folder, entries] of all) {
+    for (const [doc, entries] of all) {
       for (const entry of entries) {
-        if (over.has(entry)) await rm(join(folder, `${entry.id}.json`), { force: true });
-        else used.add(entry.hash);
+        if (over.has(entry)) await remove(`${entry.id}.json`, home, ["docs", doc]);
+        else used.add(`${entry.hash}.md`);
       }
     }
-    const texts = join(home, ...FOLDER, "texts");
-    for (const name of await readdir(texts).catch(() => [])) {
-      if (used.has(name.replace(/\.md$/, ""))) continue;
-      const info = await lstat(join(texts, name)).catch(() => null);
-      if (info?.isFile() && Date.now() - info.mtimeMs > UNUSED_MS) await rm(join(texts, name), { force: true });
-    }
+    for (const name of await namesIn(TEXT_FILE, home, "texts")) if (!used.has(name)) await remove(name, home, ["texts"], true);
+    for (const name of await namesIn(TEMPORARY_FILE, home, "texts")) await remove(name, home, ["texts"], true);
   }
 
   private async trying(work: () => Promise<string | null>): Promise<string | null> {
@@ -215,16 +224,16 @@ export class History {
   private async write(home: string, file: string, entry: Omit<Entry, "id" | "time">): Promise<string> {
     const id = newId();
     const path = slashed(relative(home, file));
-    const folder = await this.folder(home, "docs", folderFor(path));
+    const doc = folderFor(path);
+    const folder = await makeFolder(home, "docs", doc);
     await writeWhole(join(folder, `${id}.json`), JSON.stringify({ path, ...entry }));
-    if (entry.by === "edited") for (const { id: old } of thin(await this.read(folder), Date.now())) await rm(join(folder, `${old}.json`), { force: true });
+    if (entry.by === "edited") for (const { id: old } of thin(await this.entriesIn(home, doc), Date.now())) await remove(`${old}.json`, home, ["docs", doc]);
     await this.tidyDaily(home);
     return id;
   }
 
   private async keepText(home: string, hash: string, markdown: string): Promise<void> {
-    await this.folder(home, "texts");
-    const file = this.textFile(home, hash);
+    const file = join(await makeFolder(home, "texts"), `${hash}.md`);
     const now = new Date();
     const info = await lstat(file).catch(() => null);
     // The new time tells a process that is tidying up that this text is in use.
@@ -232,57 +241,56 @@ export class History {
     await writeWhole(file, markdown);
   }
 
-  private textFile(home: string, hash: string): string {
-    return join(home, ...FOLDER, "texts", `${hash}.md`);
-  }
-
-  /** Makes the folder one part at a time, and refuses a link, which could lead out of the docs folder. */
-  private async folder(home: string, ...inside: string[]): Promise<string> {
-    let path = home;
-    for (const part of [...FOLDER, ...inside]) {
-      path = join(path, part);
-      await mkdir(path, { mode: 0o700 }).catch((error: unknown) => {
-        if (!hasCode(error, "EEXIST")) throw error;
-      });
-      if (!(await isFolder(path))) throw new Error(`${path} is not a folder.`);
-      if (part !== FOLDER[1]) continue;
-      await writeFile(join(path, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 }).catch((error: unknown) => {
-        if (!hasCode(error, "EEXIST")) throw error;
-      });
-    }
-    return path;
-  }
-
-  /** The nearest history at or above the doc, so the app and a command run in a folder inside use the same one. */
+  /** The nearest one, so the app and a command run in a folder inside use the same. */
   private async homeOf(file: string): Promise<string> {
     return (await this.homes(file))[0] ?? this.base;
   }
 
+  /**
+   * Folders with a history, from the doc up to the folder that was opened. Above that only the reader's own, because in a
+   * shared place such as /tmp somebody else could wait there for copies of the docs.
+   */
   private async homes(file: string): Promise<string[]> {
     const found: string[] = [];
     for (let folder = dirname(file); ; folder = dirname(folder)) {
-      if (await isHome(folder)) found.push(folder);
+      const isOpened = folder === this.base || folder.startsWith(this.base + sep);
+      if ((await realFolder(folder)) && (isOpened || (await isPrivate(folder)))) found.push(folder);
       if (folder === dirname(folder)) return found;
     }
   }
 
   /** Under this path only, oldest first. */
   private async entries(file: string): Promise<Kept[]> {
-    const found = await Promise.all((await this.homes(file)).map(async (home) => (await this.read(join(home, ...FOLDER, "docs", folderFor(slashed(relative(home, file)))))).map((entry) => ({ ...entry, home }))));
-    return found.flat().sort((a, b) => (a.id < b.id ? -1 : 1));
+    const found = await Promise.all((await this.homes(file)).map(async (home) => (await this.entriesIn(home, folderFor(slashed(relative(home, file))))).map((entry) => ({ ...entry, home }))));
+    return found.flat().sort(byId);
   }
 
-  private async read(folder: string): Promise<Entry[]> {
-    if (!(await isFolder(folder))) return [];
-    const ids = (await readdir(folder)).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)).filter((id) => ID.test(id));
-    const before = this.known.get(folder);
+  /** The last one of those, without reading the others. */
+  private async newest(file: string): Promise<Kept | null> {
+    let last: Kept | null = null;
+    for (const home of await this.homes(file)) {
+      const doc = folderFor(slashed(relative(home, file)));
+      for (const id of (await idsIn(home, doc)).reverse()) {
+        if (last && last.id > id) break;
+        const entry = parseEntry(id, await readFrom(`${id}.json`, home, "docs", doc));
+        if (!entry) continue;
+        last = { ...entry, home };
+        break;
+      }
+    }
+    return last;
+  }
+
+  private async entriesIn(home: string, doc: string): Promise<Entry[]> {
+    const folder = join(home, doc);
+        const before = this.known.get(folder);
     const now = new Map<string, Entry | null>();
-    for (const id of ids.sort()) now.set(id, before?.get(id) ?? parseEntry(id, await readPlain(join(folder, `${id}.json`))));
+    for (const id of await idsIn(home, doc)) now.set(id, before?.get(id) ?? parseEntry(id, await readFrom(`${id}.json`, home, "docs", doc)));
     this.known.set(folder, now);
     return [...now.values()].filter((entry) => entry !== null);
   }
 
-  private async merged(file: string): Promise<Kept[]> {
+  private async all(file: string): Promise<Kept[]> {
     const found = new Map<string, Kept>();
     const visited = new Map<string, number>();
     const waiting: [file: string, before: number][] = [[file, Infinity]];
@@ -296,13 +304,13 @@ export class History {
         if (entry.by === "moved" && entry.other) waiting.push([join(entry.home, ...entry.other.split("/")), entry.time]);
       }
     }
-    return joinSame([...found.values()].sort((a, b) => (a.id < b.id ? -1 : 1)));
+    return [...found.values()].sort(byId);
   }
 
   private async tidyDaily(home: string): Promise<void> {
     if (Date.now() - (this.tidied.get(home) ?? 0) < TIDY_EVERY_MS) return;
     this.tidied.set(home, Date.now());
-    const marker = join(home, ...FOLDER, "tidied");
+    const marker = join(await makeFolder(home), "tidied");
     const info = await lstat(marker).catch(() => null);
     if (info && Date.now() - info.mtimeMs < TIDY_EVERY_MS) return;
     await writeWhole(marker, "");
@@ -317,6 +325,7 @@ function joinSame(entries: Kept[]): Kept[] {
     const before = joined.at(-1);
     if (!before || before.hash !== entry.hash || FATES.has(entry.by) || isOver(before)) joined.push(entry);
     else if ((before.by === "disk" || before.by === "found") && entry.by !== "disk" && entry.by !== "found" && entry.time - before.time < SAME_MS) joined[joined.length - 1] = { ...before, by: entry.by };
+    else if (entry.held) joined[joined.length - 1] = { ...before, id: entry.id };
   }
   return joined;
 }

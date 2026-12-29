@@ -7,6 +7,8 @@ export const LIMITS = {
   age: 90 * 24 * 60 * 60_000,
   /** Of all texts together, in characters. */
   size: 200_000_000,
+  /** Whatever their size, because an agent may still be at work on them. */
+  recent: 24 * 60 * 60_000,
 } as const;
 
 const BURST_MS = 60_000;
@@ -21,6 +23,8 @@ export interface Entry {
   size: number;
   /** Where the doc was, or went, when it moved. In the same history, like the path it is under. */
   other?: string;
+  /** An agent was told about this version and may ask for it again, so it is not thinned. */
+  held?: boolean;
 }
 
 /**
@@ -38,7 +42,7 @@ export function thin(entries: readonly Entry[], now: number): Entry[] {
       longest = null;
     }
     const next = entries[index + 1];
-    const isTyped = entry.by === "edited" && (!next || next.by === "edited");
+    const isTyped = entry.by === "edited" && !entry.held && (!next || next.by === "edited");
     const isSettled = !!next && now - next.time > SETTLED_MS;
     if (index === 0 || !isTyped || !isSettled || entry.time - kept >= BURST_MS) {
       kept = entry.time;
@@ -62,7 +66,8 @@ export function drop(docs: readonly (readonly Entry[])[], now: number): Entry[] 
     users.set(hash, (users.get(hash) ?? 0) + 1);
   }
   return older.filter((entry) => {
-    if (now - entry.time <= LIMITS.age && size <= LIMITS.size) return false;
+    const isRecent = now - entry.time <= LIMITS.recent;
+    if (now - entry.time <= LIMITS.age && (isRecent || size <= LIMITS.size)) return false;
     const left = (users.get(entry.hash) ?? 1) - 1;
     users.set(entry.hash, left);
     if (left === 0) size -= entry.size;

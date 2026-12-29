@@ -34,12 +34,15 @@ export interface Problem {
   url?: string;
   /** What `--overwrite` needs once the reader agrees. */
   approval?: string;
+  /** The command to run next. */
+  next?: string;
 }
 
 export function describeError(error: unknown): Problem {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof PublishError) return { code: error.code, message, ...(error.url ? { url: error.url } : {}), ...(error.approval ? { approval: error.approval } : {}) };
-  if (error instanceof StoreError || error instanceof UsageError) return { code: error.code, message };
+  if (error instanceof UsageError) return { code: error.code, message, ...(error.next ? { next: error.next } : {}) };
+  if (error instanceof StoreError) return { code: error.code, message };
   if (error instanceof ImportError || error instanceof SettingsError) return { code: "usage", message };
   if (error instanceof DrawioError) return { code: error.code, message };
   if (error instanceof ConfluenceError) return { code: error.code, message };

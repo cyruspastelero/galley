@@ -9,7 +9,6 @@ import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget } from "../core/types.js";
 import { startServer, VERSION } from "../server/server.js";
 import { createFromTemplate } from "../server/new-doc.js";
-import { DocStore } from "../server/store.js";
 import { openBrowser } from "./browser.js";
 import { connect, disconnect, importPages, list, move, publish, push } from "./confluence.js";
 import { diagrams } from "./diagrams.js";
@@ -22,7 +21,7 @@ import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 import { writeClipboard } from "./clipboard.js";
-import { count, locate } from "./locate.js";
+import { count, locate, openDocs } from "./locate.js";
 
 const DEFAULT_PORT = 4517;
 const PORT_ATTEMPTS = 20;
@@ -54,7 +53,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               such a name off
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
   galley history <file.md>    List the versions of a doc that Galley saw, newest first. Also for a doc that is gone
-                              --show <version> prints one  --restore <version> puts it back, and keeps the text it replaces
+                              --show <version> prints one  --since <version> lists what changed after it, and what is gone
+                              --restore <version> --from <version you saw last> puts one back. Keeps the text it replaces,
+                              and stops when the doc has changed since
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
   galley connect              Show the connected sites, and connect one more (the token goes in the macOS Keychain)
                               Each site keeps its own account, and Galley uses the one the docs or the address belong to
@@ -110,7 +111,7 @@ function report(lines: string[]): void {
 async function create(file: string, template: string, title: string | undefined, isJson: boolean): Promise<void> {
   if (!templates.some(({ id }) => id === template)) throw new UsageError(`There is no template "${template}". Use one of: ${templates.map(({ id }) => id).join(", ")}.`);
   await mkdir(dirname(resolve(file)), { recursive: true });
-  const store = await DocStore.open(dirname(resolve(file)));
+  const store = await openDocs(dirname(resolve(file)));
   const made = (await createFromTemplate(store, basename(file), title ?? titleFromPath(basename(file)), template))!;
   const under = made.under.map((path) => resolve(dirname(resolve(file)), path));
   if (isJson) printJson({ file: resolve(file), title: made.doc.title, ...(under.length ? { under } : {}) });
@@ -129,7 +130,7 @@ async function check(files: string[], isJson: boolean): Promise<void> {
       continue;
     }
     const { root, path } = locate(file, process.cwd());
-    const { notes: found, assets, markdown } = await (await DocStore.open(root)).read(path);
+    const { notes: found, assets, markdown } = await (await openDocs(root)).read(path);
     const notes = [...found, ...(await diagramNotes(markdown, { root, path }))];
     warnings += notes.filter((note) => note.level === "warning").length;
     results.push({ file, notes, pictures: assets.length });
@@ -145,7 +146,7 @@ async function check(files: string[], isJson: boolean): Promise<void> {
 async function copy(file: string, target: string): Promise<void> {
   if (!TARGETS.includes(target)) throw new UsageError(`--to must be one of: ${TARGETS.join(", ")}.`);
   const { root, path } = locate(file, process.cwd());
-  const doc = await (await DocStore.open(root)).read(path);
+  const doc = await (await openDocs(root)).read(path);
   const result = buildCopy(path, doc.markdown, target as CopyTarget);
   await writeClipboard(result.html, result.text);
   print(`Copied ${file} for ${target}.`);
@@ -185,7 +186,9 @@ async function main(): Promise<void> {
       yes: { type: "boolean", default: false },
       authors: { type: "boolean", default: false },
       show: { type: "string" },
+      since: { type: "string" },
       restore: { type: "string" },
+      from: { type: "string" },
       anyway: { type: "boolean", default: false },
       into: { type: "string", default: "." },
       "no-children": { type: "boolean", default: false },
@@ -234,7 +237,7 @@ async function main(): Promise<void> {
     case "push":
       return push(rest[0] ?? ".", { space: values.space, apply: values.apply, site: values.site, isJson: values.json });
     case "history":
-      return history(needFile(), { show: values.show, restore: values.restore, isJson: values.json });
+      return history(needFile(), { show: values.show, since: values.since, restore: values.restore, from: values.from, isJson: values.json });
     case "copy":
       return copy(needFile(), values.to);
     case "connect":
@@ -257,6 +260,7 @@ main().catch((error: unknown) => {
   else {
     process.stderr.write(`galley: ${printable(problem.message)}\n`);
     if (problem.approval) process.stderr.write(`${printable(problem.url ?? "")}\nTo go ahead, run it again with --overwrite ${problem.approval}\n`);
+    if (problem.next) process.stderr.write(`Run this next: ${printable(problem.next)}\n`);
   }
   process.exitCode = 1;
 });

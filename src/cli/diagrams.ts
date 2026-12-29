@@ -10,9 +10,9 @@ import { DrawioError, looksLikeDrawio } from "../drawio/file.js";
 import { type Draft, draftOf } from "../drawio/mermaid.js";
 import { readDrawio } from "../drawio/read.js";
 import type { DrawioPage } from "../drawio/types.js";
-import { DocStore, StoreError } from "../server/store.js";
+import { StoreError } from "../server/store.js";
 import type { CheckedDiagram } from "../sketch/index.js";
-import { locate, locateFile } from "./locate.js";
+import { locate, locateFile, openDocs } from "./locate.js";
 import { print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 
@@ -89,7 +89,7 @@ function shownAs(typed: readonly string[]): (file: string) => string {
 async function sourcesOf(file: string): Promise<{ sources: SavedDiagram[]; isLeft: boolean }> {
   if (extname(file).toLowerCase() !== ".md") return { sources: [{ name: basename(file, extname(file)), file: resolve(process.cwd(), file), preview: null, problem: "" }], isLeft: false };
   const { root, path } = locate(file, process.cwd());
-  const store = await DocStore.open(root);
+  const store = await openDocs(root);
   const { markdown } = await store.read(path);
   const saved = (await new PageLinks(store.root).all())[path]?.diagrams ?? [];
   const linked = linkedFiles(markdown, path)
@@ -105,7 +105,7 @@ async function readSource({ file, problem }: SavedDiagram): Promise<{ pages: Dra
   if (file === null) return { pages: [], problem };
   const { root, path } = locateFile(file, process.cwd());
   try {
-    const bytes = await (await DocStore.open(root)).readFile(path);
+    const bytes = await (await openDocs(root)).readFile(path);
     if (!looksLikeDrawio(bytes)) return { pages: [], problem: "It is not a draw.io file." };
     const pages = readDrawio(bytes);
     return { pages, problem: "" };
@@ -118,7 +118,7 @@ async function readSource({ file, problem }: SavedDiagram): Promise<{ pages: Dra
 async function readRedrawn(file: string): Promise<Redrawn[]> {
   const isDoc = extname(file).toLowerCase() === ".md";
   const { root, path } = isDoc ? locate(file, process.cwd()) : locateFile(file, process.cwd());
-  const store = await DocStore.open(root);
+  const store = await openDocs(root);
   const text = isDoc ? (await store.read(path)).markdown : (await store.readFile(path)).toString("utf8").replace(/^\uFEFF/, "");
   const sources = isDoc ? diagramsIn(text) : [{ code: text, line: 1 }];
   const { checkDiagram, withOwnIcons } = await import("../sketch/index.js");

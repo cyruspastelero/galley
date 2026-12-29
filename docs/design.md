@@ -167,25 +167,42 @@ Pictures come from the address Confluence redirects to. It must be an Atlassian 
 
 Several agents can write to one doc, so Galley keeps every version it sees in `.galley/history` (`src/server/history.ts`).
 `texts/<sha-256>.md` holds each text once. `docs/<hash of the path>/<version>.json` says when it was there and how it came:
-first seen, changed on disk, edited in Galley, changed by Galley (links after a move), synced, restored, moved, trashed or
-deleted. Which agent wrote to the disk is not known, and never guessed.
+first seen, changed on disk, edited in Galley, written by Galley (from a template, or new links after a move), synced,
+restored, moved, trashed or deleted. Which agent wrote to the disk is not known, and never guessed.
 
 - **What it sees.** Every write goes through `DocStore`, which notes the text before and after. The app also notes every doc
-  when it opens, and each change the watcher reports. Two changes while no Galley runs, or within the 80 ms the watcher waits
-  for a file to settle, leave only the last one. A doc that was moved without Galley starts a new history at its new path.
+  when it opens, and each change the watcher reports. Without the app, every command that reads a doc notes its text, so
+  `galley check` after an edit is enough.
+- **Agents.** `galley history --since <version>` compares the blocks as they are written (`src/core/since.ts`): `steps` is what
+  each later version changed, and `gone` every block that was there since then and no longer is. `--restore` needs `--from`,
+  the version the agent saw last, and stops with `changed-meanwhile` when the doc has another text by now.
 - **Many writers.** Every file is written once under a new name and never changed, so there is no lock and nobody waits. A text
   is written before the version that names it. One that nothing names is only deleted after an hour.
 - **A save never depends on it.** When it can't be written, the save goes on and the reader is told once. Only a restore needs
   it: if the text it replaces can't be kept there, that text goes to `.galley/trash`, and if that fails too, nothing is restored.
-- **Where.** The nearest `.galley/history` at or above the doc, so a command run in a folder inside finds the same one. It has a
-  `.gitignore` of `*`, and only the owner can read it. A link in its place is refused.
+- **Where.** The nearest `.galley/history` between the doc and the folder that was opened, or above that if it is the reader's
+  own and nobody else can write there. So the app and a command run in a folder inside find the same one. It has a `.gitignore`
+  of `*`, and only the reader's account can read it.
+- **Hostile folders.** `history-files.ts` checks that each level is a real folder right before it reads, writes or deletes
+  something, and deletes only names that Galley gives.
+
+What can still be lost:
+
+- A text that was overwritten before anything looked at it. With the app open that is the instant the watcher waits for a file
+  to settle (80 ms). Without it, the time between an agent's edit and its `galley check`, or the next command of anybody that
+  reads the doc.
+- The older of two changes that were both made while no Galley ran and no command read the doc.
+- The link between a doc and its history, when it was moved with `mv`. The old versions are still listed under the old path.
+- What the limits below drop, and everything when `.galley` is deleted.
+- Text that is not UTF-8, and pictures. Only docs have a history.
 
 What is dropped (`src/server/history-limits.ts`):
 
 - While the reader types, the app saves all the time. One version a minute stays, plus the longest text before a deletion of
   more than half. Only text typed over the reader's own text is thinned, never what somebody else replaced or what changed on disk.
 - Once a day, versions older than 90 days go, and then the oldest ones until all texts together are under 200 million
-  characters. The newest 20 of each doc always stay, whatever their age and size.
+  characters. The newest 20 of each doc always stay, and so does everything from the last 24 hours.
+- A version that `galley history` told an agent about is not thinned.
 
 ## Safety
 

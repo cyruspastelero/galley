@@ -89,9 +89,12 @@ Galley writes the Mermaid text for you, and leaves the rest of it as it was.
 
 Several agents can work side by side, and one may write over another. Galley keeps the versions it sees on your computer.
 Choose **History** in a doc's menu to see when it changed and what, and **Restore this version** to put one back. The text it
-replaces is kept too. For agents there is `galley history <file.md>`.
+replaces is kept too.
 
-Galley sees what changes while the app is open, and what its own commands change. It keeps 90 days, and always the newest 20
+Agents have the same on the command line, also while the app is closed. They note the version before an edit, and afterwards
+`galley history <file.md> --since <version>` shows them whether somebody else wrote in between and what is gone from the doc.
+
+Galley keeps what it sees while the app is open, and the text of every doc that one of its commands reads or changes. It keeps 90 days, and always the newest 20
 versions of each doc.
 
 ### Publish as yourself

@@ -241,7 +241,7 @@ describe("limits", () => {
     const now = LIMITS.age * 3;
     const old = Array.from({ length: LIMITS.newest + 5 }, (_, index) => entry(index, "disk"));
     expect(drop([old], now).map(({ time }) => time)).toEqual([0, 1, 2, 3, 4]);
-    const large = Array.from({ length: LIMITS.newest + 5 }, (_, index) => entry(now - 1000 + index, "disk", Math.floor(LIMITS.size / (LIMITS.newest + 2))));
+    const large = Array.from({ length: LIMITS.newest + 5 }, (_, index) => entry(now - LIMITS.recent - 1000 + index, "disk", Math.floor(LIMITS.size / (LIMITS.newest + 2))));
     expect(drop([large], now)).toHaveLength(3);
   });
 

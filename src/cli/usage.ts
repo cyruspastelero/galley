@@ -2,7 +2,9 @@
 export class UsageError extends Error {
   constructor(
     message: string,
-    readonly code: "usage" | "not-connected" = "usage",
+    readonly code: "usage" | "not-connected" | "needs-from" | "changed-meanwhile" = "usage",
+    /** The command to run next. */
+    readonly next?: string,
   ) {
     super(message);
   }

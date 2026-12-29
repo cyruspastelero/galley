@@ -2,9 +2,8 @@ import { mkdir } from "node:fs/promises";
 import { Mirror, type MirrorView } from "../confluence/mirror.js";
 import { mirrorAbove } from "../confluence/mirrors.js";
 import { siteOfFolder } from "../confluence/sessions.js";
-import { DocStore } from "../server/store.js";
 import { openSession } from "./confluence.js";
-import { count } from "./locate.js";
+import { count, openDocs } from "./locate.js";
 import { print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 
@@ -19,9 +18,9 @@ interface SyncFlags {
 export async function sync(folder: string, { on, off, site, isJson }: SyncFlags): Promise<void> {
   if (on && off) throw new UsageError("Use --on or --off, not both.");
   if (!on && !off) await mkdir(folder, { recursive: true });
-  const { root } = await DocStore.open(folder);
+  const { root } = await openDocs(folder);
   // From a folder inside, it is still the whole copy that is synced.
-  const mirror = new Mirror(await DocStore.open((await mirrorAbove(root))?.root ?? root));
+  const mirror = new Mirror(await openDocs((await mirrorAbove(root))?.root ?? root));
   const open = async () => openSession(site, await siteOfFolder(root));
   if (off) await mirror.setSynced(false, null);
   else if (on) await mirror.setSynced(true, await open());

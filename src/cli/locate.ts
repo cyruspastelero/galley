@@ -1,9 +1,14 @@
 import { basename, dirname, relative, resolve, sep } from "node:path";
-import { isDocPath } from "../server/store.js";
+import { DocStore, isDocPath } from "../server/store.js";
 
 export interface Location {
   root: string;
   path: string;
+}
+
+/** Every command opens a folder like this, so the text of each doc it reads is in the history, also while no app is open. */
+export function openDocs(folder: string): Promise<DocStore> {
+  return DocStore.open(folder, { notesReads: true });
 }
 
 /** The current folder counts as the docs folder when the file is in it, so links like `../other.md` resolve. */

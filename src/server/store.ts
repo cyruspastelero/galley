@@ -74,12 +74,14 @@ export class DocStore {
   private constructor(
     readonly root: string,
     readonly history: History,
+    /** For commands: whoever reads a doc also notes its text. The app does not need to, because it watches the folder. */
+    private readonly notesReads: boolean,
     private readonly queue: { last: Promise<unknown> } = { last: Promise.resolve() },
   ) {}
 
-  static async open(folder: string): Promise<DocStore> {
+  static async open(folder: string, { notesReads = false } = {}): Promise<DocStore> {
     const root = await realpath(folder);
-    return new DocStore(root, new History(root));
+    return new DocStore(root, new History(root), notesReads);
   }
 
   /** A store for one folder in this one. Both take turns writing. The folder must be a real one, not a link to another place. */
@@ -90,7 +92,7 @@ export class DocStore {
       throw error;
     });
     if (real !== root || !(await stat(real)).isDirectory()) throw new StoreError("invalid", `"${folder}" is not a folder in ${this.root}.`);
-    return new DocStore(root, this.history, this.queue);
+    return new DocStore(root, this.history, this.notesReads, this.queue);
   }
 
   async list(): Promise<DocSummary[]> {
@@ -107,6 +109,7 @@ export class DocStore {
   async read(path: string): Promise<Doc> {
     const file = await this.resolveDoc(path);
     const { markdown, modifiedAt } = await this.load(file, path);
+    if (this.notesReads) await this.history.read(file, markdown);
     const doc = buildDoc(path, markdown, modifiedAt);
     const missing = await Promise.all(
       doc.assets.map(async (asset) => {
@@ -185,14 +188,37 @@ export class DocStore {
   async version(path: string, id: string): Promise<{ version: DocVersion; markdown: string; before: string | null }> {
     const file = await this.resolveDoc(path);
     const versions = await this.history.versions(file);
-    const index = versions.findIndex((version) => version.id === id);
-    const [version, previous] = index < 0 ? [] : versions.slice(index, index + 2);
+    const version = versions.find((one) => one.id === id) ?? (await this.history.find(file, id));
+    const previous = versions.find(({ time }) => version && time < version.time);
     if (!version) throw new StoreError("missing", `"${path}" has no version "${id}".`);
     return { version, markdown: await this.versionText(file, id), before: previous ? await this.history.text(file, previous.id) : null };
   }
 
-  /** `baseHash` is the text the reader saw, or null when there was no doc. The text that is replaced is always kept. */
-  restore(path: string, id: string, baseHash: string | null): Promise<{ doc: Doc; replaced: string | null }> {
+  /** What came after a version, oldest first, with that version itself in front. `markdown` is null when a text is not kept. */
+  async since(path: string, id: string): Promise<{ version: DocVersion; markdown: string | null }[]> {
+    const file = await this.resolveDoc(path);
+    const from = await this.history.find(file, id);
+    if (!from) throw new StoreError("missing", `"${path}" has no version "${id}".`);
+    const later = (await this.history.versions(file)).filter(({ time }) => time > from.time).reverse();
+    return Promise.all([from, ...later].map(async (version) => ({ version, markdown: await this.history.text(file, version.id) })));
+  }
+
+  /** The text as it is now, in a version that stays for whoever asks. Null when there is no doc, or it could not be kept. */
+  async current(path: string): Promise<DocVersion | null> {
+    await this.noteDisk(path);
+    const file = await this.resolveDoc(path);
+    const markdown = await this.textOf(file, path);
+    if (markdown === null) return null;
+    await this.history.hold(file);
+    const [newest] = await this.history.versions(file);
+    return newest && (await this.history.isText(file, newest.id, markdown)) ? newest : null;
+  }
+
+  /**
+   * `base` is what the reader saw: the hash of the text, or a version. Null when there was no doc. The text that is replaced
+   * is always kept.
+   */
+  restore(path: string, id: string, base: string | { version: string } | null): Promise<{ doc: Doc; replaced: string | null }> {
     return this.exclusive(async () => {
       const file = await this.resolveDoc(path);
       const markdown = await this.versionText(file, id);
@@ -205,7 +231,7 @@ export class DocStore {
         await this.history.note(file, markdown, "restored");
         return { doc: await this.read(path), replaced: null };
       }
-      const current = await this.assertUnchanged(file, path, baseHash);
+      const current = await this.assertUnchanged(file, path, base);
       if (current === markdown) return { doc: await this.read(path), replaced: null };
       const replaced = await this.history.seen(file, current);
       if (replaced === null) await writeFile((await this.placeInTrash(path)).target, current, { flag: "wx" });
@@ -376,7 +402,9 @@ export class DocStore {
   /** Null when the file vanished or points outside the folder: neither belongs in the list. */
   private async summary(path: string): Promise<(DocSummary & { hash: string }) | null> {
     try {
-      const { markdown, modifiedAt } = await this.load(await this.resolveDoc(path), path);
+      const file = await this.resolveDoc(path);
+      const { markdown, modifiedAt } = await this.load(file, path);
+      if (this.notesReads) await this.history.read(file, markdown);
       return { ...summarize(path, markdown, modifiedAt), hash: hashText(markdown) };
     } catch (error: unknown) {
       if (!(error instanceof StoreError)) throw error;
@@ -430,10 +458,11 @@ export class DocStore {
     }
   }
 
-  /** The text, which is still the one with this hash. */
-  private async assertUnchanged(file: string, path: string, baseHash: string | null): Promise<string> {
+  /** The text, which is still the one with this hash, or of this version. */
+  private async assertUnchanged(file: string, path: string, base: string | { version: string } | null): Promise<string> {
     const { markdown } = await this.load(file, path);
-    if (hashText(markdown) !== baseHash) throw new StoreError("conflict", "This file changed on disk after you opened it.", await this.read(path));
+    const isSame = typeof base === "object" && base ? await this.history.isText(file, base.version, markdown) : hashText(markdown) === base;
+    if (!isSame) throw new StoreError("conflict", "This file changed on disk after you opened it.", await this.read(path));
     return markdown;
   }
 

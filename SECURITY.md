@@ -9,7 +9,11 @@ What Galley is meant to guarantee:
 - Another account on the same computer cannot read your docs or publish as you. Only a browser opened with the link Galley
   prints gets in, and that link stops working when Galley stops. Do not share it.
 - It shows and publishes only files from the folder you opened. Symlinks that lead outside, or to a hidden file, are
-  refused. Its own files are the page links in `~/.config/galley` and the trash in `.galley`.
+  refused. Its own files are the page links in `~/.config/galley`, and the trash and the old versions
+  of docs in `.galley`.
+- A docs folder from somebody else cannot turn the history against you. Galley follows no link in `.galley/history`, and
+  deletes only files there that have the names it gives. Only your account can read the versions it writes. It uses a history
+  above the folder you opened only when that belongs to your account and no other account can write there.
 - One hostile doc cannot stop the app. A doc that takes too long to format is shown as plain text,
   and is never published that way.
 - A document cannot run script in the app, whoever wrote it.

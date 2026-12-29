@@ -2,9 +2,9 @@ import { lstat, readFile, writeFile } from "node:fs/promises";
 import { basename, extname, resolve, sep } from "node:path";
 import { diagramsIn, type DiagramSource } from "../core/diagrams.js";
 import type { Note } from "../core/types.js";
-import { DocStore, ICON_FOLDER } from "../server/store.js";
+import { ICON_FOLDER } from "../server/store.js";
 import type { Finding, OwnIcons } from "../sketch/index.js";
-import { locate, locateFile, type Location } from "./locate.js";
+import { locate, locateFile, openDocs, type Location } from "./locate.js";
 import { print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 
@@ -30,7 +30,7 @@ const loadSketch = () => import("../sketch/index.js");
 /** Our icons, and the ones a file in this docs folder can use. */
 async function iconsFor(root: string, path = ""): Promise<OwnIcons> {
   const { withOwnIcons } = await loadSketch();
-  return withOwnIcons(await (await DocStore.open(root)).iconFiles(path));
+  return withOwnIcons(await (await openDocs(root)).iconFiles(path));
 }
 
 const inFile = (findings: Finding[], first: number): Problem[] => findings.map((finding) => ({ ...finding, line: first + finding.line - 1 }));
@@ -54,7 +54,7 @@ export async function diagramNotes(markdown: string, { root, path }: Location): 
 /** What to change in an icon file. None when it is ready to use. */
 export async function iconNotes(file: string): Promise<Note[]> {
   const { root, path } = locateFile(file, process.cwd());
-  const source = await (await DocStore.open(root)).readIcon(path);
+  const source = await (await openDocs(root)).readIcon(path);
   const name = basename(path).slice(0, -".svg".length);
   const { checkIcon } = await loadSketch();
   const problems = checkIcon({ name, source });
@@ -90,12 +90,12 @@ async function sourcesOf(file: string): Promise<Location & { sources: DiagramSou
   if (!isDoc && ![".mmd", ".mermaid"].includes(extname(file).toLowerCase())) throw new UsageError(`"galley draw" reads Markdown docs (.md) and Mermaid files (.mmd), not "${basename(file)}".`);
   if (isDoc) {
     const { root, path } = locate(file, process.cwd());
-    const sources = diagramsIn((await (await DocStore.open(root)).read(path)).markdown);
+    const sources = diagramsIn((await (await openDocs(root)).read(path)).markdown);
     if (!sources.length) throw new UsageError(`${file} has no diagram. Add one in a \`\`\`mermaid block. "galley draw --example" shows how.`);
     return { root, path, sources };
   }
   const { root, path } = locateFile(file, process.cwd());
-  const code = (await (await DocStore.open(root)).readFile(path)).toString("utf8").replace(/^\uFEFF/, "");
+  const code = (await (await openDocs(root)).readFile(path)).toString("utf8").replace(/^\uFEFF/, "");
   return { root, path, sources: [{ code, line: 1 }] };
 }
 

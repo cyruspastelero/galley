@@ -12,8 +12,8 @@ import { Publisher, PublishError, type PublishRequest } from "../confluence/publ
 import { type PushAction, Pusher, type PushOptions, type PushStep } from "../confluence/push.js";
 import { openSessionOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
 import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
-import { DocStore } from "../server/store.js";
-import { count, locate } from "./locate.js";
+import type { DocStore } from "../server/store.js";
+import { count, locate, openDocs } from "./locate.js";
 import { print, printJson } from "./output.js";
 import { UsageError } from "./usage.js";
 
@@ -89,7 +89,7 @@ interface PublishFlags {
 
 export async function publish(file: string, flags: PublishFlags): Promise<void> {
   const { root, path } = locate(file, process.cwd());
-  const store = await DocStore.open(root);
+  const store = await openDocs(root);
   const session = await openSession(flags.site, siteOfAddress(flags.page ?? "") ?? (await siteOfDoc(store, path)));
   const { client, person, site } = session;
   const request: PublishRequest = {
@@ -103,7 +103,7 @@ export async function publish(file: string, flags: PublishFlags): Promise<void> 
   };
   const found = await mirrorOf(await store.locate(path));
   const result = found
-    ? await new Mirror(await DocStore.open(found.root)).publish({ ...request, path: found.path }, session)
+    ? await new Mirror(await openDocs(found.root)).publish({ ...request, path: found.path }, session)
     : await new Publisher(client, person, site, store, new PageLinks(store.root)).publish(request);
   if (flags.isJson) return printJson(result);
   print(`${result.created ? "Created" : "Updated"} "${result.title}" as ${result.personName}: ${result.url}`);
@@ -129,7 +129,7 @@ export async function importPages(page: string | null, { into, children, site, i
   const folder = await realpath(into).catch(() => resolve(into)); // It may not be there yet.
   const session = await openSession(site, siteOfAddress(page ?? "") ?? (await siteOfFolder(folder)));
   await mkdir(into, { recursive: true });
-  const store = await DocStore.open(into);
+  const store = await openDocs(into);
   if (page === null && (await mirrorAbove(store.root))) throw new PublishError("mirrored", 'Your personal space is already copied here. Run "galley sync" instead.');
   const pages = await importInto(store, session, page ?? (await personalSpaceLink(session.client, session.site)), { folder: "", children, onPage: isJson ? undefined : printPage });
   if (isJson) return printJson({ folder: store.root, pages });
@@ -154,7 +154,7 @@ const VERBS: Record<PushAction, string> = { create: "create", move: "move", upda
 
 /** Without `apply` it only shows what would change. */
 export async function push(folder: string, flags: PushFlags): Promise<void> {
-  const store = await DocStore.open(folder);
+  const store = await openDocs(folder);
   const session = await openSession(flags.site, await siteOfFolder(store.root));
   const { client } = session;
   const pusher = await pusherFor(store, session);
@@ -180,7 +180,7 @@ export async function push(folder: string, flags: PushFlags): Promise<void> {
 async function pusherFor(store: DocStore, session: Session): Promise<Pick<Pusher, "plan" | "apply">> {
   const found = await mirrorAbove(store.root);
   if (found && (store.root === found.root || store.root === found.folder || isWithin(store.root, found.folder))) {
-    const mirror = new Mirror(await DocStore.open(found.root));
+    const mirror = new Mirror(await openDocs(found.root));
     const assertOwn = ({ spaceId }: PushOptions): void => {
       if (spaceId !== null && spaceId !== found.record.spaceId) throw new PublishError("wrong-space", `Docs in "${found.record.folder}" only go to "${found.record.spaceName}".`);
     };
@@ -194,7 +194,7 @@ async function pusherFor(store: DocStore, session: Session): Promise<Pick<Pusher
 }
 
 /** So the printed command can be pasted, whatever the folder is called. */
-function quote(word: string): string {
+export function quote(word: string): string {
   return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
@@ -206,7 +206,7 @@ function printStep({ action, path, title, detail, notes }: PushStep): void {
 /** Keeps the Confluence page, which a plain file move would lose. */
 export async function move(from: string, to: string, isJson: boolean): Promise<void> {
   const source = locate(from, process.cwd());
-  const store = await DocStore.open(source.root);
+  const store = await openDocs(source.root);
   const target = relative(source.root, resolve(to)).split(sep).join("/");
   const doc = await moveByHand(store, new PageLinks(store.root), source.path, target);
   if (isJson) return printJson({ from: source.path, path: doc.path });
@@ -219,7 +219,7 @@ type PageState = "not-published" | "published" | "changed";
 type View = "confluence" | "local";
 
 export async function list(folder: string, isJson: boolean): Promise<void> {
-  const store = await DocStore.open(folder);
+  const store = await openDocs(folder);
   const links = await new PageLinks(store.root).all();
   const mirror = await mirrorAbove(store.root);
   const viewOf = (path: string): { view?: View } => (mirror ? { view: isWithin(join(store.root, path), mirror.folder) ? "confluence" : "local" } : {});

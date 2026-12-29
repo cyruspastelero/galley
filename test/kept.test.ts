@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type AdfNode, htmlToAdf } from "../src/confluence/adf.js";
 import { ConfluenceClient } from "../src/confluence/client.js";
@@ -290,7 +290,10 @@ describe("what Galley remembers", () => {
     await edit("x", "y");
     await publish();
     expect((await files()).filter((name) => !before.includes(name))).toHaveLength(1);
-    expect(await readdir(root)).toEqual([FILE]);
+    const inDocs = (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => relative(root, join(entry.parentPath, entry.name)));
+    // The versions of the doc itself are there, and nothing else.
+    const isHistory = (name: string): boolean => /^\.galley\/history\/(\.gitignore|tidied|texts\/[0-9a-f]{64}\.md|docs\/[0-9a-f]{32}\/[0-9a-z]{13}\.json)$/.test(name);
+    expect(inDocs.filter((name) => !isHistory(name))).toEqual([FILE]);
     await links.remove(FILE);
     expect((await files()).filter((name) => !before.includes(name))).toEqual([]);
   });
