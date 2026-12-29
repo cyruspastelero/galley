@@ -14,6 +14,7 @@ import { connect, disconnect, importPages, list, move, publish, push } from "./c
 import { diagrams } from "./diagrams.js";
 import { diagramNotes, draw, iconNotes, printExamples, printIcons } from "./draw.js";
 import { history } from "./history.js";
+import { live } from "./live.js";
 import { replace } from "./replace.js";
 import { surveyCommand } from "./survey.js";
 import { bulkSync, sync } from "./sync.js";
@@ -53,6 +54,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --authors also asks Confluence who else is listed on each page. "galley replace" takes
                               such a name off
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages
+  galley live start <file>    Show who is working on this doc for two minutes. Give --agent <name> and optionally --line <number>
+  galley live update <id>     Renew the live edit for two minutes. Use --line <number> to move to another line
+  galley live finish <id>     Stop showing this live edit
   galley history <file.md>    List the versions of a doc that Galley saw, newest first. Also for a doc that is gone
                               --show <version> prints one  --since <version> lists what changed after it, and what is gone
                               --restore <version> --from <version you saw last> puts one back. Keeps the text it replaces,
@@ -82,7 +86,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, history, publish, replace, import, sync, bulk-sync and push
+  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, live, history, publish, replace, import, sync, bulk-sync and push
   --version, --help
 `;
 
@@ -175,6 +179,8 @@ async function main(): Promise<void> {
       icons: { type: "boolean", default: false },
       cancel: { type: "boolean", default: false },
       authors: { type: "boolean", default: false },
+      agent: { type: "string" },
+      line: { type: "string" },
       show: { type: "string" },
       since: { type: "string" },
       restore: { type: "string" },
@@ -191,6 +197,7 @@ async function main(): Promise<void> {
   if (values.help) return print(HELP);
   if (values.version) return print(VERSION);
   const [command, ...rest] = positionals;
+  if (command !== "live" && (values.agent !== undefined || values.line !== undefined)) throw new UsageError('--agent and --line go with "galley live".');
   const needFile = (): string => {
     if (rest[0] === undefined) throw new UsageError(`"galley ${command}" needs a file. For example: galley ${command} plan.md`);
     return rest[0];
@@ -203,6 +210,13 @@ async function main(): Promise<void> {
       return linkTo(rest[0]!, values.json);
     case "skills":
       return report(await installSkills(homedir(), { followLinks: true }));
+    case "live": {
+      const options = tokens.flatMap((token) => token.kind === "option" ? [token.name] : []);
+      if (new Set(options).size !== options.length || options.some((name) => !["agent", "line", "json"].includes(name))) {
+        throw new UsageError('Use --agent, --line and --json at most once each with "galley live".');
+      }
+      return live(rest, { agent: values.agent, line: values.line, isJson: values.json });
+    }
     case "move":
       if (rest[1] === undefined) throw new UsageError('"galley move" needs two paths. For example: galley move plan.md plans/plan.md');
       return move(needFile(), rest[1], values.json);

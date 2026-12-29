@@ -46,7 +46,8 @@ const routes: Record<string, Handler> = {
   "GET /api/doc": async ({ store, confluence, response, url }) => sendJson(response, 200, await confluence.withDrawings(await store.read(requireQuery(url, "path")))),
   "GET /api/search": async ({ store, response, url }) =>
     sendJson(response, 200, { results: await store.search(requireQuery(url, "q")) }),
-  "GET /api/events": ({ events, response }) => events.subscribe(response),
+  // handle() verified the workspace if supplied. Older tabs do not identify their folder.
+  "GET /api/events": ({ events, response, url }) => events.subscribe(response, url.searchParams.getAll("workspace").length === 1),
   "GET /api/copy": async ({ store, response, url }) => {
     const target = requireQuery(url, "target");
     if (!TARGETS.includes(target)) throw new HttpError(400, `Target must be one of: ${TARGETS.join(", ")}.`);
@@ -193,7 +194,7 @@ export async function startServer(folder: string, port: number, { syncEveryMs, i
     });
   };
   const settings = ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name));
-  const events = await DocEvents.start(store.root, settings, (path) => noted(store.noteDisk(path)));
+  const events = await DocEvents.start(store, settings, (path) => noted(store.noteDisk(path)));
   const { onProblem } = store.history;
   store.history.onProblem = (message) => {
     onProblem(message);

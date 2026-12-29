@@ -25,8 +25,8 @@ export async function oneMoveAtATime<T>(work: () => Promise<T>): Promise<T> {
   return withConfigLock("moves", () => isMoving.run(true, work));
 }
 
-/** Opening a folder and moving docs use independent locks with the same stale-process checks. */
-export async function withConfigLock<T>(name: "moves" | "open", work: () => Promise<T>): Promise<T> {
+/** Independent locks for each kind of change, with the same stale-process checks. */
+export async function withConfigLock<T>(name: "moves" | "open" | "live", work: () => Promise<T>): Promise<T> {
   const lock = join(configFolder(), name + ".lock");
   await acquire(lock, name);
   try {
@@ -39,7 +39,8 @@ export async function withConfigLock<T>(name: "moves" | "open", work: () => Prom
 async function acquire(lock: string, name: string): Promise<void> {
   await mkdir(configFolder(), { recursive: true, mode: 0o700 });
   const mine = JSON.stringify({ id: randomUUID(), pid: process.pid });
-  for (const start = Date.now(); Date.now() - start < LONGEST_WAIT_MS; await sleep(WAIT_MS)) {
+  const timeout = name === "live" ? 3_000 : LONGEST_WAIT_MS;
+  for (const start = Date.now(); Date.now() - start < timeout; await sleep(WAIT_MS)) {
     try {
       await writeFile(lock, mine, { flag: "wx", mode: 0o600 });
       return;
@@ -49,6 +50,7 @@ async function acquire(lock: string, name: string): Promise<void> {
     if (await isLeftBehind(lock)) await clear(lock);
   }
   if (name === "open") throw new StoreError("conflict", "Galley is still opening a folder. Try again in a minute.");
+  if (name === "live") throw new StoreError("conflict", "Galley is still updating live edits. Try again in a moment.");
   throw new StoreError("conflict", "Another Galley is still moving docs. Nothing was moved. Try again in a minute.");
 }
 

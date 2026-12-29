@@ -10,8 +10,11 @@ What Galley is meant to guarantee:
   stops. Keep that file private. Links from `galley link` and the library contain no key and work only in a browser you've
   already opened with Galley.
 - It shows and publishes only files from the folder you opened. Symlinks that lead outside, or to a hidden file, are
-  refused. Its own files are the page links in `~/.config/galley`, and the trash and the old versions
-  of docs in `.galley`.
+  refused. Galley keeps page links and local app settings in `~/.config/galley`. The trash and old versions
+  of docs are in `.galley`.
+- Live edits are self-reported. The local `live.json` file stores a report ID, agent name, absolute file path,
+  line and expiry time. Entries expire after two minutes and drop out of the file on the next write. Only
+  an authorized tab for the matching folder receives reports, with relative paths and no report IDs.
 - A docs folder from somebody else cannot turn the history against you. Galley follows no link in `.galley/history`, and
   deletes only files there that have the names it gives. Only your account can read the versions it writes. It uses a history
   above the folder you opened only when that belongs to your account and no other account can write there.

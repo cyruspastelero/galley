@@ -1,3 +1,4 @@
+import type { LiveEdit } from "./live.js";
 import type { SyncProgress } from "./progress.js";
 
 export interface DocSummary {
@@ -18,6 +19,8 @@ export interface Block {
   html: string;
   /** 1-based line in the Markdown file. */
   line: number;
+  /** Last line of a source block, inclusive. Generated blocks have no source range. */
+  end?: number;
 }
 
 export interface Heading {
@@ -84,12 +87,14 @@ export interface SearchResult {
 
 export interface DocEvent {
   /** "history" says that old versions cannot be kept, with the reason in `message`. */
-  type: "added" | "changed" | "removed" | "mirror" | "history" | "progress";
+  type: "added" | "changed" | "removed" | "mirror" | "history" | "progress" | "activity";
   /** Empty for "mirror", which says that the copy of the space has a new state, and for "history". */
   path: string;
   message?: string;
   /** Null clears the last progress event, even on failure. */
   progress?: SyncProgress | null;
+  /** Current reports in this workspace. An empty list clears the previous snapshot. */
+  activity?: LiveEdit[];
 }
 
 /** Who changed a doc, only as far as Galley can know. Which agent wrote to the disk is never known. */
