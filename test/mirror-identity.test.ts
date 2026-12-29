@@ -213,7 +213,16 @@ describe("a first sync that cannot be finished", () => {
     expect(await readdir(kit.root, { recursive: true })).toEqual(before);
     expect((await kit.ask("GET", "/api/mirror")).body).toEqual({ mirror: null });
     await kit.edit("plans.md", "all plans", "still mine");
-    expect(await publishDoc("plans.md")).toMatchObject({ status: 200 });
+    const info = await kit.ask<{ source: { key: string; pageId: string } }>("GET", "/api/confluence/page?path=plans.md");
+    expect(info.body.source.pageId).toBe("201");
+    const sourceKey = info.body.source.key;
+    const preview = await kit.ask<{ approval: string }>("GET", "/api/confluence/compare?path=plans.md&mode=update&sourceKey=" + sourceKey);
+    expect(preview.status, preview.body.error).toBe(200);
+    const { hash: baseHash } = (await kit.ask<{ hash: string }>("GET", "/api/doc?path=plans.md")).body;
+    const updated = await post("/api/confluence/original", { path: "plans.md", baseHash, sourceKey, comparison: preview.body.approval });
+    expect(updated.status, updated.body.error).toBe(200);
+    expect(kit.bodyOf("201")).toContain("still mine");
+    expect(kit.writes()).toBe(1);
     kit.fake.failures.clear();
     expect(await kit.start()).toMatchObject({ error: null });
   });
