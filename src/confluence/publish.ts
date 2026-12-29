@@ -102,8 +102,8 @@ function sizeOnPage(content: Uint8Array, isDiagram: boolean): ImageSize | null {
 }
 
 /** Covers what the reader was told, so an edit that would lose more asks again. */
-function approvalOf(page: Page, losses: string[] = []): string {
-  return `${page.id}@${page.version}${losses.length ? `-${hashText(losses.join("\n"))}` : ""}`;
+function approvalOf(page: Page | null, losses: string[] = []): string {
+  return `${page ? `${page.id}@${page.version}` : "new"}${losses.length ? `-${hashText(losses.join("\n"))}` : ""}`;
 }
 
 const UNKNOWN_LINKS = { picture: () => null, link: (href: string) => href };
@@ -127,7 +127,7 @@ function bodyOf({ content }: Finished): string {
 }
 
 /** The file a picture in a doc is. Empty for a diagram. */
-function pathOf(src: string): string {
+export function pathOf(src: string): string {
   return src ? decodeURIComponent(src.slice("/files/".length)) : "";
 }
 
@@ -174,13 +174,17 @@ export class Publisher {
     if (!draft.isFormatted) {
       throw new PublishError("cannot-format", "Galley could not format this doc, so nothing was published. Split it into smaller docs, or try again when the computer is less busy.");
     }
-    if (linked) this.assertAgreed(linked, all[request.path], draft.losses, request.overwrite);
-    const existing = linked ?? (await this.findUnlinked(request, doc, all));
-    if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
-    // On a page that never had them, nothing is lost. The reader should still know that they are missing.
-    const missing = linked ? [] : summarizeLosses(draft.losses).map((message): Note => ({ level: "warning", message, line: 1 }));
-    const notes = [...draft.notes, ...missing];
+    const notes = [...draft.notes];
     const uploads = await this.collect(draft.assets, request.pictures, notes);
+    const unsent = draft.losesPicture ? draft.assets.filter(({ index }) => !uploads.has(index)) : [];
+    const losses = [...draft.losses, ...unsent.map((asset) => `${markerFor(asset)} cannot be sent. The page would show this name in place of a picture.`)];
+    if (linked) this.assertAgreed(linked, all[request.path], losses, request.overwrite);
+    const existing = linked ?? (await this.findUnlinked(request, doc, all, losses));
+    if (mirror && existing && existing.spaceId !== mirror.spaceId) throw new PublishError("wrong-space", `That page is not in "${mirror.spaceName}", the space this folder copies.`, existing.url);
+    // Every loss is asked about before anything is written. Afterwards is too late.
+    if (existing === null && losses.length && request.overwrite !== approvalOf(null, losses)) {
+      throw new PublishError("would-lose-content", summarizeLosses(losses).join("\n"), "", approvalOf(null, losses));
+    }
 
     let page = existing;
     if (page === null) {
@@ -191,7 +195,10 @@ export class Publisher {
     }
     // Pictures need a page to belong to, so a new page is filled in with a second write.
     if (existing !== null || uploads.size > 0) {
-      const finished = draft.finish(await this.upload(page.id, uploads, notes));
+      const files = await this.upload(page.id, uploads, notes);
+      const missing = existing && [...uploads].find(([index]) => !files.has(index))?.[1];
+      if (missing) throw new ConfluenceError(502, `Confluence did not list "${missing.name}" after the upload, so the page was not changed. Try again.`);
+      const finished = draft.finish(files);
       page = await this.client.updatePage(page, { title: draft.title, body: bodyOf(finished) });
       await this.remember(doc, page, finished, true, draft.unlinked);
     }
@@ -227,7 +234,7 @@ export class Publisher {
     const pageOf = (path: string): string | null => (all[path]?.site === this.site ? `${this.site}/${all[path].pageId}` : null);
     const draft = draftPage({ doc, originals, isSamePage, pages, ...addressesIn(this.store.root, pageOf, pictures, saved?.targets) });
     if (saved || !isSamePage || !link?.lost?.length) return draft;
-    return { ...draft, losses: [`This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] };
+    return { ...draft, losses: [...draft.losses, `This page has parts that Galley could not import: ${link.lost.join(", ")}. Publishing will remove them from the page.`] };
   }
 
   private async refreshed(originals: Originals, { id, version }: Page): Promise<Originals> {
@@ -237,7 +244,7 @@ export class Publisher {
   }
 
   /** A page Galley did not make from this doc. Creating a second one would fail or leave two copies, so the reader decides. */
-  private async findUnlinked(request: PublishRequest, doc: Doc, all: Record<string, PageLink>): Promise<Page | null> {
+  private async findUnlinked(request: PublishRequest, doc: Doc, all: Record<string, PageLink>, losses: string[]): Promise<Page | null> {
     const page =
       request.pageId === null
         ? await this.client.pageByTitle(this.destination(request, all).spaceId, doc.title)
@@ -251,10 +258,10 @@ export class Publisher {
       const advice = request.pageId === null ? "Give this doc another title." : "Choose another page.";
       throw new PublishError("page-taken", `The page "${page.title}" belongs to ${owner}. ${advice}`, page.url);
     }
-    if (request.overwrite === approvalOf(page)) return page;
+    if (request.overwrite === approvalOf(page, losses)) return page;
     const rename = page.title === doc.title ? "" : ` and rename it to "${doc.title}"`;
     const message = `The page "${page.title}" is already in Confluence. Publishing will replace what is on it${rename}. Confluence keeps the old version in the page history.`;
-    throw new PublishError("page-exists", message, page.url, approvalOf(page));
+    throw new PublishError("page-exists", [message, ...summarizeLosses(losses)].join("\n"), page.url, approvalOf(page, losses));
   }
 
   /** The page this doc is linked to. Null when it has none, it is gone, or the reader chose another one. */

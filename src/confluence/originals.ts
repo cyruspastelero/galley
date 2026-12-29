@@ -102,10 +102,15 @@ function withoutComments({ marks, content, ...node }: AdfNode): AdfNode {
   return { ...node, ...(content ? { content: content.map(withoutComments) } : {}), ...(kept?.length ? { marks: kept } : {}) };
 }
 
+const isFile = ({ type, attrs }: AdfNode): boolean => /^media(Inline)?$/.test(type) && attrs?.["type"] !== "external";
+
+export function hasFile(nodes: AdfNode[]): boolean {
+  return nodes.some((node) => isFile(node) || hasFile(node.content ?? []));
+}
+
 /** Files and comments belong to one page, and mean nothing on another. */
 export function belongsToPage(node: AdfNode): boolean {
-  const isFile = /^media(Inline)?$/.test(node.type) && node.attrs?.["type"] !== "external";
-  return isFile || (node.marks ?? []).some(({ type }) => type === "annotation") || (node.content ?? []).some(belongsToPage);
+  return isFile(node) || (node.marks ?? []).some(({ type }) => type === "annotation") || (node.content ?? []).some(belongsToPage);
 }
 
 export function textOf(nodes: AdfNode[]): string {
@@ -120,8 +125,9 @@ const MOST_NAMED = 5;
 const NAME_LENGTH = 60;
 
 const REASONS = {
-  changed: "was changed",
+  changed: "was changed or replaced",
   unclear: "looks the same as another block, and Galley cannot tell which one you kept",
+  hidden: "does not show in this doc, and the blocks beside it changed",
   "other-page": "belongs to the page it came from",
 };
 export type Loss = Pick<Original, "nodes" | "lost"> & { reason: keyof typeof REASONS };
@@ -130,7 +136,7 @@ export type Loss = Pick<Original, "nodes" | "lost"> & { reason: keyof typeof REA
 export function describeLosses(losses: Loss[]): string[] {
   return losses.map(({ nodes, lost, reason }) => {
     const text = textOf(nodes);
-    const name = text ? `"${text.length > NAME_LENGTH ? `${text.slice(0, NAME_LENGTH).trimEnd()}…` : text}"` : "A block without text";
+    const name = text ? `"${text.length > NAME_LENGTH ? `${text.slice(0, NAME_LENGTH).trimEnd()}…` : text}"` : `The block with ${lost.join(", ")}`;
     return `${name} ${REASONS[reason]}. It would lose: ${lost.join(", ")}.`;
   });
 }

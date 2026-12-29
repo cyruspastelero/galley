@@ -247,7 +247,8 @@ describe("links and pictures", () => {
     await write("# Page\n\n![A](a.png)\n");
     const list = fake.attachments.get.bind(fake.attachments);
     fake.hooks.push({ method: "GET", path: /attachments$/, change: () => void fake.attachments.delete("200") });
-    expect((await publish()).notes.map(({ message }) => message).join()).toContain("did not list");
+    await expect(publish()).rejects.toThrow("did not list");
+    expect(onPage()).toEqual([p("x")]);
     await publish();
     expect(list("200")).toHaveLength(1);
     expect(onPage()[0]?.type).toBe("mediaSingle");
@@ -421,7 +422,8 @@ describe("a hostile page", () => {
 it("says so when a page shows only the name of a macro", async () => {
   await bring(p("x"));
   await edit("x", "see {kept:jira macro}");
-  expect((await publish()).notes).toMatchObject([{ level: "warning", message: expect.stringContaining("jira macro") as string }]);
+  const { approval } = await refusal();
+  expect((await publish(approval)).notes).toMatchObject([{ level: "warning", message: expect.stringContaining("jira macro") as string }]);
 });
 
 it("turns a smart link card into a plain link without calling it a loss", async () => {

@@ -7,8 +7,9 @@ import { type ConfluenceClient, ConfluenceError, type Page } from "./client.js";
 import type { PageLink, PageLinks } from "./links.js";
 import { originOf, Places, readDocs } from "./mirror-docs.js";
 import type { MirrorRecord } from "./mirrors.js";
+import { hashFiles } from "./addresses.js";
 import { summarizeLosses } from "./originals.js";
-import { countUnlinked, NOT_A_PAGE_YET, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
+import { countUnlinked, NOT_A_PAGE_YET, pathOf, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
 
 export type PushAction = "create" | "update" | "move" | "delete" | "blocked";
 export interface PushStep {
@@ -199,7 +200,11 @@ export class Pusher {
     const work = this.addNotes(this.blockUnder(planned.sort(inOrder), docs), context);
     work.push(...(await this.planDeletes(gone, work, spaceOf)));
     work.sort(inOrder);
-    const facts = work.map(({ step, tracked: item, page, place }) => [step, item?.doc.hash, item?.from, page?.id, page?.version, place]);
+    const files = work.flatMap(({ run, assets }) => (run ? assets : [])).flatMap(({ kind, src }) => (kind === "image" ? [pathOf(src)] : []));
+    const facts = [
+      work.map(({ step, tracked: item, page, place }) => [step, item?.doc.hash, item?.from, page?.id, page?.version, page?.parentId, place]),
+      [...(await hashFiles(this.store, files))],
+    ];
     return { approval: hashText(JSON.stringify(facts)), work, tracked };
   }
 
@@ -304,7 +309,9 @@ export class Pusher {
       const detail = "A page with this title is already in Confluence. Import that page, or give this doc another title.";
       return [blocked({ ...work, page: same, step: { ...work.step, url: same.url } }, detail)];
     }
-    const problem = this.problemWith(doc, doc.assets, context);
+    // Only a placeholder can lose something on a new page. Looking reads every doc, so the others are spared.
+    const losses = /\{kept:/i.test(doc.markdown) ? (await this.publisher.draft(doc, null, null)).losses : [];
+    const problem = losses.length ? askAlone(losses) : this.problemWith(doc, doc.assets, context);
     if (problem) return [blocked(work, problem)];
     return [{ ...work, place, step: { ...work.step, action: "create", detail: place.title }, run: () => this.create(doc, context, place) }];
   }
@@ -333,7 +340,7 @@ export class Pusher {
     if (doc.hash === link.hash && !canLinkMore) return result;
     if (page.version !== link.version) return [...result, blocked(work, "Someone edited this page in Confluence. Publish this doc by itself to decide which version to keep.")];
     const { losses, assets } = await this.publisher.draft(doc, link, page);
-    const problem = losses.length ? `${summarizeLosses(losses).join(" ")} Publish this doc by itself to decide.` : this.problemWith(doc, assets, context);
+    const problem = losses.length ? askAlone(losses) : this.problemWith(doc, assets, context);
     if (problem) return [...result, blocked(work, problem)];
     const step: PushStep = { ...work.step, action: "update" };
     return [...result, { ...work, assets, step, run: () => this.publish(doc, context, link.spaceId, null) }];
@@ -441,6 +448,10 @@ export class Pusher {
     await this.links.remove(path);
     return [];
   }
+}
+
+function askAlone(losses: string[]): string {
+  return `${summarizeLosses(losses).join(" ")} Publish this doc by itself to decide.`;
 }
 
 function needsSpace(): PublishError {

@@ -122,8 +122,10 @@ lead to. So lining up a table or moving a doc is not an edit, and replacing a pi
 Publishing matches the doc's blocks with the remembered ones (`align.ts`). A block nothing else looks like is found wherever
 it went. Blocks that look the same but are not are told apart by their order, and only when every best way to line up the
 two versions agrees. If not, that is a loss the reader decides about. Matched blocks go back as they were, the rest is built from
-Markdown (`page-body.ts`). An edited or unclear block that has something under `lost` gives `would-lose-content`. A block that was only deleted
-does not. The approval covers the page version and the losses, so an edit that would lose more asks again.
+Markdown (`page-body.ts`). A missing block that has something under `lost` gives `would-lose-content`, unless it
+was plainly deleted: everything new in the doc is clearly an edit of something else (`losses.ts`). When in doubt Galley asks. A
+`{kept:…}` placeholder that stands for nothing asks too, also on a new page (then without `url`). Nothing is only said after
+the page was written, when it could be known before. The approval covers the page version and the losses, so an edit that would lose more asks again.
 
 Right before publishing, Galley reads the page. If its version is still the one it knows, it takes the blocks from there,
 because Confluence adds ids, and comments may not raise the version.
