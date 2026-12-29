@@ -169,7 +169,7 @@ async function publishSaved(
   const doc = await proof.savedDocument();
   if (!active()) return;
   progress("Preparing pictures…");
-  const { pictures, skipped } = await preparePictures(doc.assets);
+  const { pictures, skipped } = await preparePictures(doc.assets, doc.path);
   if (!active()) return;
   const latest = proof.snapshot();
   if (latest.draft || latest.doc?.hash !== doc.hash || latest.loadError) {

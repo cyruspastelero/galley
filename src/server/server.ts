@@ -74,6 +74,7 @@ const routes: Record<string, Handler> = {
   "POST /api/mirror/add": async ({ mirror, request, response }) => mirror.add(await readJson(request), response),
   "POST /api/mirror/copy": async ({ mirror, request, response }) => mirror.copy(await readJson(request), response),
   "POST /api/mirror/resolve": async ({ mirror, request, response }) => mirror.resolve(await readJson(request), response),
+  "GET /api/icons": async ({ store, response, url }) => sendJson(response, 200, { icons: await store.iconFiles(url.searchParams.get("doc") ?? "") }),
   "GET /api/confluence": ({ confluence, response }) => confluence.status(response),
   "POST /api/confluence/connect": async ({ confluence, request, response }) => confluence.connect(await readJson(request), response),
   "POST /api/confluence/disconnect": ({ confluence, response }) => confluence.disconnect(response),

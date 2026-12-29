@@ -10,6 +10,12 @@ export function printable(text: string): string {
   return text.replace(/[^\P{Cc}\n\t]|[\u202a-\u202e\u2066-\u2069]/gu, "");
 }
 
+/** `galley draw --icons | head` stops reading early, which is not a mistake. */
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") throw error;
+  process.exit();
+});
+
 export function print(text: string): void {
   process.stdout.write(`${printable(text)}\n`);
 }

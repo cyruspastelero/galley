@@ -67,7 +67,7 @@ const ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|DECISION)\][ \t]*(?:\n|$)
 const DETAILS_OPEN = /^\s*<details(?:\s[^>]*)?>\s*(?:<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>)?/i;
 const DETAILS_CLOSE = /<\/details>\s*$/i;
 
-function toTree(markdown: string): Root {
+export function toTree(markdown: string): Root {
   return fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 }
 

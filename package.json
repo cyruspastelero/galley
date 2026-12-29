@@ -19,7 +19,8 @@
   },
   "scripts": {
     "dev:web": "vite web",
-    "build": "tsc -p tsconfig.build.json && vite build web",
+    "build": "tsc -p tsconfig.build.json && vite build -c vite.sketch.config.ts && vite build web",
+    "assets": "node scripts/build-diagram-assets.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
     "start": "node dist/cli/main.js examples/handbook",
@@ -61,7 +62,7 @@
     "ajv-draft-04": "^1.0.0",
     "codemirror": "^6.0.2",
     "lucide-react": "^1.96.0",
-    "mermaid": "^13.0.0",
+    "mermaid": "13.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.1.2",

@@ -1,48 +1,46 @@
 import type { Asset } from "../../src/core/types";
+import { api } from "./api";
+import type { DrawOptions } from "../../src/sketch/engine";
 
-export async function diagram(code: string) {
-  const [{ default: mermaid }, { default: geist }] = await Promise.all([
-    import("mermaid"),
+/** The app's own font, for diagrams that opt out of the sketch with `look: classic`. */
+async function plainLook(): Promise<NonNullable<DrawOptions["plain"]>> {
+  const [{ plainLook: look }, { default: geist }] = await Promise.all([
+    import("../../src/sketch/engine"),
     import("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline"),
   ]);
   await document.fonts?.load('400 15px "Geist Variable"');
-  // Both clipboard and published images use the light palette, including in dark mode.
-  mermaid.initialize({
-    securityLevel: "strict",
-    startOnLoad: false,
-    theme: "base",
-    themeVariables: {
-      background: "#ffffff",
-      primaryColor: "#f2f2f2",
-      primaryTextColor: "#171717",
-      primaryBorderColor: "#a8a8a8",
-      secondaryColor: "#fafafa",
-      secondaryBorderColor: "#c9c9c9",
-      tertiaryColor: "#ffffff",
-      lineColor: "#4d4d4d",
-      edgeLabelBackground: "#ffffff",
-      fontSize: "15px",
-      fontFamily: "Geist Variable, system-ui, sans-serif",
-    },
-    flowchart: { nodeSpacing: 28, rankSpacing: 32, padding: 10 },
-  });
-  const { svg } = await mermaid.render("galley" + crypto.randomUUID(), code);
-  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
-  const [, , width, height] = root.getAttribute("viewBox")?.split(/[ ,]+/).map(Number) ?? [];
-  if (!width || !height) throw new Error("Check the diagram size.");
-  // A data-URI image cannot see the page's fonts when decoded for the canvas.
-  const style = document.createElementNS(root.namespaceURI, "style");
-  style.textContent = `@font-face{font-family:"Geist Variable";src:url("${geist}") format("woff2")}`;
-  root.prepend(style);
-  root.setAttribute("width", String(width));
-  root.setAttribute("height", String(height));
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+  const themeVariables = { ...look.config.themeVariables, fontFamily: "Geist Variable, system-ui, sans-serif" };
+  return {
+    config: { ...look.config, themeVariables },
+    // A data-URI image cannot see the page's fonts when decoded for the canvas.
+    fontFace: `@font-face{font-family:"Geist Variable";src:url("${geist}") format("woff2")}`,
+  };
 }
 
-export async function png(asset: Asset) {
+/** The reader's own icons are only asked for when a diagram names one we do not have. */
+async function iconsFor(code: string, doc: string) {
+  const [{ builtInIcons }, { isScreen }] = await Promise.all([import("../../src/sketch/icons"), import("../../src/sketch/labels")]);
+  const names = [...code.matchAll(/\bsketch:([a-z][a-z0-9-]*)|\bicon:\s*"([a-z][a-z0-9-]*)"/g)].map((match) => match[1] ?? match[2]!);
+  const isKnown = names.every((name) => Object.hasOwn(builtInIcons, name) || isScreen(name));
+  if (isKnown) return builtInIcons;
+  const { withOwnIcons } = await import("../../src/sketch/own-icons");
+  return withOwnIcons((await api.icons(doc)).icons).icons;
+}
+
+/** The finished SVG. Its boxes, arrows and groups keep Mermaid's `data-id` and `data-ast`. `doc` is the path of the doc it is in. */
+export async function diagramSvg(code: string, doc: string): Promise<string> {
+  const { drawDiagram } = await import("../../src/sketch/engine");
+  return (await drawDiagram(code, { plain: await plainLook(), icons: await iconsFor(code, doc) })).svg;
+}
+
+export async function diagram(code: string, doc: string) {
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(await diagramSvg(code, doc));
+}
+
+export async function png(asset: Asset, doc: string) {
   const image = new Image();
   const isDiagram = asset.kind === "diagram";
-  image.src = isDiagram ? await diagram(asset.code) : asset.src;
+  image.src = isDiagram ? await diagram(asset.code, doc) : asset.src;
   await image.decode();
   const canvas = document.createElement("canvas");
   const scale = isDiagram ? 2 : 1;
@@ -69,14 +67,14 @@ function base64(blob: Blob) {
   });
 }
 
-export async function preparePictures(assets: Asset[]) {
+export async function preparePictures(assets: Asset[], doc: string) {
   const pictures: Record<number, string> = {};
   const skipped: Asset[] = [];
   // Draw one at a time so large diagrams don't all allocate canvases at once.
   for (const asset of assets) {
     if (asset.kind !== "diagram" && !/\.svg(?:[?#]|$)/i.test(asset.src)) continue;
     try {
-      const image = await png(asset);
+      const image = await png(asset, doc);
       if (image.size > 10 * 1024 * 1024) skipped.push(asset);
       else pictures[asset.index] = await base64(image);
     } catch {

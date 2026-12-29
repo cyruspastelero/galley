@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { buildDoc, summarize } from "../core/document.js";
 import { hashText } from "../core/parse.js";
@@ -23,6 +23,10 @@ export class StoreError extends Error {
 const AGENT_FILES = new Set(["agents.md", "claude.md", "gemini.md"]);
 const MAX_MATCHES_PER_DOC = 5;
 const MAX_RESULTS = 50;
+export const ICON_FOLDER = "assets/icons";
+const MAX_ICONS = 500;
+/** More than an icon may have, so a file that is cut off here is still refused for its size. */
+const MAX_ICON_BYTES = 32 * 1024;
 
 /** Disks that ignore case also treat lookalikes such as "ſ" and "s" as one letter. */
 export function foldCase(path: string): string {
@@ -37,6 +41,26 @@ export function isDocPath(path: string): boolean {
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
+}
+
+/** Null when a file or folder is missing, is not ours to read, or leads outside. Any other error is a bug. */
+function readable<T>(reading: Promise<T>): Promise<T | null> {
+  return reading.catch((error: unknown) => {
+    if (error instanceof StoreError || (error instanceof Error && "syscall" in error)) return null;
+    throw error;
+  });
+}
+
+/** At most `limit` bytes from the start, however large the file says it is or grows to be. */
+async function readStart(handle: FileHandle, limit: number): Promise<Buffer<ArrayBuffer>> {
+  const buffer = Buffer.alloc(limit);
+  let length = 0;
+  while (length < limit) {
+    const { bytesRead } = await handle.read(buffer, length, limit - length, length);
+    if (!bytesRead) break;
+    length += bytesRead;
+  }
+  return buffer.subarray(0, length);
 }
 
 async function isSameFile(a: string, b: string): Promise<boolean> {
@@ -222,6 +246,33 @@ export class DocStore {
     return (await this.readInside(await this.resolve(path), path)).bytes;
   }
 
+  /** The start of an icon file: enough to draw any icon, or to see that it is too large to be one. */
+  async readIcon(path: string): Promise<string> {
+    return (await this.readInside(await this.resolve(path), path, MAX_ICON_BYTES)).bytes.toString("utf8");
+  }
+
+  /**
+   * The reader's own icons for the diagrams in a doc: those in `assets/icons` beside it and in each folder above it, up
+   * to this one. The nearest wins. One that cannot be read, or that leads out of the folder, is left out.
+   */
+  async iconFiles(doc = ""): Promise<{ name: string; source: string }[]> {
+    const parents = doc.split("/").slice(0, -1);
+    const found = new Map<string, string>();
+    for (let depth = parents.length; depth >= 0; depth -= 1) {
+      const folder = [...parents.slice(0, depth), ICON_FOLDER].join("/");
+      const entries = (await readable(this.resolve(folder).then((path) => readdir(path)))) ?? [];
+      const names = entries.filter((entry) => entry.endsWith(".svg") && !entry.startsWith(".")).map((entry) => entry.slice(0, -".svg".length));
+      // One at a time, so a folder full of large files never sits in memory at once.
+      for (const name of names.sort()) {
+        if (found.size >= MAX_ICONS) break;
+        if (found.has(name)) continue;
+        const source = await readable(this.readIcon(`${folder}/${name}.svg`));
+        if (source !== null) found.set(name, source);
+      }
+    }
+    return [...found].map(([name, source]) => ({ name, source })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   /** Absolute path of an existing file in the folder. */
   async resolveFile(path: string): Promise<string> {
     const file = await this.realInside(await this.resolve(path), path);
@@ -284,13 +335,16 @@ export class DocStore {
     }
   }
 
-  private async readInside(file: string, path: string): Promise<{ bytes: Buffer<ArrayBuffer>; modifiedAt: string }> {
+  private async readInside(file: string, path: string, limit?: number): Promise<{ bytes: Buffer<ArrayBuffer>; modifiedAt: string }> {
     const real = await this.realInside(file, path);
     try {
       // The path was just checked. Refusing links here stops it being swapped for one that leads outside.
-      const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      // Opening a pipe would otherwise wait for somebody to write to it.
+      const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       try {
-        return { modifiedAt: (await handle.stat()).mtime.toISOString(), bytes: await handle.readFile() };
+        const info = await handle.stat();
+        if (!info.isFile()) throw new StoreError("missing", `"${path}" was not found.`);
+        return { modifiedAt: info.mtime.toISOString(), bytes: limit === undefined ? await handle.readFile() : await readStart(handle, limit) };
       } finally {
         await handle.close();
       }

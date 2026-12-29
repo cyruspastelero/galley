@@ -66,6 +66,7 @@ Every call under `/api` must send the key from the link in the header `x-galley`
 | `POST /api/trash` `{ path }` | `{ trashedTo }`; moved to `.galley/trash`, never deleted |
 | `GET /api/search?q=` | `{ results: [{ path, title, matches: [{ line, text }] }] }` |
 | `GET /api/copy?path=&target=` | `CopyResult`; target is `confluence`, `google` or `markdown` |
+| `GET /api/icons?doc=` | `{ icons: [{ name, source }] }`: the SVG files in `assets/icons` beside the doc and in each folder above it, as they are. The nearest one wins. The app reads them as hostile |
 | `GET /files/<path>` | A picture from the docs folder |
 | `GET /api/events` | Server-sent events, each `data: { type: "added" \| "changed" \| "removed", path }` |
 

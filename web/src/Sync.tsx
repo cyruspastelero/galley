@@ -86,7 +86,7 @@ export function PushDialog({ close, connect }: { close: () => void; connect: () 
       const pictures: Record<string, Record<number, string>> = {};
       for (const { action, path } of steps) {
         if (action !== "create" && action !== "update") continue;
-        pictures[path] = (await preparePictures((await api.doc(path)).assets)).pictures;
+        pictures[path] = (await preparePictures((await api.doc(path)).assets, path)).pictures;
       }
       setProgress("Updating Confluence…");
       setResult(await confluence.push(approval, pictures, spaceId));
