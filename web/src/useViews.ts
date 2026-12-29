@@ -17,7 +17,7 @@ interface Tools {
 }
 interface Failure {
   text: string;
-  needsConnection: boolean;
+  code?: string;
   /** The sync it belongs to. A later one that worked makes it old news. */
   after: string | null;
 }
@@ -59,9 +59,10 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
       if (kind !== "off") await saveEverything();
       await work();
     } catch (reason) {
-      const needsConnection = reason instanceof RequestError && reason.code === "not-connected";
+      const code = reason instanceof RequestError ? reason.code : undefined;
+      const needsConnection = code === "not-connected";
       if (needsConnection && kind === "start") connectThen(start);
-      else if (kind !== "copy") setFailure({ text: message(reason), needsConnection, after: lastSyncedAt });
+      else if (kind !== "copy") setFailure({ text: message(reason), code, after: lastSyncedAt });
       if (!needsConnection && (kind === "copy" || view !== "confluence" || !isLibraryOpen)) notify(message(reason));
     } finally {
       await workspace.refresh();
@@ -70,12 +71,7 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
   }
 
   function start() {
-    void run("start", async () => {
-      const { mirror } = await mirrorApi.start();
-      await workspace.refresh();
-      // The open doc may be one that already was a page, and those move into the mirror.
-      if (path) await workspace.follow(path, mirror.folder + "/" + path);
-    });
+    void run("start", mirrorApi.start);
   }
   const sync = () => void run("sync", mirrorApi.sync);
 
@@ -125,9 +121,10 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     },
     copy: () =>
       void run("copy", async () => {
-        const copied = await mirrorApi.copy(path);
-        workspace.complete(copied.path);
-        notify("Copied to My docs");
+        const { path: copy, leftOut } = await mirrorApi.copy(path);
+        workspace.complete(copy);
+        const parts = leftOut === 1 ? "1 part is" : leftOut + " parts are";
+        notify("Copied to My docs" + (leftOut ? `. ${parts} only on the Confluence page.` : ""));
       }),
   };
 }

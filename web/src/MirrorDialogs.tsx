@@ -2,15 +2,15 @@ import { useEffect, useState } from "react";
 import type { DocSummary } from "../../src/core/types";
 import { Picker, type Option } from "./Destination";
 import { Dialog } from "./Dialogs";
-import { childFolder, docsIn, inOrder, type Mirror } from "./mirror";
+import { childFolder, docsIn, inOrder, trashFor, type Mirror } from "./mirror";
 import { message } from "./model";
 import { ConnectForm, useAccount } from "./Publish";
 import type { Views } from "./useViews";
 
 const top: Option = { id: "", label: "Top of the space" };
 
-/** Pages, and for a new page also Confluence's folders, each with the names of what it is under. */
-function parents(mirror: Mirror, docs: DocSummary[], withFolders: boolean): Option[] {
+/** Pages, then Confluence's folders, each with the names of what it is under. */
+function parents(mirror: Mirror, docs: DocSummary[]): Option[] {
   const pages = inOrder(docsIn("confluence", docs, mirror), mirror.order);
   const names = new Map(Object.entries(mirror.folders));
   for (const page of pages) names.set(childFolder(page.path), page.title);
@@ -19,17 +19,17 @@ function parents(mirror: Mirror, docs: DocSummary[], withFolders: boolean): Opti
     const found = parts.slice(0, -1).map((_, index) => names.get(parts.slice(0, index + 1).join("/")));
     return found.filter(Boolean).join(" / ");
   };
-  const option = (path: string, label: string) => ({ id: path, label, detail: above(path) });
+  const folder = (path: string) => ["Folder", above(path)].filter(Boolean).join(" · ");
   return [
     top,
-    ...pages.map((page) => option(page.path, page.title)),
-    ...(withFolders ? Object.entries(mirror.folders).map(([path, title]) => option(path, title)) : []),
+    ...pages.map(({ path, title }) => ({ id: path, label: title, detail: above(path) })),
+    ...Object.entries(mirror.folders).map(([path, title]) => ({ id: path, label: title, detail: folder(path) })),
   ];
 }
 
 /** Takes the place of the folder field, because in Confluence pages go under pages. */
 export function ParentField({ mirror, docs, path }: { mirror: Mirror; docs: DocSummary[]; path: string }) {
-  const options = parents(mirror, docs, true);
+  const options = parents(mirror, docs);
   const [parent, setParent] = useState(options.find((option) => option.id === path) ?? top);
   return (
     <>
@@ -73,8 +73,8 @@ function AddDialog({ views, doc, close }: { views: Views; doc: DocSummary; close
         </p>
         <Picker
           name="parent"
-          label="Page it goes under"
-          options={parents(mirror, views.docs, false)}
+          label="Under"
+          options={parents(mirror, views.docs)}
           selected={parent}
           select={setParent}
         />
@@ -110,8 +110,9 @@ function ResolveDialog({ views, close }: { views: Views; close: () => void }) {
   return (
     <Dialog title="Use Confluence’s version?" close={() => !busy && close()}>
       <p>
-        <strong>{conflict.title}</strong> is replaced with the page from Confluence. Your version goes to{" "}
-        <code translate="no">.galley/trash</code>, and you can restore it from that folder.
+        <strong>{conflict.title}</strong> becomes what it is in Confluence now. If its page is gone there, the doc goes
+        away here too. Your version goes to <code translate="no">{trashFor(conflict.path, views.mirror)}</code>, and you
+        can restore it from that folder.
       </p>
       {error && <p role="alert">{error}</p>}
       <div className="actions">

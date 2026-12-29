@@ -41,7 +41,7 @@ describe("an answer that is not the whole truth never deletes a doc", () => {
   it.each([0, 401, 403, 404, 429, 500])("when the list of pages fails with %i", async (status) => {
     kit.deletePage("204");
     kit.fake.failures.set(PAGES, status);
-    await nothingChanged("confluence");
+    await nothingChanged(status === 401 ? "not-connected" : "confluence");
     kit.fake.failures.clear();
     expect(await kit.sync()).toMatchObject({ error: null, errorCode: null });
     expect(await kit.docs()).toHaveLength(4);
@@ -82,7 +82,7 @@ describe("an answer that is not the whole truth never deletes a doc", () => {
   it("when Confluence cannot find a page, which also happens when it is hidden. That is a conflict", async () => {
     kit.fake.pages.delete("204");
     const { conflicts, changes } = await kit.sync();
-    expect(conflicts).toEqual([{ path: NOTES, title: "Old notes", reason: expect.stringContaining("cannot find") }]);
+    expect(conflicts).toEqual([{ path: NOTES, title: "Old notes", reason: expect.stringContaining("cannot find"), isMoved: false }]);
     expect(changes).toEqual([]);
     expect(await kit.docs()).toHaveLength(5);
     await kit.resolve(NOTES);
@@ -157,7 +157,7 @@ describe("a doc that changed on both sides", () => {
 
   it("keeps the text here, and is listed", async () => {
     const { conflicts, changes } = await conflict();
-    expect(conflicts).toEqual([{ path: REFUNDS, title: "Refunds", reason: "It changed both here and in Confluence." }]);
+    expect(conflicts).toEqual([{ path: REFUNDS, title: "Refunds", reason: "It changed both here and in Confluence.", isMoved: false }]);
     expect(changes).toEqual([]);
     expect(await kit.read(REFUNDS)).toContain("mine");
     expect((await kit.sync()).conflicts).toHaveLength(1);

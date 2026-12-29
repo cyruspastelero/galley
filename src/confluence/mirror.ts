@@ -34,15 +34,18 @@ export interface MirrorView {
   /** Docs in Confluence's order, and folders there without docs, which end in "/". */
   order: string[];
   folders: Record<string, string>;
+  /** Which page each doc is. A page keeps its id when it moves, and its doc does not keep its path. */
+  pageIds: Record<string, string>;
   changes: MirrorChange[];
-  conflicts: { path: string; title: string; reason: string }[];
+  /** `isMoved` when it is about the place of the page, which only a push can change. */
+  conflicts: { path: string; title: string; reason: string; isMoved: boolean }[];
 }
 
 const BUSY_WAIT_MS = 60_000;
 
 export function codeOf(error: unknown): string {
   if (error instanceof PublishError || error instanceof StoreError) return error.code;
-  if (error instanceof ConfluenceError) return "confluence";
+  if (error instanceof ConfluenceError) return error.code;
   return error instanceof ImportError ? "usage" : "failed";
 }
 
@@ -72,7 +75,7 @@ export class Mirror {
       if (!(error instanceof PublishError) || error.code !== "damaged") throw error;
       // Not null: without a mirror every doc may be published.
       const { folder, site } = await this.mirrors.salvage();
-      const nothing = { spaceName: "Confluence", isSynced: false, isRunning: false, lastSyncedAt: null, order: [], folders: {}, changes: [], conflicts: [] };
+      const nothing = { spaceName: "Confluence", isSynced: false, isRunning: false, lastSyncedAt: null, order: [], folders: {}, pageIds: {}, changes: [], conflicts: [] };
       return { ...nothing, folder, site, spaceUrl: site && `https://${site}/wiki`, error: error.message, errorCode: error.code };
     }
   }
@@ -85,7 +88,7 @@ export class Mirror {
       throw problem;
     });
     // Without its folder every page would look deleted here.
-    if (own instanceof StoreError) return { ...view, error: own.message, errorCode: own.code, order: [], folders: {}, changes: [], conflicts: [] };
+    if (own instanceof StoreError) return { ...view, error: own.message, errorCode: own.code, order: [], folders: {}, pageIds: {}, changes: [], conflicts: [] };
     const docs = await readDocs(own.store, own.links, record);
     const places = new Places(record.nodes, docs, record.homeId);
     const titles = new Map(record.nodes.map(({ id, title }) => [id, title]));
@@ -99,8 +102,9 @@ export class Mirror {
       ...view,
       order: paths.map(out),
       folders: Object.fromEntries([...places.folderPaths()].map(([path, id]) => [out(path), titles.get(id) ?? path])),
+      pageIds: Object.fromEntries([...docs.linked].map(([id, { path }]) => [out(path), id])),
       changes: findChanges(docs, places, record.nodes, new Set(record.conflicts.map(({ pageId }) => pageId))).map((change) => ({ ...change, path: out(change.path) })),
-      conflicts: record.conflicts.map(({ pageId, path, title, reason }) => ({ path: out(docs.linked.get(pageId)?.path ?? path), title, reason })),
+      conflicts: record.conflicts.map(({ pageId, path, title, reason, isMoved }) => ({ path: out(docs.linked.get(pageId)?.path ?? path), title, reason, isMoved })),
     };
   }
 

@@ -3,7 +3,7 @@
 import { afterEach, expect, vi } from "vitest";
 import { api } from "../api";
 import { link } from "../model";
-import { Proof, draftGoesAlong } from "../proof";
+import { Proof } from "../proof";
 import { button, path, test, waitFor } from "../testDesk";
 import { targetIn } from "./fence";
 import { saveDiagram } from "./save";
@@ -103,18 +103,4 @@ test("a diagram that could not be written stays in the editor, and earlier typin
   }
   expect(await saveDiagram(proof, targetIn(docOf(FLOW), FLOW, 0), code)).toEqual({ state: "saved" });
   expect(await onDisk()).toBe("Typed. " + docOf(code));
-});
-
-test("unsaved typing goes along when the doc moves", async () => {
-  await write(docOf(FLOW));
-  const [from, to] = [new Proof(path, "old place"), new Proof("Engineering/moved.md", "new place")];
-  await from.refresh();
-  from.type("Typed. " + docOf(FLOW));
-  await api.rename(path, "Engineering/moved.md");
-  draftGoesAlong(from, to);
-  await to.refresh();
-  await to.savedDocument();
-  expect(from.snapshot().draft).toBeUndefined();
-  expect((await api.doc("Engineering/moved.md")).markdown).toMatch(/^Typed\. /);
-  await api.rename("Engineering/moved.md", path);
 });

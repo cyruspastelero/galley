@@ -1,6 +1,6 @@
 // Loaded by Vite's dev server only. Changes live in memory until Vite restarts.
 import { isConnected, mockConfluence } from "./mockConfluence";
-import { mockMirror, setScene, type Desk, type Scene } from "./mockMirror";
+import { editThere, mockMirror, moveThere, setScene, type Desk, type Scene } from "./mockMirror";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
 import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core/templates";
@@ -92,6 +92,8 @@ const desk: Desk = {
   changed: () => notify("mirror", ""),
 };
 export const scene = (name: Scene) => setScene(name, desk);
+export const elsewhere = (path: string, to: string | null) => moveThere(path, to, desk);
+export const edit = (path: string, markdown: string) => editThere(path, markdown, desk);
 
 async function payload(request: IncomingMessage): Promise<Record<string, unknown>> {
   let body = "";

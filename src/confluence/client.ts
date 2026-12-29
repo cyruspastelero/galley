@@ -63,6 +63,11 @@ export class ConfluenceError extends Error {
     super(message);
     this.name = "ConfluenceError";
   }
+
+  /** A token that is not accepted any more is the same to the reader as none: they have to connect. */
+  get code(): "not-connected" | "confluence" {
+    return this.status === 401 ? "not-connected" : "confluence";
+  }
 }
 
 const PAGE_SIZE = 250;

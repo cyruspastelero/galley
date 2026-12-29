@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type Kit, openKit } from "./mirror-kit.js";
+
+let kit: Kit;
+beforeEach(async () => {
+  kit = await openKit();
+  await kit.start();
+});
+afterEach(() => kit.close());
+
+describe("when Confluence no longer accepts the token", () => {
+  const ME = "/wiki/rest/api/user/current";
+  const SPACE = "/wiki/api/v2/spaces/7";
+
+  it("says that connecting again is what helps", async () => {
+    kit.fake.failures.set(SPACE, 401);
+    expect((await kit.ask("POST", "/api/mirror/sync", {})).body).toMatchObject({ code: "not-connected", error: expect.stringContaining("Connect again") });
+    expect(await kit.view()).toMatchObject({ errorCode: "not-connected" });
+  });
+
+  it("does not go on saying that it is connected", async () => {
+    kit.fake.failures.set(SPACE, 401);
+    kit.fake.failures.set(ME, 401);
+    await kit.ask("POST", "/api/mirror/sync", {});
+    expect((await kit.ask("GET", "/api/confluence")).body).toMatchObject({ code: "not-connected" });
+  });
+
+  it("uses the new token without a restart, also when it was given on the command line", async () => {
+    kit.fake.failures.set(SPACE, 401);
+    await kit.ask("POST", "/api/mirror/sync", {});
+    kit.fake.failures.clear();
+    const asked = (): number => kit.fake.requests.filter(({ path }) => path === ME).length;
+    const before = asked();
+    expect((await kit.ask("POST", "/api/mirror/sync", {})).status).toBe(200);
+    expect(asked()).toBeGreaterThan(before);
+  });
+});
+
+it("says which page each doc is, so the app can follow one that moves", async () => {
+  expect((await kit.view()).pageIds).toMatchObject({ "confluence/overview/plans/refunds.md": "202" });
+  kit.movePage("202", "204");
+  const { pageIds } = await kit.sync();
+  expect(pageIds["confluence/overview/old-notes/refunds.md"]).toBe("202");
+  expect(pageIds).not.toHaveProperty("confluence/overview/plans/refunds.md");
+});
+
+it("says when a conflict is about the place of a page, and a push settles it", async () => {
+  await kit.ask("POST", "/api/rename", { from: "confluence/overview/plans/refunds.md", to: "confluence/overview/refunds.md" });
+  kit.movePage("202", "204");
+  expect((await kit.sync()).conflicts).toMatchObject([{ path: "confluence/overview/refunds.md", isMoved: true }]);
+  expect((await kit.push()).done).toMatchObject([{ action: "move", title: "Refunds" }]);
+  expect(await kit.view()).toMatchObject({ conflicts: [], changes: [] });
+  expect(kit.fake.pages.get("202")?.parentId).toBe("200");
+});

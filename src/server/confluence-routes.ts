@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import { join, posix } from "node:path";
-import { ConfluenceClient, type Person } from "../confluence/client.js";
+import { ConfluenceClient, ConfluenceError, type Person } from "../confluence/client.js";
 import { findParent, PageLinks } from "../confluence/links.js";
 import { personalSpaceLink } from "../confluence/import.js";
 import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror.js";
@@ -206,6 +206,11 @@ export class ConfluenceRoutes {
   private build(client: ConfluenceClient, person: Person, site: string): Connection {
     const publisher = new Publisher(client, person, site, this.store, this.links);
     return { client, person, site, publisher, pusher: new Pusher(client, site, this.store, this.links, publisher) };
+  }
+
+  /** After a token was refused, the next request reads it again. "galley connect" may have saved a new one. */
+  forgetRefused(error: unknown): void {
+    if (error instanceof ConfluenceError && error.code === "not-connected") this.connection = null;
   }
 
   async require(): Promise<Session & Connection> {

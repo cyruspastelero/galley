@@ -11,6 +11,8 @@ interface TreeProps {
   path: string;
   select: (path: string) => void;
   marks?: Map<string, Mark>;
+  /** While a space is being copied, nothing in it is news. */
+  isQuiet?: boolean;
 }
 
 function MarkIcon({ mark }: { mark: Mark }) {
@@ -35,7 +37,7 @@ function PageLink({ doc, props }: { doc: DocSummary; props: TreeProps }) {
       <FileText />
       <span>{doc.title}</span>
       {mark && <MarkIcon mark={mark} />}
-      {!current && !mark && unread(props.root, doc.path, doc.modifiedAt) && <i aria-label="Unread" role="img" />}
+      {!current && !mark && !props.isQuiet && unread(props.root, doc.path, doc.modifiedAt) && <i aria-label="Unread" role="img" />}
     </a>
   );
 }

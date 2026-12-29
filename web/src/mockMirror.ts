@@ -23,7 +23,9 @@ const pages: [path: string, title: string, text: string][] = [
   [top + "/Reading list.md", "Reading list", "Articles to read next."],
 ];
 
-let mirror: Omit<Mirror, "changes"> | null = null;
+let mirror: Omit<Mirror, "changes" | "pageIds"> | null = null;
+/** Page id by path. */
+const ids = new Map<string, string>();
 /** What each page said at the last sync. */
 const synced = new Map<string, string>();
 
@@ -40,10 +42,13 @@ function changes(files: Map<string, Doc>): MirrorChange[] {
   ];
 }
 
-const current = ({ files }: Desk) => ({ mirror: mirror && { ...mirror, changes: changes(files) } });
+const current = ({ files }: Desk) => ({ mirror: mirror && { ...mirror, changes: changes(files), pageIds: Object.fromEntries(ids) } });
 
 function start({ write }: Desk) {
-  for (const [path, title, text] of pages) synced.set(path, write(path, `# ${title}\n\n${text}\n`).hash);
+  for (const [index, [path, title, text]] of pages.entries()) {
+    synced.set(path, write(path, `# ${title}\n\n${text}\n`).hash);
+    ids.set(path, String(500 + index));
+  }
   mirror = {
     folder: FOLDER,
     site,
@@ -53,6 +58,7 @@ function start({ write }: Desk) {
     isRunning: false,
     lastSyncedAt: new Date().toISOString(),
     error: null,
+    errorCode: null,
     order: pages.map(([path]) => path),
     folders: { [top + "/Projects"]: "Projects 2026", [top + "/Archive"]: "Old plans" },
     conflicts: [],
@@ -60,10 +66,11 @@ function start({ write }: Desk) {
 }
 
 /** What the reader would find on arrival. Tests and screenshots ask for one by name. */
-export type Scene = "none" | "synced" | "changed" | "unsynced" | "syncing" | "conflict" | "error";
+export type Scene = "none" | "synced" | "changed" | "unsynced" | "syncing" | "conflict" | "error" | "refused" | "missing" | "damaged" | "moved";
 export function setScene(scene: Scene, desk: Desk) {
   for (const path of [...desk.files.keys()]) if (path.startsWith(FOLDER + "/")) desk.remove(path);
   synced.clear();
+  ids.clear();
   mirror = null;
   if (scene !== "none") {
     start(desk);
@@ -75,12 +82,38 @@ export function setScene(scene: Scene, desk: Desk) {
     if (scene === "conflict") {
       const path = top + "/Weekly notes/Week 52.md";
       desk.write(path, "# Week 52\n\nFinished the retry work, and wrote it up.\n");
-      mirror.conflicts = [{ path, title: "Week 52", reason: "Edited here and in Confluence." }];
+      mirror.conflicts = [{ path, title: "Week 52", reason: "Edited here and in Confluence.", isMoved: false }];
+    }
+    if (scene === "moved") {
+      const [path, reason] = [top + "/Weekly notes/Week 52.md", "It was moved both here and in Confluence."];
+      mirror.conflicts = [{ path, title: "Week 52", reason, isMoved: true }];
     }
     if (scene === "unsynced") mirror.isSynced = false;
     if (scene === "syncing") mirror.isRunning = true;
     if (scene === "error") mirror.error = "Could not reach example.atlassian.net. Check your connection.";
+    if (scene === "refused") Object.assign(mirror, { error: "Confluence did not accept the token.", errorCode: "not-connected" });
+    if (scene === "missing") Object.assign(mirror, { error: 'The folder "confluence" is missing.', errorCode: "missing" });
+    if (scene === "damaged") Object.assign(mirror, { error: "Galley cannot read mirrors.json.", errorCode: "damaged", isSynced: false, site: "", spaceUrl: "" });
   }
+  desk.changed();
+}
+
+/** Somebody edits a page in Confluence, and the edit comes in. */
+export const editThere = (path: string, markdown: string, desk: Desk) => synced.set(path, desk.write(path, markdown).hash);
+
+/** A page moves in Confluence and its doc follows, or without `to` the page is deleted and its doc goes to the trash. */
+export function moveThere(path: string, to: string | null, desk: Desk) {
+  const [file, id] = [desk.files.get(path)!, ids.get(path)!];
+  mirror!.isRunning = true;
+  desk.remove(path);
+  ids.delete(path);
+  synced.delete(path);
+  mirror!.order = mirror!.order.flatMap((item) => (item !== path ? [item] : to ? [to] : []));
+  if (to) {
+    synced.set(to, desk.write(to, file.markdown).hash);
+    ids.set(to, id);
+  }
+  mirror!.isRunning = false;
   desk.changed();
 }
 
@@ -143,10 +176,15 @@ export function mockMirror(
   if (action === "mirror/start") start(desk);
   if (!mirror) return refuse(409, "no-mirror", "Copy your personal space here first.");
   if (action === "mirror/synced") mirror.isSynced = data.isSynced === true;
+  if (action === "mirror/sync" && mirror.errorCode === "missing") {
+    response.statusCode = 404;
+    return { error: mirror.error };
+  }
   if (needsNetwork && !mirror.isSynced) return refuse(409, "unsynced", "Turn syncing on first.");
   if (needsNetwork) {
     mirror.lastSyncedAt = new Date().toISOString();
     mirror.error = null;
+    mirror.errorCode = null;
   }
   if (action === "mirror/copy" || action === "mirror/add") {
     if (!file) return;
@@ -157,7 +195,7 @@ export function mockMirror(
     desk.write(path, file.markdown);
     if (action === "mirror/add") desk.remove(file.path);
     desk.changed();
-    return { path };
+    return action === "mirror/add" ? { path } : { path, leftOut: file.markdown.split("{kept:").length - 1 };
   }
   if (action === "mirror/resolve" && file) {
     mirror.conflicts = mirror.conflicts.filter(({ path }) => path !== file.path);

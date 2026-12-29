@@ -60,11 +60,13 @@ interface OperationProps {
   folder?: string;
   /** Asks for the place in another way than by folder. It must hold an input named "folder". */
   place?: ReactNode;
+  /** Where a deleted doc goes. */
+  trash?: string;
   close: () => void;
   complete: (path: string) => void;
 }
 
-export function FileDialog({ mode, path, state, folder = folderOf(path), place, close, complete }: OperationProps) {
+export function FileDialog({ mode, path, state, folder = folderOf(path), place, trash = ".galley/trash", close, complete }: OperationProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [template, setTemplate] = useState(state.templates.find((t) => t.id === "blank")?.id ?? "");
@@ -104,7 +106,7 @@ export function FileDialog({ mode, path, state, folder = folderOf(path), place, 
       >
         {mode === "trash" ? (
           <p>
-            Move <strong translate="no">{path}</strong> to <code translate="no">.galley/trash</code>? You can
+            Move <strong translate="no">{path}</strong> to <code translate="no">{trash}</code>? You can
             restore it from that folder.
           </p>
         ) : (

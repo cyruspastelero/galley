@@ -5,7 +5,7 @@ import { Dialog, FileDialog, Palette, Shortcuts, type Action, type Operation } f
 import { rememberKey } from "./access";
 import type { State } from "./api";
 import { Library } from "./Library";
-import { placeOf } from "./mirror";
+import { placeOf, trashFor } from "./mirror";
 import { MirrorModals, ParentField } from "./MirrorDialogs";
 import { mirrorActions, mirrorKeys, sendFor } from "./mirrorActions";
 import { useOutput } from "./output";
@@ -80,11 +80,12 @@ function useDesk() {
   });
 
   // Another doc closes what was open, except the plan that adding a doc leads to. The dialog for a new doc stays, because it
-  // isn't about the open one, and it may have been opened while the other doc was still on its way.
-  useEffect(() => {
+  // isn't about the open one. So do an import and a push: docs come and go during those, and the reader still has to see
+  // what happened. A layout effect, so it cannot close a dialog that was opened right after.
+  useLayoutEffect(() => {
     const planned = next.current;
+    show((open) => planned ?? (open === "new" || open === "import" || open === "push" ? open : undefined));
     next.current = undefined;
-    show((open) => planned ?? (open === "new" ? open : undefined));
   }, [session.proof]);
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -239,7 +240,7 @@ function Surface({ desk }: { desk: Desk }) {
 
 function SaveAlerts({ desk }: { desk: Desk }) {
   const {
-    workspace: { offline },
+    workspace: { offline, gone, path, mirror },
     toggleLibrary,
     session,
   } = desk;
@@ -249,6 +250,12 @@ function SaveAlerts({ desk }: { desk: Desk }) {
       {" "}
       {offline && <div role="alert">Can’t reach your docs. Start Galley if it stopped, or open the link it shows in the terminal. Reconnecting…</div>}
       {storageError && <div role="alert">{storageError}</div>}
+      {gone && gone === path && (
+        <div role="alert">
+          This page is not in Confluence any more. Its doc went to{" "}
+          <code translate="no">{trashFor(path, mirror)}</code>. <button onClick={toggleLibrary}>Library</button>
+        </div>
+      )}
       {loadError && (
         <div role="alert">
           {loadError} <button onClick={proof.refresh}>Retry</button>
@@ -372,7 +379,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
       {(modal === "import" || modal === "push") && <SyncDialog desk={desk} modal={modal} />}
       {state && modal === "new" && <NewDialog desk={desk} state={state} complete={complete} />}
       {state && (modal === "rename" || modal === "trash") && (
-        <FileDialog mode={modal} state={state} path={path} close={close} complete={complete} />
+        <FileDialog mode={modal} state={state} path={path} trash={trashFor(path, mirror)} close={close} complete={complete} />
       )}
     </>
   );

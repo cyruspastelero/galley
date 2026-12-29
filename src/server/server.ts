@@ -147,10 +147,13 @@ export async function startServer(folder: string, port: number, { syncEveryMs }:
   const events = await DocEvents.start(store.root);
   const copy = new Mirror(store, () => events.mirrorChanged());
   const confluence = new ConfluenceRoutes(store, copy);
-  const mirror = new MirrorRoutes(copy, () => confluence.require());
+  const mirror = new MirrorRoutes(copy, () => confluence.require(), (error) => confluence.forgetRefused(error));
   const access = new Access();
   const server = createServer((request, response) => {
-    handle({ store, events, confluence, mirror, request, response }, access).catch((error: unknown) => sendError(response, error));
+    handle({ store, events, confluence, mirror, request, response }, access).catch((error: unknown) => {
+      confluence.forgetRefused(error);
+      sendError(response, error);
+    });
   });
   try {
     const actualPort = await listen(server, port);

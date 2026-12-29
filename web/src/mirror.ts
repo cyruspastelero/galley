@@ -1,5 +1,5 @@
 import type { DocSummary } from "../../src/core/types";
-import { array, request, shape, string, type Check } from "./api";
+import { array, number, request, shape, string, type Check } from "./api";
 import { nullable, oneOf, pageUrl } from "./confluence";
 
 export type View = "confluence" | "mine";
@@ -14,6 +14,8 @@ export interface MirrorConflict {
   path: string;
   title: string;
   reason: string;
+  /** It is about the place of the page, not its text. */
+  isMoved: boolean;
 }
 /** The folder that copies the reader's personal space. Everything outside it stays on this computer. */
 export interface Mirror {
@@ -25,10 +27,13 @@ export interface Mirror {
   isRunning: boolean;
   lastSyncedAt: string | null;
   error: string | null;
-  /** Doc paths in Confluence's order. */
+  errorCode: string | null;
+  /** Docs in Confluence's order, and folders without docs, which end in a slash. */
   order: string[];
   /** Folder path to its title in Confluence. */
   folders: Record<string, string>;
+  /** Which page each doc is. */
+  pageIds: Record<string, string>;
   changes: MirrorChange[];
   conflicts: MirrorConflict[];
 }
@@ -40,15 +45,18 @@ const mirror = shape<Mirror>({
   folder: string,
   site: string,
   spaceName: string,
-  spaceUrl: pageUrl,
+  /** Empty when damaged settings do not even name the site. */
+  spaceUrl: (value): value is string => value === "" || pageUrl(value),
   isSynced: boolean,
   isRunning: boolean,
   lastSyncedAt: nullable(string),
   error: nullable(string),
+  errorCode: nullable(string),
   order: array(string),
   folders: titles,
+  pageIds: titles,
   changes: array(shape<MirrorChange>({ path: string, title: string, kind: oneOf("new", "edited", "moved", "deleted") })),
-  conflicts: array(shape<MirrorConflict>({ path: string, title: string, reason: string })),
+  conflicts: array(shape<MirrorConflict>({ path: string, title: string, reason: string, isMoved: boolean })),
 });
 const answer = shape({ mirror });
 const moved = shape({ path: string });
@@ -60,12 +68,26 @@ export const mirrorApi = {
   setSynced: (isSynced: boolean) => request("mirror/synced", answer, { isSynced }),
   /** Moves a doc from My docs into the mirror. Without `under` it goes to the top of the space. */
   add: (path: string, under: string | null) => request("mirror/add", moved, { path, under }),
-  copy: (path: string) => request("mirror/copy", moved, { path }),
+  copy: (path: string) => request("mirror/copy", shape({ path: string, leftOut: number }), { path }),
   resolve: (path: string) => request("mirror/resolve", answer, { path }),
 };
 
 export function viewOf(path: string, mirror?: Mirror | null): View {
   return mirror && path.startsWith(mirror.folder + "/") ? "confluence" : "mine";
+}
+
+/** Old and new path of every doc whose page is somewhere else now. */
+export function moves(before: Record<string, string>, after: Record<string, string>): [from: string, to: string][] {
+  const paths = new Map(Object.entries(after).map(([path, id]) => [id, path]));
+  return Object.entries(before).flatMap(([from, id]) => {
+    const to = paths.get(id);
+    return to && to !== from ? [[from, to] as [string, string]] : [];
+  });
+}
+
+/** Where a doc goes when it is deleted or replaced. A copy of a space has its own trash. */
+export function trashFor(path: string, mirror?: Mirror | null) {
+  return (viewOf(path, mirror) === "confluence" ? mirror!.folder + "/" : "") + ".galley/trash";
 }
 
 /** Says which view a doc is in, for lists that cover both. */
