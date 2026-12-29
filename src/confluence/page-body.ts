@@ -78,6 +78,8 @@ export interface Draft {
   unlinked: number;
   /** What the page would lose, one line for each block. `summarizeLosses` makes a message of them. */
   losses: string[];
+  /** Parts only Confluence can show, whose lines were plainly deleted from the doc. */
+  removed: string[];
   /** True when a picture may be gone from the page because its block changed. */
   losesPicture: boolean;
   finish(files: ReadonlyMap<number, PlacedFile>): Finished;
@@ -107,6 +109,7 @@ export function draftPage({ doc, originals, isSamePage, pages, address, targets 
     { source: body.hidden.replaceAll("<!-- -->", ""), isHidden: true },
   ];
   const lost = [...findLosses(usable, kept, { changed: new Set(changed), unclear: new Set(unclear) }, additions), ...(isSamePage ? [] : leftBehind(known))];
+  const removed = usable.filter(({ nodes }, index) => !kept.has(index) && !lost.some((loss) => loss.nodes === nodes)).flatMap(({ lost: names }) => names);
   const waiting = new Set(assetsIn(rebuilt.flatMap(({ nodes }) => nodes)));
   const title = originals && originals.title.doc === doc.title ? originals.title.page : doc.title;
   const isPageHere = new Map([...pages].map(([path, url]) => [url, path]));
@@ -144,6 +147,7 @@ export function draftPage({ doc, originals, isSamePage, pages, address, targets 
     notes: [...body.docNotes, ...body.blocks.flatMap(({ notes }, index) => (isRebuilt.has(index) ? notes.map(aboutRebuilt) : notes.filter(({ message }) => message.includes(NOT_A_PAGE_YET))))],
     unlinked: countIn(body.notes),
     losses: [...describeLosses(lost), ...emptyPlaceholders(rebuilt, lost)],
+    removed: [...new Set(removed)].filter((name) => name !== "inline comments"),
     losesPicture: isSamePage && (!originals || usable.some(({ nodes }, index) => !kept.has(index) && hasFile(nodes))),
     finish,
   };

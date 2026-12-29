@@ -52,3 +52,16 @@ it("says when a conflict is about the place of a page, and a push settles it", a
   expect(await kit.view()).toMatchObject({ conflicts: [], changes: [] });
   expect(kit.fake.pages.get("202")?.parentId).toBe("200");
 });
+
+it("names a macro that a push takes off its page, because the plan is where the reader says yes", async () => {
+  const macro = { type: "extension", attrs: { extensionType: "com.atlassian.confluence.macro.core", extensionKey: "drawio", parameters: {} } };
+  const p = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+  kit.addPage("205", "Orders", "", "200", [p("before"), macro, p("after")]);
+  await kit.sync();
+  const steps = async () => (await kit.ask<{ steps: { action: string; notes: string[] }[] }>("GET", "/api/confluence/push")).body.steps;
+  await kit.edit("confluence/overview/orders.md", "before", "Before it");
+  expect(await steps()).toMatchObject([{ action: "update", notes: [] }]);
+  await kit.push();
+  await kit.edit("confluence/overview/orders.md", "{kept:drawio macro}\n\n", "");
+  expect(await steps()).toMatchObject([{ action: "update", notes: ["Takes off the page: drawio macro."] }]);
+});
