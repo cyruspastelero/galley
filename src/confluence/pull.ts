@@ -1,7 +1,7 @@
 import { type DocStore, StoreError } from "../server/store.js";
 import { type ConfluenceClient, ConfluenceError } from "./client.js";
 import { Importer } from "./import.js";
-import type { PageLinks } from "./links.js";
+import type { PageLink, PageLinks } from "./links.js";
 import { isEdited, type LinkedDoc, readDocs } from "./mirror-docs.js";
 import type { MirrorRecord, StoredConflict } from "./mirrors.js";
 import { Placement } from "./placement.js";
@@ -30,8 +30,9 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
   const { store, links, docsRoot, stale = new Map(), adopt, check, save } = options;
   const known = new Map(record.nodes.map((node) => [node.id, node]));
   const { name: spaceName, homePageId: homeId } = await client.space(record.spaceId);
-  const space = await readSpace(client, record.spaceId, homeId, known);
+  const listed = await readSpace(client, record.spaceId, homeId, known);
   await adopt();
+  const { space, unfinished } = hideReplaced(listed, Object.values(await links.all()));
   const pages = new Set(space.filter(({ kind }) => kind === "page").map(({ id }) => id));
   const { linked } = await readDocs(store, links, record);
   if (pages.size === 0 && linked.size > 0) throw new ConfluenceError(502, `Confluence listed no pages at all in "${spaceName}", so nothing was changed here.`);
@@ -44,6 +45,7 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
   await save({ nodes, spaceName, homeId });
 
   const { conflicts, problems, rereads } = placed;
+  problems.push(...unfinished);
   const reread = new Set<string>();
   const items = await new Importer(client, record.site, store, links).bring(placed.wanted, { before: check });
   items.forEach(({ path, title, result, reason, isUnread }, index) => {
@@ -60,6 +62,20 @@ export async function pull(client: ConfluenceClient, record: MirrorRecord, optio
   }
   const error = problems.length ? problems.join(" ") : null;
   await save({ nodes: nodes.map((node) => (reread.has(node.id) ? { ...node, reread: node.version } : node)), conflicts, lastSyncedAt: new Date().toISOString(), error, errorCode: error && "incomplete" });
+}
+
+/** While a page is being replaced there are two of it, and only the one its doc has counts. */
+function hideReplaced(listed: SpaceNode[], links: PageLink[]): { space: SpaceNode[]; unfinished: string[] } {
+  let space = listed;
+  const unfinished: string[] = [];
+  for (const { pageId, replacement } of links) {
+    if (!replacement) continue;
+    const { from, fromUrl, to, temporary, title } = replacement;
+    const other = pageId === from ? (to || listed.find((node) => node.title === temporary)?.id) : from;
+    space = space.filter(({ id }) => id !== other).map((node) => (node.parentId === other ? { ...node, parentId: pageId } : node));
+    unfinished.push(`"${title}" is not replaced yet. Run "galley replace" on it again to go on. The old page is ${fromUrl}`);
+  }
+  return { space, unfinished };
 }
 
 /** A page is only gone when Confluence says where it went. "Not found" can also mean that this account may not see it. */

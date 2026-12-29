@@ -7,6 +7,7 @@ import { importInto, Mirror, mirrorOf, type Session } from "../confluence/mirror
 import { assertReachable, isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { moveByHand } from "../confluence/mirror-files.js";
 import { Publisher, PublishError, type PublishRequest } from "../confluence/publish.js";
+import { Replacer } from "../confluence/replace.js";
 import { Pusher, type PushOptions } from "../confluence/push.js";
 import { forgetCredentials, loadCredentials, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, sendJson } from "./http.js";
@@ -88,6 +89,27 @@ export class ConfluenceRoutes {
     };
     const place = await this.placeInMirror(request.path);
     sendJson(response, 200, place ? await place.mirror.publish({ ...request, path: place.path }, session) : await session.publisher.publish(request));
+  }
+
+  /** What a fresh page in place of this doc's page would mean. Changes nothing. */
+  async replacePlan(path: string, response: ServerResponse): Promise<void> {
+    const place = await this.placeInMirror(path);
+    const session = await this.require();
+    const plan = place ? await place.mirror.replacePlan(place.path, { canDraw: true }, session) : await this.replacer(session).plan(path, { canDraw: true });
+    sendJson(response, 200, { ...plan, path });
+  }
+
+  async replace(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const [path, approval] = [requireString(body, "path"), requireString(body, "approval")];
+    const options = { canDraw: true, isAnyway: body["anyway"] === true, pictures: parsePictures(body["pictures"]) };
+    const place = await this.placeInMirror(path);
+    const session = await this.require();
+    const result = place ? await place.mirror.replace(place.path, approval, options, session) : await this.replacer(session).apply(path, approval, options);
+    sendJson(response, 200, { ...result, path });
+  }
+
+  private replacer({ client, person, site, publisher }: Session & Connection): Replacer {
+    return new Replacer(client, person, site, this.store, this.links, publisher);
   }
 
   /** Moves a doc and the docs under it. */

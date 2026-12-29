@@ -300,9 +300,35 @@ export class ConfluenceClient {
     return pages.sort((a, b) => Number(b.id === space["homepageId"]) - Number(a.id === space["homepageId"]));
   }
 
-  /** Puts the page, and the pages under it, below another page. */
-  async movePage(id: string, parentId: string): Promise<void> {
-    await this.call("PUT", `/wiki/rest/api/content/${encodeURIComponent(id)}/move/append/${encodeURIComponent(parentId)}`);
+  /** Puts the page, and the pages under it, below another page, or right after one that is not at the top of its space. */
+  async movePage(id: string, target: string, position: "append" | "after" = "append"): Promise<void> {
+    await this.call("PUT", `/wiki/rest/api/content/${encodeURIComponent(id)}/move/${position}/${encodeURIComponent(target)}`);
+  }
+
+  /** Account ids of everybody Confluence lists on a page, or who wrote a version of it. */
+  async contributors(id: string): Promise<string[]> {
+    const path = `/wiki/api/v2/pages/${encodeURIComponent(id)}`;
+    const data = await this.call("GET", `${path}?include-collaborators=true`);
+    if (!Array.isArray(data["collaborators"])) throw new ConfluenceError(502, "Confluence did not say who is listed on the page.");
+    const versions = await this.list(`${path}/versions?limit=${PAGE_SIZE}`, true);
+    const ids = [data["authorId"], ...data["collaborators"].map((item) => asRecord(item)["accountId"]), ...versions.map((item) => item["authorId"])];
+    return [...new Set(ids.filter((item) => typeof item === "string"))];
+  }
+
+  /** Null when the account is gone, or its name is hidden. */
+  async displayName(accountId: string): Promise<string | null> {
+    try {
+      const { displayName } = await this.call("GET", `/wiki/rest/api/user?accountId=${encodeURIComponent(accountId)}`);
+      return typeof displayName === "string" && displayName ? displayName : null;
+    } catch (error: unknown) {
+      if (error instanceof ConfluenceError && (error.status === 404 || error.status === 403)) return null;
+      throw error;
+    }
+  }
+
+  /** "OPEN" when everybody who can see the space can see and edit the page. */
+  async restrictionState(id: string): Promise<string> {
+    return text(await this.call("GET", `/wiki/api/v2/pages/${encodeURIComponent(id)}/restriction-state`), "state");
   }
 
   /** Galley deletes only pages the connected person created, in their own personal space. Empty when it may delete this one. */

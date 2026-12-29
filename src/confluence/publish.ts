@@ -64,6 +64,8 @@ export class PublishError extends Error {
       | "mirrored"
       | "not-connected"
       | "no-conflict"
+      | "cannot-replace"
+      | "not-needed"
       | "damaged",
     message: string,
     readonly url = "",
@@ -200,8 +202,12 @@ export class Publisher {
       const files = await this.upload(page.id, uploads, notes);
       const missing = existing && [...uploads].find(([index]) => !files.has(index))?.[1];
       if (missing) throw new ConfluenceError(502, `Confluence did not list "${missing.name}" after the upload, so the page was not changed. Try again.`);
-      const finished = draft.finish(files);
-      page = await this.client.updatePage(page, { title: draft.title, body: bodyOf(finished) });
+      const drawn = draft.finish(files);
+      // Titles are unique in a space, and the page this one replaces may still have it.
+      const { replacement } = all[request.path] ?? {};
+      const title = replacement?.to === page.id ? replacement.temporary : draft.title;
+      const finished = { ...drawn, originals: { ...drawn.originals, title: { ...drawn.originals.title, page: title } } };
+      page = await this.client.updatePage(page, { title, body: bodyOf(finished) });
       await this.remember(doc, page, finished, true, draft.unlinked);
     }
     return {
@@ -280,6 +286,13 @@ export class Publisher {
     const isEdited = page.version !== link?.version;
     const reasons = [...(isEdited ? ["Someone edited this page in Confluence. Replacing it will discard those edits."] : []), ...summarizeLosses(losses)];
     if (reasons.length) throw new PublishError(isEdited ? "edited-in-confluence" : "would-lose-content", reasons.join("\n"), page.url, approvalOf(page, losses));
+  }
+
+  /** Sends the pictures of a draft to a page that exists, and builds the body with them. `prefix` keeps them apart from files that are there. */
+  async finish(draft: Draft, pageId: string, pictures: PublishRequest["pictures"], notes: Note[], prefix: string): Promise<Finished> {
+    const uploads = await this.collect(draft.assets, pictures, notes);
+    const named = new Map([...uploads].map(([index, upload]) => [index, { ...upload, name: prefix + upload.name }]));
+    return draft.finish(await this.upload(pageId, named, notes));
   }
 
   private create(request: PublishRequest, title: string, finished: Finished, all: Record<string, PageLink>): Promise<Page> {

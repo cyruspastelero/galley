@@ -12,6 +12,7 @@ import { addToMirror, adoptLinked, chooseFolder, copyFromMirror, NoLinks } from 
 import { assertAccount, assertSynced, type FoundMirror, isRunning, isStarted, mirrorAbove, type MirrorRecord, Mirrors, mirrorsBelow } from "./mirrors.js";
 import { Publisher, PublishError, type PublishRequest, type PublishResult } from "./publish.js";
 import { pull } from "./pull.js";
+import { type ReplaceOptions, type ReplacePlan, Replacer, type ReplaceResult } from "./replace.js";
 import { type DrawnPictures, Pusher, type PushOptions, type PushPlan, type PushResult, type PushStep } from "./push.js";
 
 export interface Session {
@@ -285,6 +286,40 @@ export class Mirror {
     });
   }
 
+  async replacePlan(path: string, options: Pick<ReplaceOptions, "canDraw">, session: Session): Promise<ReplacePlan> {
+    return this.sending(session, async (record, own) => {
+      const inside = await this.settled(record, own, path);
+      const plan = await this.replacer(session, own).plan(inside, options);
+      return { ...plan, path, linkedFrom: plan.linkedFrom.map((other) => `${record.folder}/${other}`) };
+    });
+  }
+
+  async replace(path: string, approval: string, options: ReplaceOptions, session: Session): Promise<ReplaceResult> {
+    return this.sending(session, async (record, own) => {
+      const inside = await this.settled(record, own, path);
+      const before = (await own.links.all())[inside]?.pageId ?? "";
+      const result = await this.replacer(session, own).apply(inside, approval, options);
+      const after = (await own.links.all())[inside]?.pageId ?? before;
+      const stale = new Map<string, string>();
+      if (after !== before) {
+        // The new page has the place of the old one. Confluence may still list the pages under it in the old place.
+        const rename = (id: string): string => (id === before ? after : id);
+        for (const { id, parentId } of record.nodes) if (parentId === before) stale.set(id, before);
+        await this.mirrors.update(this.store.root, { nodes: record.nodes.map((node) => ({ ...node, id: rename(node.id), parentId: rename(node.parentId) })) });
+      }
+      await this.refresh(session, stale);
+      return { ...result, path };
+    });
+  }
+
+  /** The path in the mirror, once a doc that was moved by hand has its page back. */
+  private async settled(record: MirrorRecord, own: Own, path: string): Promise<string> {
+    const inside = this.inside(record, path);
+    const { strayed } = await readDocs(own.store, own.links, record);
+    await keepStrays(own.links, strayed.filter(({ to }) => to === inside));
+    return inside;
+  }
+
   async plan(options: PushOptions, session: Session): Promise<PushPlan> {
     return this.sending(session, async (record, own) => {
       const { approval, steps } = await this.pusher(session, own).plan({ ...options, spaceId: record.spaceId });
@@ -372,6 +407,10 @@ export class Mirror {
 
   private publisher({ client, person, site }: Session, { store, links }: Own): Publisher {
     return new Publisher(client, person, site, store, links);
+  }
+
+  private replacer(session: Session, own: Own): Replacer {
+    return new Replacer(session.client, session.person, session.site, own.store, own.links, this.publisher(session, own));
   }
 
   private pusher(session: Session, own: Own): Pusher {
