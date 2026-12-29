@@ -39,7 +39,7 @@ For each page:
 2. **Rewrite it** with the galley-write skill. Keep a `{kept:…}` line where it is, unless you replace that part here.
 3. **Redraw a draw.io diagram** with the galley-diagram skill:
    - `galley diagrams <file.md>` lists every box, arrow and loose note in it, and gives a first draft. An import saves the
-     original as `assets/<name>.drawio`. Keep the draft's ids, shorten its words, and choose what to highlight.
+     original in `assets/`. `galley diagrams <file.md>` prints its path. Keep the draft's ids, shorten its words, and choose what to highlight.
    - Put your diagram where the `{kept:drawio …}` line is, and delete that line.
    - Run `galley diagrams <file.drawio> --against <file.md>`. Fix every box or arrow that is missing, new or says something
      else. Shorter words are fine. It compares flowcharts only, so check a table or sequence by hand.
