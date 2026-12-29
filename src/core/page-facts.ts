@@ -1,4 +1,4 @@
-import type { Nodes, Root } from "mdast";
+import type { Definition, Nodes, Root } from "mdast";
 import { toString } from "mdast-util-to-string";
 import { splitFrontmatter } from "./frontmatter.js";
 import { classifyLink } from "./html.js";
@@ -13,6 +13,8 @@ export interface PageFacts {
   content: "empty" | "child-list" | "stub" | "text" | "unknown";
   /** Names of the parts only the Confluence page has. */
   kept: string[];
+  /** What it shows: files by path, and pictures on the web by address. Each once. */
+  pictures: { path: string; alt: string }[];
   /** Files it links to or shows, by path. Links out of the folder are in `unsafe`. */
   files: string[];
   unsafe: string[];
@@ -34,12 +36,14 @@ const RICH = new Set(["table", "image", "code"]);
 export function pageFacts(path: string, markdown: string): PageFacts {
   const { body } = splitFrontmatter(markdown);
   const read = isNestedTooDeeply(body) ? null : withinLimit(() => factsOf(path, toTree(body)));
-  return read?.value ?? { words: null, content: "unknown", kept: [], files: [], unsafe: [], web: [], emails: [], newestDate: null, print: "" };
+  return read?.value ?? { words: null, content: "unknown", kept: [], pictures: [], files: [], unsafe: [], web: [], emails: [], newestDate: null, print: "" };
 }
 
 function factsOf(path: string, tree: Root): PageFacts {
   const texts: string[] = [];
   const [files, unsafe, web] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  const pictures = new Map<string, string>();
+  const definitions = new Map(definitionsIn(tree).map(({ identifier, url }) => [identifier, url]));
   let isRich = false;
   const visit = (node: Nodes): void => {
     if (RICH.has(node.type)) isRich = true;
@@ -49,6 +53,11 @@ function factsOf(path: string, tree: Root): PageFacts {
       if (target.kind === "local" && node.url) files.add(target.path);
       else if (target.kind === "web") web.add(target.href);
       else if (target.kind === "unsafe") unsafe.add(node.url);
+    }
+    if (node.type === "image" || node.type === "imageReference") {
+      const target = classifyLink(node.type === "image" ? node.url : (definitions.get(node.identifier) ?? ""), path);
+      const shown = target.kind === "local" ? target.path : target.kind === "web" ? target.href : "";
+      if (shown && !pictures.get(shown)) pictures.set(shown, node.alt ?? "");
     }
     if ("children" in node) node.children.forEach(visit);
   };
@@ -65,6 +74,7 @@ function factsOf(path: string, tree: Root): PageFacts {
     words,
     content,
     kept,
+    pictures: [...pictures].map(([shown, alt]) => ({ path: shown, alt })),
     files: [...files],
     unsafe: [...unsafe],
     web: [...web].filter((href) => !/^mailto:/i.test(href)),
@@ -72,6 +82,11 @@ function factsOf(path: string, tree: Root): PageFacts {
     newestDate: datesIn(all).sort().at(-1) ?? null,
     print: words >= STUB_WORDS ? below.toLowerCase().replace(/\s+/g, " ").trim() : "",
   };
+}
+
+function definitionsIn(node: Nodes): Definition[] {
+  if (node.type === "definition") return [node];
+  return "children" in node ? node.children.flatMap(definitionsIn) : [];
 }
 
 /** Only dates that can be read in one way: 3/4/2021 is left out. */

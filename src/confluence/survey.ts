@@ -1,10 +1,11 @@
-import { lstat } from "node:fs/promises";
-import { posix, resolve } from "node:path";
+import { lstat, open } from "node:fs/promises";
+import { join, posix, resolve } from "node:path";
+import { imageSize } from "../core/image-size.js";
 import { type PageFacts, pageFacts } from "../core/page-facts.js";
 import { DocStore, StoreError } from "../server/store.js";
 import type { AdfNode } from "./adf.js";
 import { type Authors, pageKey, readAuthors } from "./authors.js";
-import { isDrawioName } from "./drawio.js";
+import { DIAGRAM_TOOLS, type DiagramTool, diagramToolOf } from "./diagram-tools.js";
 import { type PageLink, PageLinks } from "./links.js";
 import { folderOf } from "./mirror-docs.js";
 import { isWithin, mirrorAbove, type MirrorRecord } from "./mirrors.js";
@@ -15,7 +16,7 @@ import { listAccounts } from "./settings.js";
 export const LIMITS = { longWords: 3000, deepLevels: 4, oldDays: 365 };
 
 /** In the order to look at them. */
-export const NEEDS = ["draw.io", "kept-parts", "empty", "stub", "same-title", "same-text", "deep", "alone-at-top", "long", "old", "broken-links", "names", "authors", "unreadable"] as const;
+export const NEEDS = [...DIAGRAM_TOOLS, "kept-parts", "empty", "stub", "same-title", "same-text", "deep", "alone-at-top", "long", "old", "broken-links", "names", "authors", "unreadable"] as const;
 export type Need = (typeof NEEDS)[number];
 
 export interface SurveyPage {
@@ -33,6 +34,10 @@ export interface SurveyPage {
   /** draw.io macros that are still on it, and the files Galley has for them. */
   drawio: number;
   drawioFiles: number;
+  /** How many diagrams of each other app are still on it, draw.io included. */
+  oldDiagrams: Partial<Record<DiagramTool, number>>;
+  /** Pictures that somebody has to look at, because some may be diagrams. Without icons and the saved pictures of draw.io diagrams. */
+  pictures: { path: string; alt: string }[];
   /** Other parts only the Confluence page has. */
   kept: string[];
   brokenLinks: string[];
@@ -50,6 +55,8 @@ export interface SurveyPage {
 export interface Survey {
   /** The folder that was looked at. */
   folder: string;
+  /** What is left to draw again in Galley. `left` goes down to 0. `pictures` are only to look at, so photos stay in it. */
+  diagrams: { left: number; byTool: Partial<Record<DiagramTool, number>>; pictures: number; /** Pages that could not be looked at. */ unread: number };
   limits: typeof LIMITS;
   counts: Partial<Record<Need, number>>;
   /** Those with the first needs come first. */
@@ -113,6 +120,7 @@ export async function survey(folder: string, now = new Date(), waiting?: Waiting
   const parents = new Set(nodes.map(({ parentId }) => parentId));
   return {
     folder: store.root,
+    diagrams: countDiagrams(pages),
     limits: LIMITS,
     counts: Object.fromEntries(NEEDS.map((need) => [need, pages.filter(({ needs }) => needs.includes(need)).length] as const).filter(([, amount]) => amount)),
     pages,
@@ -121,6 +129,16 @@ export async function survey(folder: string, now = new Date(), waiting?: Waiting
     singles: [...tree.children].filter(([place, inside]) => place !== "" && inside.size === 1).map(([place, inside]) => ({ folder: place, isPage: tree.pages.has(place), only: tree.pages.get([...inside][0]!) ?? [...inside][0]! })),
     emptyFolders: nodes.filter(({ kind, id }) => kind === "folder" && !parents.has(id)).map(({ title }) => title),
     ...(listed ? { authors: summarize(linked, listed) } : {}),
+  };
+}
+
+function countDiagrams(pages: readonly SurveyPage[]): Survey["diagrams"] {
+  const amounts = DIAGRAM_TOOLS.map((tool) => [tool, pages.reduce((sum, { oldDiagrams }) => sum + (oldDiagrams[tool] ?? 0), 0)] as const).filter(([, amount]) => amount);
+  return {
+    left: amounts.reduce((sum, [, amount]) => sum + amount, 0),
+    byTool: Object.fromEntries(amounts),
+    pictures: new Set(pages.flatMap(({ pictures }) => pictures.map(({ path }) => path))).size,
+    unread: pages.filter(({ needs }) => needs.includes("unreadable")).length,
   };
 }
 
@@ -197,8 +215,13 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
   const isHome = path === context.home;
   const depth = place === "" ? 0 : place.split("/").length - 1;
   const children = tree.children.get(place)?.size ?? 0;
-  const drawio = facts.kept.filter(isDrawioName).length;
-  const kept = facts.kept.filter((name) => !isDrawioName(name));
+  const tools = facts.kept.map(diagramToolOf);
+  const oldDiagrams = Object.fromEntries(DIAGRAM_TOOLS.map((tool) => [tool, tools.filter((name) => name === tool).length] as const).filter(([, amount]) => amount)) as SurveyPage["oldDiagrams"];
+  const drawio = oldDiagrams["draw.io"] ?? 0;
+  const kept = facts.kept.filter((_, index) => tools[index] === null);
+  const saved = new Set(link?.diagrams?.map(({ preview }) => preview));
+  const pictures: SurveyPage["pictures"] = [];
+  for (const picture of facts.pictures) if (!saved.has(join(store.root, picture.path)) && !(await isIcon(picture.path, store))) pictures.push(picture);
   const brokenLinks: string[] = [];
   for (const href of facts.unsafe) if (!(await isBeside(href, path, context))) brokenLinks.push(href);
   for (const file of facts.files) if (!context.paths.has(file) && (await store.isGone(file))) brokenLinks.push(file);
@@ -213,8 +236,7 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
   const isAlone = isAtTop && children === 0 && [...(siblings ?? [])].some((other) => other !== place && tree.children.has(other));
   const answer = link && listed?.get(pageKey(link));
   const authors = answer && "people" in answer ? answer.people.map(({ name }) => name) : null;
-  const found: Record<Need, boolean> = {
-    "draw.io": drawio > 0,
+  const found: Record<Exclude<Need, DiagramTool>, boolean> = {
     "kept-parts": kept.length > 0,
     empty: markdown !== null && facts.content === "empty",
     stub: facts.content === "stub",
@@ -241,6 +263,8 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
     content: markdown === null ? "unknown" : facts.content,
     drawio,
     drawioFiles: link?.diagrams?.filter(({ file }) => file).length ?? 0,
+    oldDiagrams,
+    pictures,
     kept,
     brokenLinks,
     linksElsewhere: link ? facts.web.filter((href) => isElsewhere(href, link.site, context.pageIds)) : [],
@@ -248,8 +272,34 @@ async function describe({ path, title, markdown, link }: Source, facts: PageFact
     newestDate: facts.newestDate,
     people,
     ...(authors ? { authors } : {}),
-    needs: NEEDS.filter((need) => found[need]),
+    needs: NEEDS.filter((need) => (isTool(need) ? oldDiagrams[need] : found[need])),
   };
+}
+
+export const isTool = (need: Need): need is DiagramTool => (DIAGRAM_TOOLS as readonly string[]).includes(need);
+
+/** No diagram fits in this many pixels. */
+const ICON_PIXELS = 48;
+/** Enough of a file to find its size in. */
+const HEAD_BYTES = 65_536;
+
+/** An icon for Galley's own diagrams, or a picture as small as one. */
+async function isIcon(path: string, store: DocStore): Promise<boolean> {
+  if (/^https?:/i.test(path)) return false;
+  if (/(?:^|\/)assets\/icons\//.test(path)) return true;
+  try {
+    const file = await open(await store.resolveFile(path));
+    try {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+      const size = imageSize(buffer.subarray(0, bytesRead));
+      return size !== null && Math.max(size.width, size.height) <= ICON_PIXELS;
+    } finally {
+      await file.close();
+    }
+  } catch (error: unknown) {
+    if (error instanceof StoreError) return false; // It is missing, and the survey lists it as a broken link too.
+    throw error;
+  }
 }
 
 const parentOf = (place: string): string => (posix.dirname(place) === "." ? "" : posix.dirname(place));

@@ -43,8 +43,9 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               1 on a difference, 2 when nothing differs but not everything could be compared
                               --page <name> reads only that page of the file
   galley list [folder]        List the docs, and which of them are Confluence pages
-  galley survey [folder]      List what needs work before a cleanup: draw.io diagrams left, parts only Confluence has,
-                              empty, double, deep, long and old pages, broken links, and names. Changes nothing
+  galley survey [folder]      List what needs work before a cleanup: old diagrams left by tool (draw.io, Gliffy, Lucidchart
+                              and others), pictures to look at, parts only Confluence has, empty, double, deep, long and
+                              old pages, broken links, and names. Changes nothing
                               --authors also asks Confluence who else is listed on each page. "galley replace" takes
                               such a name off
   galley move <from> <to>     Move or rename a doc and the docs under it, keeping links and Confluence pages

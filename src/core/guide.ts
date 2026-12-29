@@ -76,7 +76,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | Command | Use it to |
 |---|---|
 | \`galley list\` | See every doc and its state: \`not-published\`, \`published\` or \`changed\` |
-| \`galley survey\` | See what a cleanup has to deal with, page by page. Facts only. Changes nothing |
+| \`galley survey\` | See what a cleanup has to deal with, page by page. Facts only. Changes nothing. The top says how many old diagrams are left, by tool: \`diagrams\` with \`--json\`. Draw each again as a Mermaid block in place of its \`{kept:…}\` part, until \`left\` is 0. Look at every file in \`pictures\` yourself, because Galley does not know which ones are diagrams |
 | \`galley survey --authors\` | Also ask Confluence who else is listed on each page. Takes a few minutes in a large space. For a page that needs \`authors\`, \`galley replace\` is the way, one page at a time and last, once its text and diagrams are done |
 | \`galley import <page link>\` | Bring in a Confluence page and the pages under it. Run it again to refresh them |
 | \`galley publish path/to/doc.md --space KEY\` | Create the page, or update it. Finds a page with the same title |

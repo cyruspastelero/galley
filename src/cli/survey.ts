@@ -1,4 +1,4 @@
-import { NEEDS, survey, type Survey, type SurveyPage } from "../confluence/survey.js";
+import { isTool, NEEDS, survey, type Survey, type SurveyPage } from "../confluence/survey.js";
 import { count } from "./locate.js";
 import { print, printable, printJson } from "./output.js";
 
@@ -10,8 +10,11 @@ export async function surveyCommand(folder: string, isJson: boolean, hasAuthors 
   report(found);
 }
 
-function report({ folder, limits, counts, pages, similarTitles, sameText, singles, emptyFolders, authors }: Survey): void {
+function report({ folder, diagrams, limits, counts, pages, similarTitles, sameText, singles, emptyFolders, authors }: Survey): void {
   print(`${count(pages.length, "page", "pages")} in ${folder}`);
+  const tools = Object.entries(diagrams.byTool).map(([tool, amount]) => `${tool} ${amount}`);
+  const unread = diagrams.unread ? `. ${count(diagrams.unread, "page", "pages")} could not be looked at` : "";
+  print(`Old diagrams left: ${diagrams.left}${tools.length ? ` (${tools.join(", ")})` : ""}. Pictures to look at: ${diagrams.pictures}${unread}`);
   for (const need of NEEDS) if (counts[need]) print(`  ${need.padEnd(13)} ${counts[need]}`);
   const apps = new Set(authors?.people.flatMap(({ name, isApp }) => (isApp ? [name] : [])));
   const work = pages.filter(({ needs }) => needs.length > 0);
@@ -20,6 +23,7 @@ function report({ folder, limits, counts, pages, similarTitles, sameText, single
   const groups = (title: string, lines: string[]): void => {
     if (lines.length) print(`\n${title}\n${lines.map((line) => `  ${line}`).join("\n")}`);
   };
+  groups("Pictures to look at: some may be diagrams", pages.flatMap(({ path, pictures }) => pictures.map((picture) => `${path}  ${picture.path}${picture.alt && `  ${picture.alt}`}`)));
   groups("Titles that are the same or nearly", similarTitles.map((paths) => paths.join("  =  ")));
   groups("Pages that say the same", sameText.map((paths) => paths.join("  =  ")));
   groups("Only one page inside", singles.map(({ folder: place, isPage, only }) => `${place}${isPage ? ".md" : "/"}  holds only ${only}`));
@@ -33,6 +37,7 @@ function report({ folder, limits, counts, pages, similarTitles, sameText, single
 }
 
 function describe(page: SurveyPage, need: (typeof NEEDS)[number], apps: ReadonlySet<string>): string {
+  if (isTool(need) && need !== "draw.io") return `${need} ${page.oldDiagrams[need]}`;
   switch (need) {
     case "draw.io":
       return `draw.io ${page.drawio}${page.drawioFiles < page.drawio ? ` (${count(page.drawioFiles, "file", "files")} here)` : ""}`;
