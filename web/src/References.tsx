@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Copy, FileText, Folder, Link2, RefreshCw } from "lucide-react";
 import { localId } from "../../src/core/local-link";
@@ -36,6 +36,7 @@ export function ReferenceDialog({ state, item, views, close }: Props) {
   const [folder, chooseFolder] = useState(!!item.folder);
   const [notice, setNotice] = useState("");
   const [manual, setManual] = useState("");
+  const copyAttempt = useRef(0);
   const { mirror } = views;
   const target = folder ? item.folder : item.path;
   const path = fullPath(state.root, target);
@@ -50,20 +51,27 @@ export function ReferenceDialog({ state, item, views, close }: Props) {
   ]);
   const agent = JSON.stringify({ kind, path, localId: id, url, ...(folderId || pageId ? { site: mirror?.site, ...ids } : {}) }, null, 2);
 
+  // A clipboard permission prompt can outlive the selected target or a more recent copy.
+  function resetCopy() {
+    copyAttempt.current += 1;
+    setNotice("");
+    setManual("");
+    return copyAttempt.current;
+  }
   async function copy(text: string, success: string) {
+    const attempt = resetCopy();
     try {
       await navigator.clipboard.writeText(text);
-      setManual("");
-      setNotice(success);
+      if (attempt === copyAttempt.current) setNotice(success);
     } catch {
+      if (attempt !== copyAttempt.current) return;
       setManual(text);
       setNotice("Clipboard access is blocked. Copy the text above.");
     }
   }
   const pick = (value: boolean) => {
+    resetCopy();
     chooseFolder(value);
-    setNotice("");
-    setManual("");
   };
   return createPortal(
     <Dialog title="Copy link or path" kind="reference" close={close}>

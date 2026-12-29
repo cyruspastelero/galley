@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://localhost/?mock"}
+import { act } from "react";
 import { afterEach, expect, vi } from "vitest";
 import { scene } from "./mock";
 import { button, Events, test, waitFor } from "./testDesk";
@@ -15,6 +16,15 @@ async function copied(label: string) {
   button(label).click();
   await waitFor(() => expect(copy).toHaveBeenCalledOnce());
   return copy.mock.calls[0]![0];
+}
+function delayCopy() {
+  let succeed!: () => void;
+  let deny!: () => void;
+  copy.mockReturnValueOnce(new Promise<undefined>((resolve, reject) => {
+    succeed = () => resolve(undefined);
+    deny = () => reject(new Error("Clipboard access denied"));
+  }));
+  return { succeed, deny };
 }
 afterEach(close);
 
@@ -55,6 +65,45 @@ test("if clipboard access is denied, the exact agent reference is available to c
   expect(field()?.readOnly).toBe(true);
   button("Document").click();
   await waitFor(() => expect(field()).toBeNull());
+});
+
+test("a late clipboard denial for a folder cannot show its reference after switching to Document", async () => {
+  button("Copy link or path for Engineering").click();
+  await waitFor(() => button("Copy for agent"));
+  const folder = delayCopy();
+  await copied("Copy for agent");
+  button("Document").click();
+  await waitFor(() => button("Copy file path"));
+  await act(async () => folder.deny());
+  expect(document.querySelector("dialog.reference textarea")).toBeNull();
+  expect(document.querySelector('dialog.reference [role="status"]')?.textContent).toBe("");
+});
+
+test("a late clipboard success cannot hide the text for a newer denied copy", async () => {
+  button("Copy link or path for Engineering").click();
+  await waitFor(() => button("Copy for agent"));
+  const path = delayCopy();
+  await copied("Copy folder path");
+  copy.mockRejectedValueOnce(new Error("Clipboard access denied"));
+  const reference = await copied("Copy for agent");
+  const field = () => document.querySelector<HTMLTextAreaElement>("dialog.reference textarea");
+  await waitFor(() => expect(field()?.value).toBe(reference));
+  await act(async () => path.succeed());
+  expect(field()?.value).toBe(reference);
+  expect(document.querySelector('dialog.reference [role="status"]')?.textContent).toContain("Clipboard access is blocked");
+});
+
+test("a late clipboard denial cannot replace the confirmation for a newer copy", async () => {
+  button("Copy link or path for Engineering").click();
+  await waitFor(() => button("Copy for agent"));
+  const reference = delayCopy();
+  await copied("Copy for agent");
+  await copied("Copy folder path");
+  const status = () => document.querySelector('dialog.reference [role="status"]')?.textContent;
+  await waitFor(() => expect(status()).toBe("Path copied"));
+  await act(async () => reference.deny());
+  expect(status()).toBe("Path copied");
+  expect(document.querySelector("dialog.reference textarea")).toBeNull();
 });
 
 test("a folder link opens just that branch and never tries to load a folder as Markdown", async () => {
