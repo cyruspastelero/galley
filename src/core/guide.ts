@@ -84,7 +84,7 @@ Folders mirror the Confluence page tree. \`payments.md\` is the parent page of e
 | \`galley import --mine\` | Copy the reader's whole personal space here |
 | \`galley sync\` | Keep a copy of the reader's personal space in the folder \`confluence\`. Brings what changed there, and sends nothing |
 | \`galley diagrams path/to/doc.md\` | Read the draw.io diagrams an import saved beside a doc, or a \`.drawio\` file: boxes, arrows, words and a first Mermaid draft |
-| \`galley diagrams path/to/old.drawio --against path/to/doc.md\` | List the boxes and arrows a redrawn flowchart misses or adds. Exits 1 on a difference |
+| \`galley diagrams path/to/old.drawio --against path/to/doc.md\` | Check a redrawn flowchart. Exits 0 only when every box, group, arrow and word was compared and is the same, 1 on a difference, and 2 when something could not be compared. Then look at what it lists in the picture, and never call it the same yourself |
 | \`galley move old.md new.md\` | Move or rename a doc and the docs under it. Links, pictures and pages follow |
 | \`galley replace path/to/doc.md\` | Show what a new page in place of the doc's page would mean. Only a new page takes other names off the list of contributors. \`--yes\` does it, only after the reader has seen the plan and agreed |
 | \`galley push\` | Show what differs from Confluence: new, moved, edited and deleted docs. Changes nothing. Only pages the reader created in their personal space can be deleted |

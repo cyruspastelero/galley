@@ -8,7 +8,9 @@ export class DrawioError extends Error {
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** For all pages of a file together, once they are unpacked. A small file can unpack to gigabytes. */
-const MAX_UNPACKED_CHARS = 40 * 1024 * 1024;
+const MAX_UNPACKED_CHARS = 10 * 1024 * 1024;
+/** Elements, attributes and texts of all pages. The 20,000 cells that Galley reads have about 15 each. */
+const MAX_PARTS = 400_000;
 
 export interface PageSource {
   /** What links between pages call it. */
@@ -33,7 +35,8 @@ export function looksLikeDrawio(bytes: Uint8Array): boolean {
 export function openDrawio(bytes: Uint8Array): DrawioFile {
   if (bytes.length > MAX_FILE_BYTES) throw new DrawioError(`It is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
   if (!looksLikeDrawio(bytes)) throw new DrawioError("It is not a draw.io file.");
-  const file = parse(decodeText(bytes));
+  const parts = { parts: MAX_PARTS };
+  const file = parse(decodeText(bytes), parts);
   if (file.tag === "mxGraphModel") return { pages: [{ id: "", name: "Page 1", root: rootOf(file), problem: "" }], vars: {} };
   if (file.tag !== "mxfile") throw new DrawioError(`It is not a draw.io file: it starts with <${file.tag}>.`);
   let budget = MAX_UNPACKED_CHARS;
@@ -45,7 +48,7 @@ export function openDrawio(bytes: Uint8Array): DrawioFile {
       if (plain) return { id, name, root: rootOf(plain), problem: "" };
       const xml = unpack(diagram.children.filter((child) => typeof child === "string").join(""), budget);
       budget -= xml.length;
-      return { id, name, root: rootOf(parse(xml)), problem: "" };
+      return { id, name, root: rootOf(parse(xml, parts)), problem: "" };
     } catch (error: unknown) {
       if (!(error instanceof DrawioError)) throw error;
       return { id, name, root: null, problem: `This page could not be read. ${error.message}` };
@@ -67,11 +70,11 @@ function decodeText(bytes: Uint8Array): string {
   }
 }
 
-function parse(xml: string): Element {
+function parse(xml: string, budget: { parts: number }): Element {
   // Said by itself, because it is the usual start of an attack and never part of a diagram.
   if (/<!(?:DOCTYPE|ENTITY)/i.test(xml)) throw new DrawioError("It has a document type or entities, which Galley does not read.");
   try {
-    return readXml(xml);
+    return readXml(xml, "XML", budget);
   } catch (error: unknown) {
     if (error instanceof MarkupError) throw new DrawioError(error.message);
     throw error;

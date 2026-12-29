@@ -39,7 +39,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --out <file.svg> puts them somewhere else
                               --example [kind] prints a diagram to start from  --icons lists the icons
   galley diagrams <file>      Read a .drawio file, or the draw.io diagrams of a doc: boxes, arrows, words and a Mermaid draft
-                              --against <file.md|file.mmd> lists what a redrawn diagram misses. Exits 1 on a difference
+                              --against <file.md|file.mmd> lists what a redrawn diagram changes. Exits 0 when all is the same,
+                              1 on a difference, 2 when nothing differs but not everything could be compared
                               --page <name> reads only that page of the file
   galley list [folder]        List the docs, and which of them are Confluence pages
   galley survey [folder]      List what needs work before a cleanup: draw.io diagrams left, parts only Confluence has,

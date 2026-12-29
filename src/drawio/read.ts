@@ -4,7 +4,7 @@ import { ancestorsOf, type Cell, type CellList, readCells } from "./cells.js";
 import { DrawioError, openDrawio, type PageSource } from "./file.js";
 import { Names } from "./names.js";
 import { areaOf, isInside, placesOf } from "./place.js";
-import { isLane, isLine, isPicture, isText, shapeOf } from "./shape.js";
+import { isLane, isLine, isPicture, isText, isUnseen, shapeOf } from "./shape.js";
 import type { Box, DrawioPage, Group, LooseText } from "./types.js";
 
 /** For all pages together. A diagram people can read has a few hundred. */
@@ -30,7 +30,7 @@ export function readDrawio(bytes: Uint8Array): DrawioPage[] {
 }
 
 function readPage({ name, root, problem }: PageSource, vars: Record<string, string>, limit: number): DrawioPage {
-  if (!root) return { name, flow: "down", boxes: [], groups: [], arrows: [], texts: [], problems: [problem] };
+  if (!root) return { name, unread: problem, flow: "down", boxes: [], groups: [], arrows: [], texts: [], problems: [problem] };
   return new PageReader(name, readCells(root, vars, limit)).read();
 }
 
@@ -83,6 +83,7 @@ export class PageReader {
       kind: isLane(cell.style) ? "lane" : "group",
       group: idOf(parentOf(cell)),
       ...(byPosition.has(cell.id) ? { isByPosition: true as const } : {}),
+      ...(!this.wordsOf(cell) && isUnseen(cell.style) ? { isUnseen: true as const } : {}),
       ...this.hidden(cell),
     }));
     const boxes = known.filter(({ id }) => !containers.has(id)).map((cell): Box => {

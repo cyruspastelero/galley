@@ -45,6 +45,10 @@ export function isLine(style: Style): boolean {
 export function isLane(style: Style): boolean {
   return "swimlane" in style || style["shape"] === "swimlane";
 }
+/** draw.io's own way to group parts draws nothing. */
+export function isUnseen(style: Style): boolean {
+  return "group" in style || (style["strokeColor"] === "none" && (style["fillColor"] ?? "none") === "none");
+}
 
 /** "decision", "database", or for a picture its own name, such as "lambda". */
 export function shapeOf(style: Style, size: { width: number; height: number }): string {

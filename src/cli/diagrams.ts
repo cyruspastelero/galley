@@ -5,7 +5,7 @@ import { diagramsIn } from "../core/diagrams.js";
 import { linkedFiles } from "../core/linked-files.js";
 import { pageFacts } from "../core/page-facts.js";
 import { compareDiagrams, type Comparison, sharedBoxes } from "../drawio/compare.js";
-import { describePage } from "../drawio/describe.js";
+import { describePage, oneLine } from "../drawio/describe.js";
 import { DrawioError, looksLikeDrawio } from "../drawio/file.js";
 import { type Draft, draftOf } from "../drawio/mermaid.js";
 import { readDrawio } from "../drawio/read.js";
@@ -36,7 +36,7 @@ interface DiagramReport extends SavedDiagram {
   pages: PageReport[];
 }
 
-/** What draw.io files hold, as text or JSON. With `against`, what a redrawn diagram misses. Exits 1 on a difference or a file that cannot be read. */
+/** What draw.io files hold, as text or JSON. With `against`, what a redrawn diagram changes. Exits 0 when all is read, or the same; 1 on a difference or a file that cannot be read; 2 when nothing differs, but not everything could be compared. */
 export async function diagrams(file: string, { against, page: wanted, isJson }: DiagramFlags): Promise<void> {
   const redrawn = against === undefined ? null : await readRedrawn(against);
   const reports: DiagramReport[] = [];
@@ -52,12 +52,28 @@ export async function diagrams(file: string, { against, page: wanted, isJson }: 
     reports.push({ ...diagram, problem, pages: pages.filter(({ name }) => wanted === undefined || name === wanted).map(reportOn) });
   }
   if (wanted !== undefined && !names.includes(wanted)) throw new UsageError(`There is no page "${wanted}". The pages are: ${names.join(", ")}.`);
-  const isOk = reports.every(({ problem, pages }) => !problem && pages.every(({ comparison }) => comparison?.isSame ?? true));
-  if (!isOk) process.exitCode = 1;
-  if (isJson) return printJson({ ok: isOk, diagrams: reports });
+  const isSame = redrawn ? outcomeOf(reports) : undefined;
+  const isOk = redrawn ? isSame === true : reports.every(({ problem, pages }) => !problem && pages.every(({ unread }) => !unread));
+  if (!isOk) process.exitCode = isSame === null ? NOT_COMPARED : 1;
+  if (isJson) return printJson({ ok: isOk, ...(redrawn ? { isSame } : {}), diagrams: reports });
   const shown = shownAs([file, ...(against === undefined ? [] : [against])]);
   print(reports.map((report) => (redrawn ? describeComparisons(report, shown) : describeReport(report, shown))).join("\n\n"));
+  if (isSame !== undefined) print(`\nResult: ${verdict(isSame)}`);
   if (isLeft && !redrawn && reports.some(({ pages }) => pages.length)) print(`\nNext: redraw what is still true in a \`\`\`mermaid block in ${file}, then run: galley diagrams ${file} --against ${file}`);
+}
+
+const NOT_COMPARED = 2;
+
+/** True only when every page of every diagram was compared in full. */
+function outcomeOf(reports: readonly DiagramReport[]): boolean | null {
+  const pages = reports.flatMap((report) => report.pages);
+  if (pages.some(({ comparison }) => comparison?.isSame === false)) return false;
+  return pages.length > 0 && reports.every(({ problem }) => !problem) && pages.every(({ comparison }) => comparison?.isSame === true) ? true : null;
+}
+
+function verdict(isSame: boolean | null): string {
+  if (isSame === null) return "NOT FULLY COMPARED. Nothing differs so far, but check what is listed in the picture.";
+  return isSame ? "SAME. Every box, group, arrow and word of the original is there. Shapes, colours, links and layers are not compared." : "DIFFERENT";
 }
 
 /** Files as the reader typed them, or else from the current folder when they are in it. */
@@ -118,19 +134,22 @@ async function readRedrawn(file: string): Promise<Redrawn[]> {
 }
 
 function closest(page: DrawioPage, redrawn: readonly Redrawn[]): Comparison & { line: number } {
-  const [best] = redrawn.map((diagram) => ({ ...diagram, shared: sharedBoxes(page, diagram.tree, diagram.code) })).sort((a, b) => b.shared - a.shared);
-  return { ...compareDiagrams(page, best!.tree, best!.code), line: best!.line };
+  const nearest = redrawn.map((diagram) => ({ ...diagram, shared: sharedBoxes(page, diagram.tree, diagram.code) })).sort((a, b) => b.shared - a.shared);
+  const most = nearest[0]!.shared;
+  const found = nearest.filter(({ shared }) => shared === most).map(({ tree, code, line }) => ({ ...compareDiagrams(page, tree, code), line }));
+  return found.find(({ isSame }) => isSame) ?? found.find(({ isSame }) => isSame === null) ?? found[0]!;
 }
 
 type Shown = (file: string) => string;
 
 function heading({ name, file, preview, problem }: DiagramReport, shown: Shown): string {
-  return [`draw.io "${name}"${file ? `  ${shown(file)}` : ""}`, ...(preview ? [`Picture of it: ${shown(preview)}`] : []), ...(problem ? [`Not read: ${problem}`] : [])].join("\n");
+  return [`draw.io "${name}"${file ? `  ${shown(file)}` : ""}`, ...(preview ? [`Picture of it: ${shown(preview)}`] : []), ...(problem ? [`Not read: ${problem}`] : [])].map(oneLine).join("\n");
 }
 
 function describeReport(report: DiagramReport, shown: Shown): string {
   const pages = report.pages.map((page) => {
     const { code, reason, notes } = page.draft;
+    if (page.unread) return describePage(page);
     const draft = code === null ? `No Mermaid draft: ${reason}` : ["First Mermaid draft. Check it against the lists above:", ...notes.map((note) => `  ${note}`), "", code].join("\n");
     return `${describePage(page)}\n\n${draft}`;
   });
@@ -139,20 +158,22 @@ function describeReport(report: DiagramReport, shown: Shown): string {
 
 function describeComparisons(report: DiagramReport, shown: Shown): string {
   const pages = report.pages.map(({ name, problems, comparison, draft }) => {
-    if (!comparison) return `Page "${name}" was not compared. ${draft.reason}`;
-    const { file, line, isSame, ...found } = comparison;
     const list = (title: string, items: string[]): string[] => (items.length ? [`  ${title}`, ...items.map((item) => `    ${item}`)] : []);
+    if (!comparison) return [`Page "${name}": NOT COMPARED. ${draft.reason}`, ...list("Not clear in the original", problems.filter((problem) => problem !== draft.reason))].map(oneLine).join("\n");
+    const { file, line, isSame, ...found } = comparison;
     return [
-      `Page "${name}" and the diagram at ${shown(file)}:${line}: ${isSame ? "the same boxes and arrows." : "DIFFERENT"}`,
+      `Page "${name}" and the diagram at ${shown(file)}:${line}: ${isSame === null ? "NOT FULLY COMPARED" : isSame ? "SAME" : "DIFFERENT"}`,
       ...list("Boxes that are missing", found.missingBoxes),
       ...list("Boxes that are new", found.addedBoxes),
       ...list("Arrows that are missing", found.missingArrows),
       ...list("Arrows that are new", found.addedArrows),
       ...list("Arrows with other words", found.rewordedArrows),
+      ...list("Arrows with another line or arrowhead", found.changedArrows),
       ...list("Boxes with other words", found.rewordedBoxes),
-      ...list("Not compared, because an end is loose", found.notCompared),
-      ...list("Not clear in the original", problems),
-    ].join("\n");
+      ...list("In another group", found.movedBoxes),
+      ...list("Shorter, which is fine", found.shortened),
+      ...list("Not compared. Check in the picture", found.notCompared),
+    ].map(oneLine).join("\n");
   });
   return [heading(report, shown), ...pages].join("\n\n");
 }
