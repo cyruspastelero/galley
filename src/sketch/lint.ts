@@ -234,7 +234,7 @@ function unknownIcons(lines: string[], { icons, refused }: OwnIcons): Advice[] {
 }
 
 function unknownClasses(lines: string[]): Advice[] {
-  const known = new Set(["key", ...lines.flatMap((line) => (/^\s*classDef\s+([\w,-]+)/.exec(line)?.[1] ?? "").split(","))]);
+  const known = new Set(["key", "note", ...lines.flatMap((line) => (/^\s*classDef\s+([\w,-]+)/.exec(line)?.[1] ?? "").split(","))]);
   return lines.flatMap((text, index) =>
     [...text.matchAll(/:::([\w-]+)/g)].flatMap(([, name = ""]): Advice[] =>
       known.has(name) ? [] : [{ level: "warning", line: index + 1, message: `:::${name} does nothing, because no classDef defines it.`, fix: "Use :::key to highlight a step, or remove it." }],

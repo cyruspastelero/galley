@@ -100,6 +100,10 @@ describe("diagrams that are hard to read get advice", () => {
   it("a style name that nothing defines", async () => {
     expect(await only("flowchart LR\nA:::highlight --> B")).toMatchObject({ fix: expect.stringContaining(":::key") });
   });
+
+  it("but not the sticky note, which the pen draws", async () => {
+    expect(await check("flowchart LR\naccTitle: Orders\nA[Order] -.- B[Closed on Sundays]:::note")).toEqual([]);
+  });
 });
 
 it.each(examples)("the $kind example draws without a single remark", async ({ code }) => {
