@@ -1,8 +1,9 @@
-import { basename, extname, join, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isDrawioName, type SavedDiagram } from "../confluence/drawio.js";
 import { PageLinks } from "../confluence/links.js";
-import type { SavedDiagram } from "../confluence/drawio.js";
 import { diagramsIn } from "../core/diagrams.js";
 import { linkedFiles } from "../core/linked-files.js";
+import { pageFacts } from "../core/page-facts.js";
 import { compareDiagrams, type Comparison, sharedBoxes } from "../drawio/compare.js";
 import { describePage } from "../drawio/describe.js";
 import { DrawioError, looksLikeDrawio } from "../drawio/file.js";
@@ -40,12 +41,13 @@ export async function diagrams(file: string, { against, page: wanted, isJson }: 
   const redrawn = against === undefined ? null : await readRedrawn(against);
   const reports: DiagramReport[] = [];
   const names: string[] = [];
-  for (const diagram of await sourcesOf(file)) {
+  const { sources, isLeft } = await sourcesOf(file);
+  for (const diagram of sources) {
     const { pages, problem } = await readSource(diagram);
     names.push(...pages.map(({ name }) => name));
     const reportOn = (page: DrawioPage): PageReport => {
       const draft = draftOf(page, pages.length > 1 ? `${diagram.name}, ${page.name}` : diagram.name);
-      return { ...page, draft, ...(redrawn && draft.code !== null ? { comparison: { file: resolve(against!), ...closest(page, redrawn) } } : {}) };
+      return { ...page, draft, ...(redrawn && draft.code !== null ? { comparison: { file: resolve(process.cwd(), against!), ...closest(page, redrawn) } } : {}) };
     };
     reports.push({ ...diagram, problem, pages: pages.filter(({ name }) => wanted === undefined || name === wanted).map(reportOn) });
   }
@@ -53,12 +55,23 @@ export async function diagrams(file: string, { against, page: wanted, isJson }: 
   const isOk = reports.every(({ problem, pages }) => !problem && pages.every(({ comparison }) => comparison?.isSame ?? true));
   if (!isOk) process.exitCode = 1;
   if (isJson) return printJson({ ok: isOk, diagrams: reports });
-  print(reports.map((report) => (redrawn ? describeComparisons(report) : describeReport(report))).join("\n\n"));
+  const shown = shownAs([file, ...(against === undefined ? [] : [against])]);
+  print(reports.map((report) => (redrawn ? describeComparisons(report, shown) : describeReport(report, shown))).join("\n\n"));
+  if (isLeft && !redrawn && reports.some(({ pages }) => pages.length)) print(`\nNext: redraw what is still true in a \`\`\`mermaid block in ${file}, then run: galley diagrams ${file} --against ${file}`);
 }
 
-/** A file itself, or those that belong to a doc: saved by an import, and linked from its text. */
-async function sourcesOf(file: string): Promise<SavedDiagram[]> {
-  if (extname(file).toLowerCase() !== ".md") return [{ name: basename(file, extname(file)), file: resolve(file), preview: null, problem: "" }];
+/** Files as the reader typed them, or else from the current folder when they are in it. */
+function shownAs(typed: readonly string[]): (file: string) => string {
+  const known = new Map(typed.map((file) => [resolve(process.cwd(), file), file]));
+  return (file) => {
+    const near = relative(process.cwd(), file);
+    return known.get(file) ?? (near === ".." || near.startsWith(`..${sep}`) || isAbsolute(near) ? file : near);
+  };
+}
+
+/** A file itself, or those that belong to a doc: saved by an import, and linked from its text. `isLeft` when the macro is still in it. */
+async function sourcesOf(file: string): Promise<{ sources: SavedDiagram[]; isLeft: boolean }> {
+  if (extname(file).toLowerCase() !== ".md") return { sources: [{ name: basename(file, extname(file)), file: resolve(process.cwd(), file), preview: null, problem: "" }], isLeft: false };
   const { root, path } = locate(file, process.cwd());
   const store = await DocStore.open(root);
   const { markdown } = await store.read(path);
@@ -69,7 +82,7 @@ async function sourcesOf(file: string): Promise<SavedDiagram[]> {
   const known = new Set(saved.map((diagram) => diagram.file));
   const all = [...saved, ...linked.filter((diagram) => !known.has(diagram.file))];
   if (!all.length) throw new UsageError(`${file} has no draw.io diagram that Galley knows of. Import or sync its page to get them, or name the .drawio file.`);
-  return all;
+  return { sources: all, isLeft: pageFacts(path, markdown).kept.some(isDrawioName) };
 }
 
 async function readSource({ file, problem }: SavedDiagram): Promise<{ pages: DrawioPage[]; problem: string }> {
@@ -77,7 +90,7 @@ async function readSource({ file, problem }: SavedDiagram): Promise<{ pages: Dra
   const { root, path } = locateFile(file, process.cwd());
   try {
     const bytes = await (await DocStore.open(root)).readFile(path);
-    if (!looksLikeDrawio(bytes)) return { pages: [], problem: `${file} is not a draw.io file.` };
+    if (!looksLikeDrawio(bytes)) return { pages: [], problem: "It is not a draw.io file." };
     const pages = readDrawio(bytes);
     return { pages, problem: "" };
   } catch (error: unknown) {
@@ -109,26 +122,28 @@ function closest(page: DrawioPage, redrawn: readonly Redrawn[]): Comparison & { 
   return { ...compareDiagrams(page, best!.tree, best!.code), line: best!.line };
 }
 
-function heading({ name, file, preview, problem }: DiagramReport): string {
-  return [`draw.io "${name}"${file ? `  ${file}` : ""}`, ...(preview ? [`Picture of it: ${preview}`] : []), ...(problem ? [`Not read: ${problem}`] : [])].join("\n");
+type Shown = (file: string) => string;
+
+function heading({ name, file, preview, problem }: DiagramReport, shown: Shown): string {
+  return [`draw.io "${name}"${file ? `  ${shown(file)}` : ""}`, ...(preview ? [`Picture of it: ${shown(preview)}`] : []), ...(problem ? [`Not read: ${problem}`] : [])].join("\n");
 }
 
-function describeReport(report: DiagramReport): string {
+function describeReport(report: DiagramReport, shown: Shown): string {
   const pages = report.pages.map((page) => {
     const { code, reason, notes } = page.draft;
     const draft = code === null ? `No Mermaid draft: ${reason}` : ["First Mermaid draft. Check it against the lists above:", ...notes.map((note) => `  ${note}`), "", code].join("\n");
     return `${describePage(page)}\n\n${draft}`;
   });
-  return [heading(report), ...pages].join("\n\n");
+  return [heading(report, shown), ...pages].join("\n\n");
 }
 
-function describeComparisons(report: DiagramReport): string {
+function describeComparisons(report: DiagramReport, shown: Shown): string {
   const pages = report.pages.map(({ name, problems, comparison, draft }) => {
     if (!comparison) return `Page "${name}" was not compared. ${draft.reason}`;
     const { file, line, isSame, ...found } = comparison;
     const list = (title: string, items: string[]): string[] => (items.length ? [`  ${title}`, ...items.map((item) => `    ${item}`)] : []);
     return [
-      `Page "${name}" and the diagram at ${file}:${line}: ${isSame ? "the same boxes and arrows." : "DIFFERENT"}`,
+      `Page "${name}" and the diagram at ${shown(file)}:${line}: ${isSame ? "the same boxes and arrows." : "DIFFERENT"}`,
       ...list("Boxes that are missing", found.missingBoxes),
       ...list("Boxes that are new", found.addedBoxes),
       ...list("Arrows that are missing", found.missingArrows),
@@ -139,5 +154,5 @@ function describeComparisons(report: DiagramReport): string {
       ...list("Not clear in the original", problems),
     ].join("\n");
   });
-  return [heading(report), ...pages].join("\n\n");
+  return [heading(report, shown), ...pages].join("\n\n");
 }

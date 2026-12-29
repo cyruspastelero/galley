@@ -67,6 +67,19 @@ describe("galley diagrams", () => {
     expect(both.diagrams[0]?.pages[1]?.comparison).toBeUndefined();
   });
 
+  it("prints files the way they were typed, and the next step for a doc with the old macro", async () => {
+    await new PageLinks(root).set("orders.md", { ...link, diagrams: [{ name: "Orders", file: join(root, "assets/orders.drawio"), preview: null, problem: "" }] });
+    vi.spyOn(process, "cwd").mockReturnValue(root);
+    await diagrams("./assets/orders.drawio", { against: undefined, page: undefined, isJson: false });
+    expect(printed).toContain('draw.io "orders"  ./assets/orders.drawio\n');
+    expect(printed).not.toContain("--against");
+    printed = "";
+    await diagrams("orders.md", { against: undefined, page: undefined, isJson: false });
+    expect(printed).toContain('draw.io "Orders"  assets/orders.drawio\n');
+    expect(printed.trim().split("\n").at(-1)).toMatch(/^Next: redraw .*galley diagrams orders\.md --against orders\.md$/);
+    expect(printed).not.toContain(root);
+  });
+
   it("says when a doc has none", async () => {
     await writeFile(join(root, "empty.md"), "# Empty\n");
     await expect(run("empty.md")).rejects.toThrow(/no draw\.io diagram/);

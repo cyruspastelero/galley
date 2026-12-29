@@ -49,28 +49,43 @@ export function readCells(root: Element, vars: Record<string, string>, limit: nu
   const labels = new Map<string, string>();
   const problems: string[] = [];
   const all = root.children.filter((child) => typeof child !== "string");
-  let repeated = 0;
+  /** Numbers given to parts whose own was taken. */
+  const repeated: string[] = [];
   for (const [index, outer] of all.slice(0, limit).entries()) {
     const inner = outer.tag === "mxCell" ? outer : elements(outer, "mxCell")[0];
     if (!inner) continue;
-    const id = outer.attrs["id"] ?? inner.attrs["id"] ?? `(cell ${index + 1})`;
+    let id = outer.attrs["id"] ?? inner.attrs["id"] ?? `(cell ${index + 1})`;
     if (cells.has(id)) {
-      repeated += 1;
-      continue;
+      // Read anyway: nothing but its number is wrong. What refers to that number means the first one.
+      id = `${id} (again, cell ${index + 1})`;
+      if (cells.has(id)) continue;
+      repeated.push(id);
     }
     attributes.set(id, outer === inner ? {} : outer.attrs);
     labels.set(id, (outer === inner ? inner.attrs["value"] : (outer.attrs["label"] ?? inner.attrs["value"])) ?? "");
     cells.set(id, toCell(id, inner, outer));
   }
   if (all.length > limit) problems.push(`The file has more than ${limit.toLocaleString("en")} parts. ${(all.length - limit).toLocaleString("en")} on this page were left out.`);
-  if (repeated) problems.push(`${repeated} parts have the same number as another part, and were left out.`);
   for (const cell of cells.values()) {
     const label = labels.get(cell.id) ?? "";
     if (label.length > MOST_LABEL_CHARS) problems.push(`A label of ${label.length.toLocaleString("en")} characters was cut short.`);
     const filled = attributes.get(cell.id)?.["placeholders"] === "1" ? fill(label, cell, cells, attributes, vars) : label;
     cell.words = wordsOf(filled, cell.style["html"] === "1");
   }
+  if (repeated.length) problems.push(describeRepeated(repeated.map((id) => cells.get(id)!), cells));
   return { cells, problems };
+}
+
+const MOST_NAMED = 5;
+
+function describeRepeated(parts: Cell[], cells: ReadonlyMap<string, Cell>): string {
+  const wordsOf = (id: string): string => cells.get(id)?.words || "(no words)";
+  const names = parts.slice(0, MOST_NAMED).map((cell) => (cell.kind === "arrow" ? `${wordsOf(cell.source)} -> ${wordsOf(cell.target)}` : wordsOf(cell.id)));
+  const more = parts.length > MOST_NAMED ? `, and ${parts.length - MOST_NAMED} more` : "";
+  const labelled = new Set([...cells.values()].map(({ parent }) => parent));
+  const isShared = parts.some(({ id, kind }) => kind !== "arrow" || labelled.has(id.replace(/ \(again, cell \d+\)$/, "")));
+  const doubt = isShared ? " What belongs to a number that two parts have, such as an arrow or its words, was read as going to the first one. Check it in the picture." : "";
+  return `${parts.length === 1 ? "1 part has" : `${parts.length} parts have`} the same number as another part: ${names.join(", ")}${more}.${doubt}`;
 }
 
 function toCell(id: string, { attrs, children }: Element, outer: Element): Cell {

@@ -77,6 +77,19 @@ describe("reading a draw.io file", () => {
     expect(problems.join()).toMatch(/not in the file/);
   });
 
+  it("reads parts whose number is used twice, and says which", () => {
+    const { boxes, arrows, problems } = one(box("a", "Order is packed"), box("b", "Address check", { at: [300, 0, 100, 60] }), box("c", "Label", { at: [600, 0, 100, 60] }), arrow("e", "b", "c"), arrow("e", "a", "b"));
+    expect(boxes).toHaveLength(3);
+    expect(arrows.map(({ from, to }) => [from, to])).toEqual([["addressCheck", "label"], ["orderIsPacked", "addressCheck"]]);
+    expect(problems).toEqual([expect.stringMatching(/^1 part has .*Order is packed -> Address check/)]);
+  });
+
+  it("warns that arrows may belong to either of two boxes with one number", () => {
+    const { boxes, problems } = one(box("a", "First"), box("a", "Second", { at: [300, 0, 100, 60] }), box("b", "Next", { at: [600, 0, 100, 60] }), arrow("e", "a", "b"));
+    expect(boxes.map(({ words }) => words)).toEqual(["First", "Second", "Next"]);
+    expect(problems.join()).toMatch(/Second.*first one/);
+  });
+
   it("sees a group in boxes that only lie on a bigger one", () => {
     const { boxes, groups } = one(box("big", "Cloud account", { at: [0, 0, 500, 300] }), box("a", "Service", { at: [50, 50, 100, 60] }));
     expect(groups).toEqual([{ id: "cloudAccount", words: "Cloud account", kind: "group", group: null, isByPosition: true }]);
