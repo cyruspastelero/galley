@@ -98,6 +98,27 @@ test("an edited page requires a second explicit click before overwrite", async (
   button("Close publish panel").click();
 });
 
+test("a linked page that was deleted offers a new page instead of a dead end", async () => {
+  await openExistingPage();
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.includes("/confluence/compare")) return Response.json({ code: "page-gone", error: "Confluence cannot find this page any more." }, { status: 409 });
+    if (url.endsWith("/publish")) sent.push(JSON.parse(String(init?.body)));
+    return transport(url, init);
+  });
+  button("Update page").click();
+  const again = await waitFor(() => panelButton("Create a new page"));
+  expect(document.querySelector("dialog")?.textContent).toContain("cannot find this page");
+  again.click();
+  await waitFor(() => expect(panelButton("Create page").disabled).toBe(false));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(sent).toEqual([]);
+  panelButton("Create page").click();
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toHaveProperty("spaceId");
+  button("Close publish panel").click();
+});
+
 test("a page that already exists is updated only after a second click, in the space that was chosen", async () => {
   await openExistingPage();
   const sent: Record<string, unknown>[] = [];

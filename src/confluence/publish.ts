@@ -78,6 +78,8 @@ export class PublishError extends Error {
       | "mirrored"
       | "not-connected"
       | "no-conflict"
+      | "page-gone"
+      | "parent-gone"
       | "cannot-replace"
       | "cannot-cancel"
       | "not-needed"
@@ -157,7 +159,7 @@ function sizeOnPage(content: Uint8Array, isDiagram: boolean): ImageSize | null {
 
 /** Covers what the reader was told, so an edit that would lose more asks again. */
 /** The site is in it, because two sites can have a page with the same number. */
-function approvalOf(site: string, page: Page | null, losses: string[] = []): string {
+export function approvalOf(site: string, page: Page | null, losses: string[] = []): string {
   return `${site}/${page ? `${page.id}@${page.version}` : "new"}${losses.length ? `-${hashText(losses.join("\n"))}` : ""}`;
 }
 
@@ -378,7 +380,8 @@ export class Publisher {
     const all = await this.links.all();
     // A deleted file can leave a link behind, and its page may be deleted next.
     const pages = new Map((await this.store.list()).flatMap(({ path }) => (all[path]?.site === this.site ? [[path, all[path].url] as const] : [])));
-    const link = linked?.site === this.site ? linked : null;
+    const known = linked ?? (await this.links.deletedPage(doc.path));
+    const link = known?.site === this.site ? known : null;
     const saved = link ? await this.links.originals(link) : null;
     const isSamePage = page !== null && page.id === link?.pageId;
     let originals = saved;

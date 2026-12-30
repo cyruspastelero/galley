@@ -68,7 +68,7 @@ function start({ write }: Desk) {
 }
 
 /** What the reader would find on arrival. Tests and screenshots ask for one by name. */
-export type Scene = "none" | "synced" | "changed" | "unsynced" | "syncing" | "conflict" | "error" | "refused" | "missing" | "damaged" | "moved";
+export type Scene = "none" | "synced" | "changed" | "unsynced" | "syncing" | "conflict" | "error" | "refused" | "missing" | "damaged" | "moved" | "gone";
 export function setScene(scene: Scene, desk: Desk) {
   for (const path of [...desk.files.keys()]) if (path.startsWith(FOLDER + "/")) desk.remove(path);
   synced.clear();
@@ -85,6 +85,10 @@ export function setScene(scene: Scene, desk: Desk) {
       const path = top + "/Weekly notes/Week 52.md";
       desk.write(path, "# Week 52\n\nFinished the retry work, and wrote it up.\n");
       mirror.conflicts = [{ path, title: "Week 52", reason: "Edited here and in Confluence.", isMoved: false }];
+    }
+    if (scene === "gone") {
+      const [path, reason] = [top + "/Weekly notes/Week 52.md", "Its page was deleted in Confluence."];
+      mirror.conflicts = [{ path, title: "Week 52", reason, isMoved: false, isGone: true }];
     }
     if (scene === "moved") {
       const [path, reason] = [top + "/Weekly notes/Week 52.md", "It was moved both here and in Confluence."];
@@ -212,8 +216,17 @@ export function mockMirror(
     desk.changed();
     return action === "mirror/add" ? { path } : { path, leftOut: file.markdown.split("{kept:").length - 1 };
   }
-  if (action === "mirror/resolve" && file) {
-    mirror.conflicts = mirror.conflicts.filter(({ path }) => path !== file.path);
+  if (file && (action === "mirror/resolve" || action === "mirror/put-back")) {
+    const conflict = mirror.conflicts.find(({ path }) => path === file.path);
+    mirror.conflicts = mirror.conflicts.filter((other) => other !== conflict);
+    if (conflict?.isGone) {
+      synced.delete(file.path);
+      ids.delete(file.path);
+      mirror.order = mirror.order.filter((path) => path !== file.path);
+      if (action === "mirror/resolve") desk.remove(file.path);
+      desk.changed();
+      return current(desk);
+    }
     synced.set(file.path, desk.write(file.path, `# ${file.title}\n\nThe text from Confluence.\n`).hash);
   }
   desk.changed();

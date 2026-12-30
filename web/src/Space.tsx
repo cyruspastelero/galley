@@ -86,7 +86,7 @@ function Conflicts({ views, mirror, review }: { views: Views; mirror: Mirror; re
   return (
     <section className="conflicts" aria-label="Conflicts">
       <h3>{mirror.conflicts.length === 1 ? "1 conflict" : mirror.conflicts.length + " conflicts"}</h3>
-      {mirror.isSynced && mirror.conflicts.some(({ isMoved }) => !isMoved) && <small>To keep yours, open the doc and choose Update page.</small>}
+      {mirror.isSynced && mirror.conflicts.some(({ isMoved, isGone }) => !isMoved && !isGone) && <small>To keep yours, open the doc and choose Update page.</small>}
       <ul>
         {mirror.conflicts.map((conflict) => (
           <li key={conflict.path}>
@@ -97,10 +97,10 @@ function Conflicts({ views, mirror, review }: { views: Views; mirror: Mirror; re
             {mirror.isSynced && (
               <button
                 className="secondary"
-                aria-label={"Use Confluence’s version of " + conflict.title}
+                aria-label={(conflict.isGone ? "Choose what happens to " : "Use Confluence’s version of ") + conflict.title}
                 onClick={() => views.askResolve(conflict)}
               >
-                Use Confluence’s version
+                {conflict.isGone ? "Put back or delete…" : "Use Confluence’s version"}
               </button>
             )}
             {mirror.isSynced && conflict.isMoved && (

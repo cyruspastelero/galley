@@ -30,7 +30,7 @@ export interface PullOptions {
   save: (values: Partial<MirrorRecord>) => Promise<void>;
 }
 /** "present" when the page is still in the space, "gone" when Confluence says it is not, "unknown" when it does not say. */
-type Fate = { state: "present" } | { state: "unknown" } | { state: "gone"; reason: string };
+type Fate = { state: "present" } | { state: "unknown" } | { state: "gone"; reason: string; isDeleted?: true };
 
 /** Makes the mirror folder match the space. Everything is asked first, so a request that fails changes nothing here. */
 export async function pull(client: ConfluenceClient, record: MirrorRecord, options: PullOptions): Promise<void> {
@@ -126,7 +126,7 @@ async function hideReplaced(client: ConfluenceClient, listed: SpaceNode[], links
 async function fateOf(client: ConfluenceClient, id: string, spaceId: string): Promise<Fate> {
   const found = await client.pageStatus(id);
   if (!found) return { state: "unknown" };
-  if (found.status === "trashed" || found.status === "deleted") return { state: "gone", reason: "Its page was deleted in Confluence, and the doc has edits." };
+  if (found.status === "trashed" || found.status === "deleted") return { state: "gone", reason: "Its page was deleted in Confluence.", isDeleted: true };
   if (found.spaceId !== spaceId) return { state: "gone", reason: "Its page was moved to another space, and the doc has edits." };
   if (found.status === "archived") return { state: "gone", reason: "Its page was archived in Confluence, and the doc has edits." };
   return { state: "present" };
@@ -138,7 +138,9 @@ async function settleMissing(pageId: string, fate: Fate, { store, links }: PullO
   if (!doc) return null;
   await scope?.check(store, doc.path);
   const conflict = { pageId, path: doc.path, title: doc.title, isMoved: false };
-  if (fate.state === "unknown") return { ...conflict, reason: "Confluence cannot find its page any more. It may have been deleted for good, or hidden from your account." };
+  // Deleting a page there says nothing about the copy here, so the reader decides about both.
+  if (fate.state === "gone" && fate.isDeleted) return { ...conflict, reason: fate.reason, isGone: true };
+  if (fate.state === "unknown") return { ...conflict, isGone: true, reason: "Confluence cannot find its page any more. It may have been deleted for good, or hidden from your account." };
   if (isEdited(doc)) return { ...conflict, reason: fate.reason };
   try {
     await store.trash(doc.path, doc.link.hash);

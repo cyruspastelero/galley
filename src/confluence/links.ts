@@ -88,11 +88,14 @@ export type Links = Record<string, PageLink>;
 /** A doc that came into the copy of a space through Galley. It is a new page, even when an old one has the same title. */
 interface Added {
   isAdded: true;
+  /** The deleted page it is put back from. A new page still gets the parts of it that only Confluence can show. */
+  was?: PageLink;
 }
 type Entry = PageLink | Added;
 type Entries = Record<string, Entry>;
 
 const isLink = (entry: Entry | undefined): entry is PageLink => entry !== undefined && !("isAdded" in entry);
+const originalsOf = (entries: Entries): (string | undefined)[] => Object.values(entries).map((entry) => (isLink(entry) ? entry : entry.was)?.originals);
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
@@ -142,6 +145,23 @@ export class PageLinks {
   /** Forgets the page this doc had, and makes sure that no other one is taken for its page. */
   add(path: string): Promise<void> {
     return this.change((links) => ({ ...links, [this.key(path)]: { isAdded: true } }));
+  }
+
+  /** Like `add`, for a doc whose page was deleted. False when the doc has another link by now. */
+  async putBack(path: string, seen: PageLink): Promise<boolean> {
+    let done = false;
+    await this.change((links) => {
+      if (JSON.stringify(links[this.key(path)]) !== JSON.stringify(seen)) return links;
+      done = true;
+      return { ...links, [this.key(path)]: { isAdded: true, was: seen } };
+    });
+    return done;
+  }
+
+  /** The deleted page this doc is put back from, until it has its new one. */
+  async deletedPage(path: string): Promise<PageLink | null> {
+    const entry = (await this.read())[this.key(path)];
+    return entry && !isLink(entry) ? (entry.was ?? null) : null;
   }
 
   private inside(links: Entries): Links {
@@ -386,8 +406,8 @@ export class PageLinks {
 
   /** Runs while the lock is held, so another Galley cannot be about to use one of these files. */
   private async forgetUnused(before: Entries, after: Entries): Promise<void> {
-    const used = new Set(Object.values(after).filter(isLink).map(({ originals }) => originals));
-    if (Object.values(before).filter(isLink).every(({ originals }) => used.has(originals))) return;
+    const used = new Set(originalsOf(after));
+    if (originalsOf(before).every((id) => used.has(id))) return;
     const files = await readdir(this.originalsFolder).catch((error: unknown) => {
       if (hasCode(error, "ENOENT")) return [];
       throw error;

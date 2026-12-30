@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RequestError } from "./api";
 import { confluence, type ImportedFolder } from "./confluence";
-import { lastChoice, mirrorApi, rememberChoice, viewOf, type Choice, type MirrorConflict, type View } from "./mirror";
+import { childFolder, lastChoice, mirrorApi, rememberChoice, viewOf, type Choice, type MirrorConflict, type View } from "./mirror";
 import { message } from "./model";
 import { saveEverything } from "./proof";
 import type { useWorkspace } from "./workspace";
 
-export type MirrorModal = "add" | "connect" | "resolve" | "bulk" | "sync-folder" | "bulk-originals";
+export type MirrorModal = "add" | "connect" | "resolve" | "bulk" | "sync-folder" | "bulk-originals" | "added";
 interface Tools {
   notify: (text: string) => void;
   show: (modal: MirrorModal | undefined) => void;
@@ -175,6 +175,13 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
       await saveEverything(workspace.state?.root ?? "");
       await mirrorApi.resolve(conflict.path);
       await workspace.refresh();
+    },
+    putBack: async (conflict: MirrorConflict) => {
+      await saveEverything(workspace.state?.root ?? "");
+      await mirrorApi.putBack(conflict.path);
+      await workspace.refresh();
+      selectFolder(childFolder(conflict.path));
+      show("added");
     },
     add: async (under: string | null, underId?: string) => {
       await saveEverything(workspace.state?.root ?? "");

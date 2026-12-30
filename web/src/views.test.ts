@@ -381,3 +381,37 @@ test("a manual sync can be turned off while waiting for the server", async () =>
   }
   await waitFor(() => expect(text(".space")).toContain("Not synced: nothing comes in or goes out"));
 });
+
+test("a page deleted in Confluence asks whether to delete it here too, and can be put back after a review", async () => {
+  await arrive("gone");
+  await open(week, "Week 52");
+  await waitFor(() => expect(text(".conflicts")).toContain("deleted in Confluence"));
+  expect(text(".conflicts")).not.toContain("Update page");
+  button("Page deleted…").click();
+  await waitFor(() => expect(dialog()).toContain("Do you want to delete it too?"));
+  expect(dialog()).toContain(".galley/trash");
+  button("Put it back").click();
+  await waitFor(() => expect(dialog()).toContain("Review added documents"));
+  await waitFor(() => button("Make 1 change"));
+  expect(dialog()).toContain("New pages");
+  button("Make 1 change").click();
+  await waitFor(() => expect(dialog()).toContain("1 change made in Confluence."));
+  expect(document.querySelector(".conflicts")).toBeNull();
+  button("Done").click();
+});
+
+test("a page deleted in Confluence goes away here only after the reader agrees", async () => {
+  await arrive("gone");
+  await open(week, "Week 52");
+  await waitFor(() => button("Choose what happens to Week 52"));
+  button("Choose what happens to Week 52").click();
+  await waitFor(() => expect(dialog()).toContain("Do you want to delete it too?"));
+  button("Decide later").click();
+  await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+  expect(text("article")).toContain("retry work");
+  button("Choose what happens to Week 52").click();
+  await waitFor(() => button("Delete here too"));
+  button("Delete here too").click();
+  await waitFor(() => expect(document.querySelector(".conflicts")).toBeNull());
+  await waitFor(() => expect(text("main [role=alert]")).toContain("not in Confluence any more"));
+});

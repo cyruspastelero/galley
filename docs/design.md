@@ -88,6 +88,8 @@ The browser uses the source line for a one-time jump. The local link stays valid
 | `GET /api/mirror` | `{ mirror }`. Null before setup. Includes the space, folder and page IDs, conflicts and pending changes |
 | `POST /api/mirror/start` `{ site? }` | Copies the connected user's personal space. Returns `{ mirror }` |
 | `POST /api/mirror/sync` `{}` | Refreshes the local copy. Returns `{ mirror }` |
+| `POST /api/mirror/resolve` `{ path }` | Takes Confluence's side of a conflict. The local text goes to the trash of the copy first, and so does the doc when its page is gone. Returns `{ mirror }` |
+| `POST /api/mirror/put-back` `{ path }` | For a conflict with `isGone`: makes the doc a new one again. Sends nothing; the page comes from the next approved plan. Returns `{ mirror }` |
 | `POST /api/mirror/add` `{ path, under, underId? }` | Moves a local doc and its children under a folder, page or the space root (`null`). Checks the selected path and ID again while locked. Returns `{ path }` |
 | `POST /api/mirror/bulk/plan` `{ folder }` | Refreshes the selection and returns a review plan. Sends no writes to Confluence |
 | `POST /api/mirror/bulk` `{ folder, approval, pictures }` | Checks the account, space, selection and changes against the approval. Returns `{ done, failed }` |
@@ -97,6 +99,11 @@ A folder includes its parent document and its contents. Add and review uses the 
 `.md` suffix to include its children. A move across the selected boundary needs a wider review.
 Before creating or moving a page, Galley checks the destination again. For a [Confluence folder](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-folder/#api-folders-id-get),
 it verifies the folder ID, type, status, space and parent against the reviewed destination.
+
+A page that was deleted in Confluence, or cannot be found, is a conflict with `isGone: true`, whether or not its doc has
+edits. Galley never deletes the doc by itself. After `put-back` the entry in `pages.json` keeps the old link as `was`, so
+the new page is still built from the original blocks. The plan names what went with the old page, such as inline comments.
+A page that was archived or moved to another space takes an unedited doc to the trash, as its page still exists.
 
 During a sync, `/api/events` sends `{ type: "progress", path: "", progress: { phase, completed, total, path } }`.
 A total of zero means the count is still unknown. Listing and folder checks report the number of items seen so far.

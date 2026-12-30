@@ -43,8 +43,7 @@ describe("an answer that is not the whole truth never deletes a doc", () => {
     kit.fake.failures.set(PAGES, status);
     await nothingChanged(status === 401 ? "not-connected" : "confluence");
     kit.fake.failures.clear();
-    expect(await kit.sync()).toMatchObject({ error: null, errorCode: null });
-    expect(await kit.docs()).toHaveLength(4);
+    expect(await kit.sync()).toMatchObject({ error: null, errorCode: null, conflicts: [{ path: NOTES, isGone: true }] });
   });
 
   it("when only the first part of a long list arrives", async () => {
@@ -82,7 +81,7 @@ describe("an answer that is not the whole truth never deletes a doc", () => {
   it("when Confluence cannot find a page, which also happens when it is hidden. That is a conflict", async () => {
     kit.fake.pages.delete("204");
     const { conflicts, changes } = await kit.sync();
-    expect(conflicts).toEqual([{ path: NOTES, title: "Old notes", reason: expect.stringContaining("cannot find"), isMoved: false }]);
+    expect(conflicts).toEqual([{ path: NOTES, title: "Old notes", reason: expect.stringContaining("cannot find"), isMoved: false, isGone: true }]);
     expect(changes).toEqual([]);
     expect(await kit.docs()).toHaveLength(5);
     await kit.resolve(NOTES);
@@ -139,8 +138,9 @@ describe("pages that left the space", () => {
     await kit.edit(REFUNDS, "refund text", "mine");
     kit.deletePage("201");
     const { conflicts, changes } = await kit.sync();
-    expect(conflicts).toEqual([]);
+    expect(conflicts).toMatchObject([{ title: "Plans", isGone: true }]);
     expect(kinds(changes)).toEqual(["edited Refunds"]);
+    await kit.resolve("confluence/overview/plans.md");
     expect(await kit.docs()).toEqual(["confluence/overview.md", NOTES, "confluence/overview/payouts.md", "confluence/overview/refunds.md"]);
     expect(await kit.read("confluence/overview/refunds.md")).toContain("mine");
     expect(kinds((await kit.plan()).steps)).toEqual(["update Refunds"]);

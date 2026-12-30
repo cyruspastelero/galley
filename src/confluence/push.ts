@@ -12,7 +12,7 @@ import { changedPictures, hashFiles } from "./addresses.js";
 import { checkScope, PushScope, selected } from "./push-scope.js";
 import { findStrays, replacesPage } from "./strays.js";
 import { summarizeLosses } from "./originals.js";
-import { countUnlinked, NOT_A_PAGE_YET, pathOf, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
+import { approvalOf, countUnlinked, NOT_A_PAGE_YET, pathOf, PICTURE_TYPES, PublishError, type Publisher, type PublishRequest, toPageBody } from "./publish.js";
 
 export type PushAction = "create" | "update" | "move" | "delete" | "blocked";
 export interface PushStep {
@@ -453,11 +453,14 @@ export class Pusher {
         : "A page with this title is already in Confluence. Import that page, or give this doc another title.";
       return [blocked({ ...work, page: same, step: { ...work.step, url: same.url } }, detail)];
     }
-    // Only a placeholder can lose something on a new page. Looking reads every doc, so the others are spared.
-    const losses = /\{kept:/i.test(doc.markdown) ? (await this.publisher.draft(doc, null, null)).losses : [];
-    const problem = losses.length ? askAlone(losses) : this.problemWith(doc, doc.assets, context);
+    // Only a placeholder or a deleted page can lose something on a new page. Looking reads every doc, so the others are spared.
+    const isPutBack = await this.links.deletedPage(doc.path) !== null;
+    const losses = isPutBack || /\{kept:/i.test(doc.markdown) ? (await this.publisher.draft(doc, null, null)).losses : [];
+    const problem = losses.length && !isPutBack ? askAlone(losses) : this.problemWith(doc, doc.assets, context);
     if (problem) return [blocked(work, problem)];
-    return [{ ...work, place, step: { ...work.step, action: "create", detail: place.title }, run: () => this.create(doc, context, place) }];
+    // The old page is already gone, so there is nothing to keep by waiting. The plan names what the new one lacks.
+    const agreed = losses.length ? approvalOf(this.site, null, losses) : null;
+    return [{ ...work, place, step: { ...work.step, action: "create", detail: place.title, notes: summarizeLosses(losses) }, run: () => this.create(doc, context, place, agreed) }];
   }
 
   private async planChange(base: Work, tracked: Tracked, link: PageLink, context: Context): Promise<Work[]> {
@@ -469,7 +472,9 @@ export class Pusher {
     const parent = places?.baseOf(link.pageId);
     if (context.scope && !edited && places && parent !== undefined && (places.isHome(link.pageId) || !places.isMove(parent, places.parentOf(doc.path)))) return [];
     const page = await this.client.page(link.pageId);
-    if (!page) return [blocked(base, "Its page was deleted in Confluence. Publish the doc to make the page again, or delete the file.")];
+    if (!page) return [blocked(base, context.mirror
+      ? "Its page was deleted in Confluence. Sync, then choose whether to put it back or delete the doc too."
+      : "Its page was deleted in Confluence. Publish the doc to make the page again, or delete the file.")];
     if (context.mirror && page.spaceId !== context.mirror.record.spaceId) return [blocked(base, `Its page is not in "${context.mirror.record.spaceName}", the space this folder copies.`)];
     const work = { ...base, page };
     const result: Work[] = [];
@@ -534,14 +539,14 @@ export class Pusher {
     return inside[0] !== ".." && inside.join("/") !== "index.md";
   }
 
-  private async create(doc: Doc, context: Context, place: Place): Promise<string[]> {
+  private async create(doc: Doc, context: Context, place: Place, agreed: string | null): Promise<string[]> {
     const parentId = await this.parentIdOf(place, context);
-    const notes = await this.publish(doc, context, place.spaceId, parentId ?? "", null);
+    const notes = await this.publish(doc, context, place.spaceId, parentId ?? "", null, agreed);
     await this.links.placeUnder(doc.path, place.isTop ? "" : (parentId ?? ""));
     return notes;
   }
 
-  private async publish(doc: Doc, { pictures, sent, files, docs, scope }: Context, spaceId: string, parentId: string | null, planned: Page | null): Promise<string[]> {
+  private async publish(doc: Doc, { pictures, sent, files, docs, scope }: Context, spaceId: string, parentId: string | null, planned: Page | null, agreed: string | null = null): Promise<string[]> {
     const problem = planned && await scope?.locationProblem(this.client, sent.get(doc.path) ?? planned);
     if (problem) throw new PublishError("plan-changed", problem);
     const { result, page } = await this.publisher.publishStep({
@@ -551,7 +556,8 @@ export class Pusher {
       pageId: null,
       baseHash: doc.hash,
       pictures: pictures.get(doc.path) ?? new Map(),
-      overwrite: null,
+      // Agreed for the new page only. A second pass that fills in links has nothing left to lose.
+      overwrite: sent.has(doc.path) ? null : agreed,
     }, { page: sent.get(doc.path) ?? planned, agreesToGuess: Boolean(docs.get(doc.path)?.guessed), files });
     sent.set(doc.path, page);
     return result.notes.map(({ message }) => message).filter((message) => /is not a Confluence page yet|was not uploaded|did not list/.test(message));

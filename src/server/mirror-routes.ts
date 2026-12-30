@@ -62,6 +62,12 @@ export class MirrorRoutes {
     await this.read(response);
   }
 
+  async putBack(body: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const path = requireString(body, "path");
+    await this.mirror.putBack(path, await this.connect());
+    await this.read(response);
+  }
+
   /** Syncs now and then again every `everyMs`, for as long as Galley runs. */
   schedule(everyMs: number): void {
     this.timer = setInterval(() => void this.tick(), everyMs);

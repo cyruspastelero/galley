@@ -181,9 +181,11 @@ describe("bringing changes from Confluence", () => {
     expect(await kit.read("confluence/overview/plans/refunds-301.md")).toContain("third");
   });
 
-  it("puts the doc of a deleted page in the trash", async () => {
+  it("puts the doc of a deleted page in the trash once the reader says so", async () => {
     kit.deletePage("204");
     expect((await kit.sync()).changes).toEqual([]);
+    expect(await kit.docs()).toContain("confluence/overview/old-notes.md");
+    await kit.resolve("confluence/overview/old-notes.md");
     expect(await kit.docs()).not.toContain("confluence/overview/old-notes.md");
     expect((await kit.trashed()).join()).toContain("old text");
     expect((await kit.plan()).steps).toEqual([]);

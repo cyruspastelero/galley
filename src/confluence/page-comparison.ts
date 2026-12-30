@@ -37,6 +37,10 @@ export function pictureHashes(store: DocStore, doc: Doc): Promise<Map<string, st
 
 const changed = () => new PublishError("plan-changed", "The page or the local document changed. Review the comparison again.");
 
+const pageGone = (isMirrored: boolean) => isMirrored
+  ? new PublishError("plan-changed", "Its page was deleted in Confluence. Choose Sync now, then put it back or delete the doc too.")
+  : new PublishError("page-gone", "Confluence cannot find this page any more. It may have been deleted, or hidden from your account.");
+
 /** Render both sides with the same converter. The title has its own row in the comparison. */
 function textOf(content: AdfNode[]) {
   const targets = { link: (url: string) => url, picture: (id: string) => id ? "attachment:" + id : null };
@@ -44,13 +48,13 @@ function textOf(content: AdfNode[]) {
   return { text: markdown.replace(/^#[^\n]*\n\n?/, "").trimEnd(), lost };
 }
 
-async function livePage({ session: { client } }: PageContext, id: string, spaceId: string) {
+async function livePage({ session: { client } }: PageContext, id: string, spaceId: string, gone = changed) {
   try {
     const { page, body } = await client.body(id);
     if (page.spaceId !== spaceId) throw changed();
     return { page, body: textOf(body.content) };
   } catch (error: unknown) {
-    if (error instanceof ConfluenceError && error.status === 404) throw changed();
+    if (error instanceof ConfluenceError && error.status === 404) throw gone();
     throw error;
   }
 }
@@ -90,7 +94,9 @@ export async function comparePage(context: PageContext, mode: ComparisonMode, ap
   if (link.site !== session.site || (mirror && mirror.spaceId !== link.spaceId)) throw changed();
   if (link.replacement && mode !== "replace") throw new PublishError("source-changed", "Finish or cancel the replacement first.");
   const files = publisher.original?.files ?? await pictureHashes(store, doc);
-  const live = await livePage(context, link.pageId, link.spaceId);
+  // Once reviewed, a page that went away is a change like any other. An original in another space is never made again.
+  const canRemake = approval === undefined && mode === "update" && !link.source;
+  const live = await livePage(context, link.pageId, link.spaceId, canRemake ? () => pageGone(mirror !== null) : undefined);
   const { before, after, title, notes } = await proposed(context, link, doc, live, files);
   const omitted = [...new Set([...before.body.lost, ...after.lost])];
   if (omitted.length) notes.push("Markdown cannot show all of the following here — " + omitted.join(", ") + ".");

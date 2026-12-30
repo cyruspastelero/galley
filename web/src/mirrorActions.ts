@@ -6,7 +6,7 @@ import type { Send } from "./Toolbar";
 const other = (view: View): View => (view === "confluence" ? "mine" : "confluence");
 
 /** What the button in the toolbar does for the open doc. */
-export function sendFor({ views, page, publish, push, show, original }: Desk): Send | undefined {
+export function sendFor({ views, session, page, publish, push, show, original }: Desk): Send | undefined {
   const { mirror, place } = views;
   const update = { label: "Update page", run: publish };
   if (original && (!mirror || original.source.isReplacing)) return;
@@ -16,6 +16,8 @@ export function sendFor({ views, page, publish, push, show, original }: Desk): S
     return { label, short: "Add", run: () => show("add"), isQuiet: true };
   }
   if (!mirror.isSynced) return { label: "Not synced" };
+  const gone = mirror.conflicts.find(({ path, isGone }) => isGone && path === session.doc?.path);
+  if (gone) return { label: "Page deleted…", run: () => views.askResolve(gone) };
   // A page that isn't in Confluence yet goes up with the plan, which knows its place in the tree.
   if (page.info?.page) return update;
   return views.running ? undefined : { label: "Review changes", run: push };

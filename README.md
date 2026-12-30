@@ -310,6 +310,9 @@ The app then has two views. **Confluence** is the copy of your space, with the s
 is everything else in the folder. It stays on your computer, arranged the way you like. Syncing only brings changes here.
 You choose when to send changes. If a page changed on both sides, Galley keeps both versions and asks you.
 
+If a page is deleted in Confluence, your copy stays. Choose **Put back or delete…** to put it back as a new page, after
+a review, or to delete the copy too. A page that is put back gets a new address, without the old comments and history.
+
 To move a local document, open it in **My docs** and choose **Add to Confluence**. Search by name or path, or click
 **Folders** to hide pages. Select a folder, parent page or the top of your personal space. Check the full path, then
 choose **Add and review**. The document and its children move into your local copy. You approve the online changes

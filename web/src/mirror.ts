@@ -16,6 +16,8 @@ export interface MirrorConflict {
   reason: string;
   /** It is about the place of the page, not its text. */
   isMoved: boolean;
+  /** Its page was deleted there. The doc is still here. */
+  isGone?: boolean;
 }
 /** The folder that copies the reader's personal space. Everything outside it stays on this computer. */
 export interface Mirror {
@@ -58,7 +60,7 @@ const mirror = shape<Mirror>({
   folderIds: (value): value is Mirror["folderIds"] => value === undefined || titles(value),
   pageIds: titles,
   changes: array(shape<MirrorChange>({ path: string, title: string, kind: oneOf("new", "edited", "moved", "deleted") })),
-  conflicts: array(shape<MirrorConflict>({ path: string, title: string, reason: string, isMoved: boolean })),
+  conflicts: array(shape<MirrorConflict>({ path: string, title: string, reason: string, isMoved: boolean, isGone: (value): value is boolean | undefined => value === undefined || boolean(value) })),
 });
 const answer = shape({ mirror });
 const moved = shape({ path: string });
@@ -73,6 +75,8 @@ export const mirrorApi = {
   add: (path: string, under: string | null, underId?: string) => request("mirror/add", moved, { path, under, underId }),
   copy: (path: string) => request("mirror/copy", shape({ path: string, leftOut: number }), { path }),
   resolve: (path: string) => request("mirror/resolve", answer, { path }),
+  /** Makes a doc whose page was deleted a new one again. Nothing is sent yet. */
+  putBack: (path: string) => request("mirror/put-back", answer, { path }),
 };
 
 export function viewOf(path: string, mirror?: Mirror | null): View {

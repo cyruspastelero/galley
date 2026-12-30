@@ -113,6 +113,50 @@ function ResolveDialog({ views, close }: { views: Views; close: () => void }) {
   );
 }
 
+function GoneDialog({ views, close }: { views: Views; close: () => void }) {
+  const [busy, setBusy] = useState<"" | "back" | "delete">("");
+  const [error, setError] = useState("");
+  const conflict = views.target!;
+  async function submit(kind: "back" | "delete") {
+    setBusy(kind);
+    setError("");
+    try {
+      if (kind === "back") return await views.putBack(conflict); // Its review takes the place of this dialog.
+      await views.resolve(conflict);
+      close();
+    } catch (reason) {
+      setError(message(reason));
+      setBusy("");
+    }
+  }
+  return (
+    <Dialog title="Page deleted in Confluence" locked={!!busy} close={close}>
+      <p>
+        <strong>{conflict.title}</strong>: {conflict.reason} Your copy is still here. Do you want to delete it too?
+      </p>
+      <p>
+        You can put it back as a new page. It gets a new address, and the old comments and history don’t come along. You
+        review it before anything is sent.
+      </p>
+      <p>
+        If you delete it here too, your copy goes to <code translate="no">{trashFor(conflict.path, views.mirror)}</code>.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <button disabled={!!busy} onClick={close}>
+          Decide later
+        </button>
+        <button className="danger" disabled={!!busy} onClick={() => submit("delete")}>
+          {busy === "delete" ? "Deleting…" : "Delete here too"}
+        </button>
+        <button className="primary" disabled={!!busy} onClick={() => submit("back")}>
+          {busy === "back" ? "Checking…" : "Put it back"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function ConnectDialog({ views, close }: { views: Views; close: () => void }) {
   const { account, progress, error, connect, load } = useAccount(undefined, views.wantedSite());
   const [hasAdded, setAdded] = useState(false);
@@ -162,6 +206,7 @@ interface Props {
 export function MirrorModals({ modal, views, path, hasSource = false, close }: Props) {
   const doc = views.docs.find((item) => item.path === path);
   if (modal === "connect") return <ConnectDialog views={views} close={close} />;
+  if (modal === "resolve" && views.target?.isGone) return <GoneDialog views={views} close={close} />;
   if (modal === "resolve" && views.target) return <ResolveDialog views={views} close={close} />;
   if (modal === "add" && views.mirror && doc) return <AddDialog views={views} doc={doc} hasSource={hasSource} close={close} />;
   return null;

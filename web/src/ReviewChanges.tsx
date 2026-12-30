@@ -19,14 +19,16 @@ interface Props {
   reload?: () => void;
   drop?: () => void;
   close: () => void;
+  /** Makes a new page, when the linked one was deleted. */
+  remake?: () => void;
   accept: (review: Review) => void;
 }
 
 /** Both workflows start here. For replacement the next step still requires its own approval. */
-export function ReviewChanges({ proof, source, target, mode, person, progress, stale, reloaded, reload, drop, close, accept }: Props) {
+export function ReviewChanges({ proof, source, target, mode, person, progress, stale, reloaded, reload, drop, close, remake, accept }: Props) {
   const [attempt, retry] = useState(0);
   const [review, setReview] = useState<Review>();
-  const [failure, fail] = useState<{ text: string; sourceChanged: boolean }>();
+  const [failure, fail] = useState<{ text: string; sourceChanged: boolean; isGone?: boolean }>();
   useSyncExternalStore(proof.subscribe, proof.snapshot);
   useEffect(() => {
     if (stale) return;
@@ -42,7 +44,7 @@ export function ReviewChanges({ proof, source, target, mode, person, progress, s
       (error) => {
         if (signal.aborted) return;
         const sourceChanged = error instanceof RequestError && error.code === "source-changed";
-        fail({ text: sourceChanged ? "The source changed. Close this review and open it again." : message(error), sourceChanged });
+        fail({ text: sourceChanged ? "The source changed. Close this review and open it again." : message(error), sourceChanged, isGone: error instanceof RequestError && error.code === "page-gone" });
       },
     );
     return () => controller.abort();
@@ -71,7 +73,7 @@ export function ReviewChanges({ proof, source, target, mode, person, progress, s
       <div className="actions">
         {drop && <button className="drop" onClick={drop}>Drop the half-made page…</button>}
         <button disabled={!!progress} onClick={close}>Cancel</button>
-        {error ? !failure?.sourceChanged && <button className="primary" disabled={!!progress} onClick={again}>Review again</button> : review && (
+        {failure?.isGone && remake ? <button className="primary" disabled={!!progress} onClick={remake}>Create a new page</button> : error ? !failure?.sourceChanged && <button className="primary" disabled={!!progress} onClick={again}>Review again</button> : review && (
           <button
             className="primary"
             type="button"

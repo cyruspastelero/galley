@@ -201,10 +201,10 @@ export function PushDialog({ workspace, mode, initialFolder, close, connect, ope
           <button disabled={!!progress} aria-label={"Open document " + title} onClick={() => open(path)}>Open document</button>
         )}
         {conflict && mirror?.isSynced && (
-          <button disabled={!canReview || mirror.isRunning} aria-label={"Use Confluence’s version of " + title}
-            onClick={() => resolve(conflict)}>Use Confluence’s version…</button>
+          <button disabled={!canReview || mirror.isRunning} aria-label={(conflict.isGone ? "Choose what happens to " : "Use Confluence’s version of ") + title}
+            onClick={() => resolve(conflict)}>{conflict.isGone ? "Put back or delete…" : "Use Confluence’s version…"}</button>
         )}
-        {url && <a href={url} target="_blank" rel="noreferrer" aria-label={"Open " + title + " in Confluence"}>Open in Confluence <ExternalLink /></a>}
+        {url && !conflict?.isGone && <a href={url} target="_blank" rel="noreferrer" aria-label={"Open " + title + " in Confluence"}>Open in Confluence <ExternalLink /></a>}
       </div>
     );
   };

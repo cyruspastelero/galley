@@ -16,6 +16,8 @@ export interface StoredConflict {
   reason: string;
   /** True when both sides moved it. */
   isMoved: boolean;
+  /** Its page was deleted. The reader puts it back, or deletes the doc too. */
+  isGone?: true;
 }
 /** A folder of docs that copies the personal space of one account. */
 export interface MirrorRecord {

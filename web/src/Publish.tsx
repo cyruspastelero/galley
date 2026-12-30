@@ -299,6 +299,7 @@ function usePublisher({ proof, root, page, site, source }: PanelProps & { site: 
   return {
     progress, result, edited, error, needsSpace, changed, publish, reviewing,
     openReview: () => { setError(""); setReviewing("open"); },
+    remake: () => { setReviewing(undefined); setNeedsSpace(true); },
     closeReview: () => { setReviewing(undefined); page.reload(); },
     goBack: () => setEdited(undefined),
   };
@@ -315,7 +316,7 @@ interface ActionsProps extends PanelProps {
 function PublishActions(props: ActionsProps) {
   const { page, site, several, source } = props;
   const parent = page.info?.suggestedParent;
-  const { progress, result, edited, error, needsSpace, changed, publish, goBack, reviewing, openReview, closeReview } = usePublisher(props);
+  const { progress, result, edited, error, needsSpace, changed, publish, goBack, reviewing, openReview, closeReview, remake } = usePublisher(props);
   const update = page.info?.page && !needsSpace;
   const reviewButton = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
@@ -372,6 +373,7 @@ function PublishActions(props: ActionsProps) {
                 stale={reviewing === "stale"}
                 reload={openReview}
                 close={cancelReview}
+                remake={source ? undefined : remake}
                 progress={progress}
                 accept={(review) => void publish(undefined, undefined, review)}
               />

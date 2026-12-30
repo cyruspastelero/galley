@@ -114,7 +114,7 @@ export class Mirror {
       folderIds: Object.fromEntries(folders.filter(([, id]) => places.folder(id)?.kind === "folder").map(([path, id]) => [out(path), id])),
       pageIds: Object.fromEntries([...docs.linked].map(([id, { path }]) => [out(path), id])),
       changes: findChanges(docs, places, record.nodes, new Set(record.conflicts.map(({ pageId }) => pageId))).map((change) => ({ ...change, path: out(change.path) })),
-      conflicts: record.conflicts.map(({ pageId, path, title, reason, isMoved }) => ({ path: out(docs.linked.get(pageId)?.path ?? path), title, reason, isMoved })),
+      conflicts: record.conflicts.map(({ pageId, path, title, reason, isMoved, isGone }) => ({ path: out(docs.linked.get(pageId)?.path ?? path), title, reason, isMoved, ...(isGone ? { isGone } : {}) })),
     };
   }
 
@@ -297,6 +297,33 @@ export class Mirror {
         if (isMoved) await this.agree(record, new Map([[pageId, new Places(record.nodes, docs, record.homeId).parentOf(doc.path)]]));
       }
       await this.reporting(() => this.pull(session));
+    });
+  }
+
+  /** Makes a doc whose page was deleted a new one again. Confluence gets its page from the push plan, once that is approved. */
+  async putBack(path: string, session: Session): Promise<void> {
+    await this.store.locate(path);
+    await this.sending(session, async (record, own) => {
+      const docs = await readDocs(own.store, own.links, record);
+      await keepStrays(own.links, docs.strayed);
+      const inside = this.inside(record, path);
+      const conflict = record.conflicts.find(({ pageId, isGone }) => isGone && docs.linked.get(pageId)?.path === inside);
+      const doc = conflict && docs.linked.get(conflict.pageId);
+      if (!doc) throw new PublishError("no-conflict", `The page of "${path}" is not known to be deleted. Sync, then look again.`);
+      const { pageId } = doc.link;
+      const page = await session.client.pageStatus(pageId);
+      if (page && page.status !== "trashed" && page.status !== "deleted") {
+        throw new PublishError("plan-changed", "This page is no longer in Confluence’s trash. Sync to see where it is now.", doc.link.url);
+      }
+      const parentId = new Places(record.nodes, docs, record.homeId).parentOf(inside);
+      const parent = record.conflicts.find((other) => other.isGone && other.pageId === parentId);
+      if (parent) throw new PublishError("parent-gone", `It goes under "${parent.title}", which was deleted too. Put that page back first.`);
+      const link = (await own.links.all())[inside];
+      if (link?.pageId !== pageId || !(await own.links.putBack(inside, link))) throw new PublishError("plan-changed", "This doc changed. Sync, then try again.");
+      await this.mirrors.update(this.store.root, {
+        nodes: record.nodes.filter(({ id }) => id !== pageId),
+        conflicts: record.conflicts.filter((other) => other.pageId !== pageId),
+      });
     });
   }
 
