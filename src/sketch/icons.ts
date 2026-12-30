@@ -6,6 +6,8 @@ export interface Icon {
   body: string;
   /** When to use it, in a few words. */
   use: string;
+  /** The heading it is listed under. */
+  group: string;
   /** Other words people look for it by. */
   also: string[];
 }

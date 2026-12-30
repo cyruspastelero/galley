@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { builtInIcons, type IconSet } from "../../../src/sketch/icons";
 import { api } from "../api";
+import { iconGroups, type IconItem } from "../../../src/sketch/catalogue";
 import { findIcons, iconMarkup } from "./names";
 
 /** Our icons, and the ones the reader keeps beside the docs. */
@@ -36,6 +37,12 @@ export function IconPicker({ icons, current, pick }: IconPickerProps) {
   const [query, setQuery] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const found = findIcons(query, icons);
+  const choice = ({ name, use }: IconItem) => (
+    <button key={name} title={use} aria-pressed={name === current} onClick={() => pick(name)}>
+      <Icon name={name} icons={icons} />
+      {name}
+    </button>
+  );
   useEffect(() => {
     root.current?.querySelector("input")?.focus({ preventScroll: true });
     root.current?.scrollIntoView({ block: "nearest" });
@@ -48,12 +55,14 @@ export function IconPicker({ icons, current, pick }: IconPickerProps) {
       </label>
       <div role="group" aria-label="Icons">
         {current !== null && !query && <button onClick={() => pick(null)}>No icon</button>}
-        {found.map(({ name, use }) => (
-          <button key={name} title={use} aria-pressed={name === current} onClick={() => pick(name)}>
-            <Icon name={name} icons={icons} />
-            {name}
-          </button>
-        ))}
+        {query.trim()
+          ? found.map(choice)
+          : iconGroups(found).map(({ title, items }) => (
+              <Fragment key={title}>
+                <h4>{title}</h4>
+                {items.map(choice)}
+              </Fragment>
+            ))}
       </div>
       <p role="status">{found.length ? "" : "No icon for that. Try another word."}</p>
     </div>

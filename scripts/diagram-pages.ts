@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { catalogue, wholeDiagram, type CatalogueItem, type Family, type IconItem } from "../src/sketch/catalogue.js";
+import { catalogue, iconGroups, wholeDiagram, type CatalogueItem, type Family, type IconItem } from "../src/sketch/catalogue.js";
 import { drawDiagram } from "../src/sketch/engine.js";
 import { examples } from "../src/sketch/examples.js";
 import { builtInIcons } from "../src/sketch/icons.js";
@@ -41,7 +41,10 @@ function agentPage(families: Family[]): string {
     if (isIcons(family)) return `- \`${item.name}\`: ${item.use} (${(item as IconItem).also.join(", ")})`;
     return isLong(item) ? `**${item.name}.** ${item.use}\n\n${fence(item.code, "mermaid")}\n` : `- ${item.name}: \`${item.code}\` ${item.use}`;
   };
-  const sections = families.map((family) => `## ${family.title}\n\n${family.about}${isIcons(family) ? " For example: `A[sketch:lock Sign in]`" : ""}\n\n${family.items.map((item) => line(family, item)).join("\n").trimEnd()}\n`);
+  const lines = (family: Family, items: CatalogueItem[]): string => items.map((item) => line(family, item)).join("\n");
+  const listOf = (family: Family): string =>
+    isIcons(family) ? iconGroups(family.items as IconItem[]).map(({ title, items }) => `### ${title}\n\n${lines(family, items)}`).join("\n\n") : lines(family, family.items);
+  const sections = families.map((family) => `## ${family.title}\n\n${family.about}${isIcons(family) ? " For example: `A[sketch:lock Sign in]`" : ""}\n\n${listOf(family).trimEnd()}\n`);
   return `${NOTE}\n\n# Everything a diagram can be drawn with\n\nFor whole diagrams to start from, run \`galley draw --example\`.\n\n${sections.join("\n")}`;
 }
 
@@ -50,8 +53,10 @@ function readerPage(families: Family[]): string {
   const row = (family: Family, item: CatalogueItem): string => `| ![${item.name}](images/diagrams/${pictureOf(family, item)}) | ${item.name} | ${item.use} | ${inTable(item.code)} |`;
   const section = (family: Family): string => {
     const long = family.items.filter(isLong).map((item) => `### ${item.name}\n\n${item.use}\n\n![${item.name}](images/diagrams/${pictureOf(family, item)})\n\n${fence(item.code)}`);
-    const short = family.items.filter((item) => !isLong(item)).map((item) => row(family, item));
-    return [`## ${family.title}`, family.about, ...long, ...(short.length ? [`| Drawing | Name | When to use it | Mermaid |\n|---|---|---|---|\n${short.join("\n")}`] : [])].join("\n\n");
+    const table = (items: CatalogueItem[]): string => `| Drawing | Name | When to use it | Mermaid |\n|---|---|---|---|\n${items.map((item) => row(family, item)).join("\n")}`;
+    const short = family.items.filter((item) => !isLong(item));
+    const tables = isIcons(family) ? iconGroups(short as IconItem[]).map(({ title, items }) => `### ${title}\n\n${table(items)}`) : short.length ? [table(short)] : [];
+    return [`## ${family.title}`, family.about, ...long, ...tables].join("\n\n");
   };
   const whole = examples.map(({ kind, use, code }) => `### ${kind}\n\n${use}\n\n![${kind}](images/diagrams/example-${kind}.svg)\n\n${fence(code)}`);
   return `${NOTE}

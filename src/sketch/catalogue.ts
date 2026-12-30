@@ -72,12 +72,19 @@ export const HIGHLIGHT: CatalogueItem = { name: "Highlight", use: "The one thing
 export const NOTE: CatalogueItem = { name: "Note", use: "A remark beside the flow. Join it with a plain line.", code: `A[Refunds take 3 days]:::${NOTE_CLASS}` };
 
 export interface IconItem extends CatalogueItem {
+  /** The heading it is listed under. */
+  group: string;
   /** Other words people look for it by. */
   also: string[];
 }
 
 export function iconItems(icons: IconSet = builtInIcons): IconItem[] {
-  return Object.entries(icons).map(([name, { use, also }]) => ({ name, use, also, code: `A[sketch:${name} Label]` }));
+  return Object.entries(icons).map(([name, { use, group, also }]) => ({ name, use, group, also, code: `A[sketch:${name} Label]` }));
+}
+
+/** The icons under their headings, in the order of index.json. */
+export function iconGroups(items: IconItem[]): { title: string; items: IconItem[] }[] {
+  return [...new Set(items.map(({ group }) => group))].map((title) => ({ title, items: items.filter(({ group }) => group === title) }));
 }
 
 /** Every family, in the order people meet them. */

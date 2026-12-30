@@ -278,61 +278,198 @@ Add `:::key` after a shape.
 
 Put `sketch:` and the name in front of a label.
 
+### Frontend
+
 | Drawing | Name | When to use it | Mermaid |
 |---|---|---|---|
-| ![agent](images/diagrams/icons-agent.svg) | agent | An AI assistant makes a choice | `A[sketch:agent Label]` |
-| ![api](images/diagrams/icons-api.svg) | api | One service calls another | `A[sketch:api Label]` |
-| ![approve](images/diagrams/icons-approve.svg) | approve | Give permission to proceed | `A[sketch:approve Label]` |
-| ![bank](images/diagrams/icons-bank.svg) | bank | Money moves through a bank account | `A[sketch:bank Label]` |
+| ![frontend](images/diagrams/icons-frontend.svg) | frontend | The code that runs in the browser | `A[sketch:frontend Label]` |
 | ![browser](images/diagrams/icons-browser.svg) | browser | A page opens on the web | `A[sketch:browser Label]` |
-| ![bug](images/diagrams/icons-bug.svg) | bug | Something in the software goes wrong | `A[sketch:bug Label]` |
-| ![cache](images/diagrams/icons-cache.svg) | cache | Keep a copy for faster reads | `A[sketch:cache Label]` |
-| ![calendar](images/diagrams/icons-calendar.svg) | calendar | Pick a date or schedule an event | `A[sketch:calendar Label]` |
-| ![card](images/diagrams/icons-card.svg) | card | Pay by credit or debit card | `A[sketch:card Label]` |
-| ![cart](images/diagrams/icons-cart.svg) | cart | Collect items before checkout | `A[sketch:cart Label]` |
-| ![chart](images/diagrams/icons-chart.svg) | chart | Compare amounts across groups | `A[sketch:chart Label]` |
-| ![checklist](images/diagrams/icons-checklist.svg) | checklist | Track several steps or requirements | `A[sketch:checklist Label]` |
-| ![clock](images/diagrams/icons-clock.svg) | clock | Show a wait or time limit | `A[sketch:clock Label]` |
-| ![cloud](images/diagrams/icons-cloud.svg) | cloud | A provider hosts a service | `A[sketch:cloud Label]` |
-| ![code](images/diagrams/icons-code.svg) | code | Write or change a program | `A[sketch:code Label]` |
-| ![customer](images/diagrams/icons-customer.svg) | customer | Someone buys or uses a service | `A[sketch:customer Label]` |
-| ![database](images/diagrams/icons-database.svg) | database | A service reads or writes records | `A[sketch:database Label]` |
-| ![deploy](images/diagrams/icons-deploy.svg) | deploy | Put a new version on a server | `A[sketch:deploy Label]` |
-| ![document](images/diagrams/icons-document.svg) | document | Someone writes or reads a page | `A[sketch:document Label]` |
-| ![email](images/diagrams/icons-email.svg) | email | Mail arrives or goes out | `A[sketch:email Label]` |
-| ![file](images/diagrams/icons-file.svg) | file | Any file, regardless of format | `A[sketch:file Label]` |
-| ![folder](images/diagrams/icons-folder.svg) | folder | Group related files | `A[sketch:folder Label]` |
-| ![goal](images/diagrams/icons-goal.svg) | goal | Show the intended outcome | `A[sketch:goal Label]` |
-| ![idea](images/diagrams/icons-idea.svg) | idea | Suggest a way to solve a problem | `A[sketch:idea Label]` |
-| ![image](images/diagrams/icons-image.svg) | image | A photo or illustration | `A[sketch:image Label]` |
-| ![internet](images/diagrams/icons-internet.svg) | internet | Traffic crosses the public internet | `A[sketch:internet Label]` |
-| ![key](images/diagrams/icons-key.svg) | key | A credential grants access | `A[sketch:key Label]` |
-| ![laptop](images/diagrams/icons-laptop.svg) | laptop | Work happens on a personal computer | `A[sketch:laptop Label]` |
-| ![launch](images/diagrams/icons-launch.svg) | launch | Open a product to its first users | `A[sketch:launch Label]` |
-| ![lock](images/diagrams/icons-lock.svg) | lock | Access is restricted | `A[sketch:lock Label]` |
-| ![login](images/diagrams/icons-login.svg) | login | Someone signs in | `A[sketch:login Label]` |
-| ![message](images/diagrams/icons-message.svg) | message | A chat or comment | `A[sketch:message Label]` |
-| ![money](images/diagrams/icons-money.svg) | money | Show a cost or payment | `A[sketch:money Label]` |
-| ![network](images/diagrams/icons-network.svg) | network | Show how devices connect | `A[sketch:network Label]` |
-| ![notification](images/diagrams/icons-notification.svg) | notification | Tell someone about a change | `A[sketch:notification Label]` |
-| ![package](images/diagrams/icons-package.svg) | package | Bundle files for delivery | `A[sketch:package Label]` |
-| ![person](images/diagrams/icons-person.svg) | person | One person takes a step | `A[sketch:person Label]` |
 | ![phone](images/diagrams/icons-phone.svg) | phone | Someone uses a mobile app | `A[sketch:phone Label]` |
-| ![question](images/diagrams/icons-question.svg) | question | Ask for an answer or clarification | `A[sketch:question Label]` |
-| ![queue](images/diagrams/icons-queue.svg) | queue | Jobs wait their turn | `A[sketch:queue Label]` |
-| ![receipt](images/diagrams/icons-receipt.svg) | receipt | Show what someone paid for | `A[sketch:receipt Label]` |
-| ![reject](images/diagrams/icons-reject.svg) | reject | Turn down a request | `A[sketch:reject Label]` |
-| ![report](images/diagrams/icons-report.svg) | report | Summarize results or trends | `A[sketch:report Label]` |
-| ![robot](images/diagrams/icons-robot.svg) | robot | A bot follows a set of rules | `A[sketch:robot Label]` |
-| ![search](images/diagrams/icons-search.svg) | search | Look for a match | `A[sketch:search Label]` |
+| ![laptop](images/diagrams/icons-laptop.svg) | laptop | Work happens on a personal computer | `A[sketch:laptop Label]` |
+| ![component](images/diagrams/icons-component.svg) | component | A piece of the screen used again | `A[sketch:component Label]` |
+| ![layout](images/diagrams/icons-layout.svg) | layout | How a page is divided | `A[sketch:layout Label]` |
+| ![form](images/diagrams/icons-form.svg) | form | A person fills in fields | `A[sketch:form Label]` |
+| ![button](images/diagrams/icons-button.svg) | button | A person clicks something | `A[sketch:button Label]` |
+| ![modal](images/diagrams/icons-modal.svg) | modal | A window opens over the page | `A[sketch:modal Label]` |
+| ![responsive](images/diagrams/icons-responsive.svg) | responsive | One page on every screen size | `A[sketch:responsive Label]` |
+
+### Backend
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
 | ![server](images/diagrams/icons-server.svg) | server | A host handles requests | `A[sketch:server Label]` |
-| ![settings](images/diagrams/icons-settings.svg) | settings | Change how something works | `A[sketch:settings Label]` |
-| ![shield](images/diagrams/icons-shield.svg) | shield | A safeguard protects people or data | `A[sketch:shield Label]` |
-| ![storage](images/diagrams/icons-storage.svg) | storage | Keep files for later use | `A[sketch:storage Label]` |
-| ![support](images/diagrams/icons-support.svg) | support | Someone asks for or gives help | `A[sketch:support Label]` |
-| ![team](images/diagrams/icons-team.svg) | team | A group shares the work | `A[sketch:team Label]` |
-| ![terminal](images/diagrams/icons-terminal.svg) | terminal | Run a command in a shell | `A[sketch:terminal Label]` |
-| ![test](images/diagrams/icons-test.svg) | test | Check that a change works | `A[sketch:test Label]` |
-| ![warning](images/diagrams/icons-warning.svg) | warning | Flag a risk before proceeding | `A[sketch:warning Label]` |
+| ![api](images/diagrams/icons-api.svg) | api | One service calls another | `A[sketch:api Label]` |
+| ![backend](images/diagrams/icons-backend.svg) | backend | The code that runs on the server | `A[sketch:backend Label]` |
+| ![service](images/diagrams/icons-service.svg) | service | A part of the system that does one job | `A[sketch:service Label]` |
 | ![webhook](images/diagrams/icons-webhook.svg) | webhook | An event triggers a call back | `A[sketch:webhook Label]` |
 | ![worker](images/diagrams/icons-worker.svg) | worker | A background process runs a job | `A[sketch:worker Label]` |
+| ![container](images/diagrams/icons-container.svg) | container | An app is packed with what it needs | `A[sketch:container Label]` |
+| ![cluster](images/diagrams/icons-cluster.svg) | cluster | Several machines work as one | `A[sketch:cluster Label]` |
+| ![function](images/diagrams/icons-function.svg) | function | A small piece of code runs on demand | `A[sketch:function Label]` |
+| ![microservice](images/diagrams/icons-microservice.svg) | microservice | A small service with one job | `A[sketch:microservice Label]` |
+| ![scheduler](images/diagrams/icons-scheduler.svg) | scheduler | A job runs again and again | `A[sketch:scheduler Label]` |
+| ![event-bus](images/diagrams/icons-event-bus.svg) | event-bus | Services hear about events | `A[sketch:event-bus Label]` |
+| ![monitoring](images/diagrams/icons-monitoring.svg) | monitoring | Someone watches the health of a system | `A[sketch:monitoring Label]` |
+| ![logs](images/diagrams/icons-logs.svg) | logs | A record of what happened | `A[sketch:logs Label]` |
+| ![vm](images/diagrams/icons-vm.svg) | vm | A computer inside a computer | `A[sketch:vm Label]` |
+| ![autoscale](images/diagrams/icons-autoscale.svg) | autoscale | More machines start when it gets busy | `A[sketch:autoscale Label]` |
+| ![rate-limit](images/diagrams/icons-rate-limit.svg) | rate-limit | Too many requests are slowed down | `A[sketch:rate-limit Label]` |
+| ![middleware](images/diagrams/icons-middleware.svg) | middleware | Code that every request passes through | `A[sketch:middleware Label]` |
+| ![websocket](images/diagrams/icons-websocket.svg) | websocket | A connection that stays open | `A[sketch:websocket Label]` |
+| ![health-check](images/diagrams/icons-health-check.svg) | health-check | Is it still running? | `A[sketch:health-check Label]` |
+
+### Data
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![database](images/diagrams/icons-database.svg) | database | A service reads or writes records | `A[sketch:database Label]` |
+| ![table](images/diagrams/icons-table.svg) | table | Rows and columns in a database | `A[sketch:table Label]` |
+| ![queue](images/diagrams/icons-queue.svg) | queue | Jobs wait their turn | `A[sketch:queue Label]` |
+| ![cache](images/diagrams/icons-cache.svg) | cache | Keep a copy for faster reads | `A[sketch:cache Label]` |
+| ![storage](images/diagrams/icons-storage.svg) | storage | Keep files for later use | `A[sketch:storage Label]` |
+| ![stream](images/diagrams/icons-stream.svg) | stream | Events keep flowing in order | `A[sketch:stream Label]` |
+| ![pipeline](images/diagrams/icons-pipeline.svg) | pipeline | Data or code moves through stages | `A[sketch:pipeline Label]` |
+| ![search-index](images/diagrams/icons-search-index.svg) | search-index | Text is made quick to find | `A[sketch:search-index Label]` |
+| ![data-warehouse](images/diagrams/icons-data-warehouse.svg) | data-warehouse | Data is gathered for reports | `A[sketch:data-warehouse Label]` |
+| ![replica](images/diagrams/icons-replica.svg) | replica | A second copy of a database | `A[sketch:replica Label]` |
+| ![backup](images/diagrams/icons-backup.svg) | backup | A copy is kept in case of trouble | `A[sketch:backup Label]` |
+| ![migration](images/diagrams/icons-migration.svg) | migration | A database moves to a new shape | `A[sketch:migration Label]` |
+
+### Network
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![load-balancer](images/diagrams/icons-load-balancer.svg) | load-balancer | Traffic is shared between servers | `A[sketch:load-balancer Label]` |
+| ![gateway](images/diagrams/icons-gateway.svg) | gateway | One door in front of many services | `A[sketch:gateway Label]` |
+| ![cloud](images/diagrams/icons-cloud.svg) | cloud | A provider hosts a service | `A[sketch:cloud Label]` |
+| ![network](images/diagrams/icons-network.svg) | network | Show how devices connect | `A[sketch:network Label]` |
+| ![internet](images/diagrams/icons-internet.svg) | internet | Traffic crosses the public internet | `A[sketch:internet Label]` |
+| ![proxy](images/diagrams/icons-proxy.svg) | proxy | A server passes requests on | `A[sketch:proxy Label]` |
+| ![firewall](images/diagrams/icons-firewall.svg) | firewall | Unwanted traffic is stopped | `A[sketch:firewall Label]` |
+| ![cdn](images/diagrams/icons-cdn.svg) | cdn | Files are served from nearby | `A[sketch:cdn Label]` |
+| ![dns](images/diagrams/icons-dns.svg) | dns | A name points to an address | `A[sketch:dns Label]` |
+| ![endpoint](images/diagrams/icons-endpoint.svg) | endpoint | An address that answers requests | `A[sketch:endpoint Label]` |
+
+### Google Cloud
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![gcp-cloud-run](images/diagrams/icons-gcp-cloud-run.svg) | gcp-cloud-run | Cloud Run: containers without servers | `A[sketch:gcp-cloud-run Label]` |
+| ![gcp-functions](images/diagrams/icons-gcp-functions.svg) | gcp-functions | Cloud Run functions: code that answers an event | `A[sketch:gcp-functions Label]` |
+| ![gcp-compute-engine](images/diagrams/icons-gcp-compute-engine.svg) | gcp-compute-engine | Compute Engine: virtual machines | `A[sketch:gcp-compute-engine Label]` |
+| ![gcp-gke](images/diagrams/icons-gcp-gke.svg) | gcp-gke | Google Kubernetes Engine: containers in a cluster | `A[sketch:gcp-gke Label]` |
+| ![gcp-app-engine](images/diagrams/icons-gcp-app-engine.svg) | gcp-app-engine | App Engine: a web app that is run for you | `A[sketch:gcp-app-engine Label]` |
+| ![gcp-cloud-storage](images/diagrams/icons-gcp-cloud-storage.svg) | gcp-cloud-storage | Cloud Storage: files in a bucket | `A[sketch:gcp-cloud-storage Label]` |
+| ![gcp-cloud-sql](images/diagrams/icons-gcp-cloud-sql.svg) | gcp-cloud-sql | Cloud SQL: Postgres, MySQL or SQL Server | `A[sketch:gcp-cloud-sql Label]` |
+| ![gcp-spanner](images/diagrams/icons-gcp-spanner.svg) | gcp-spanner | Spanner: a database that spans the world | `A[sketch:gcp-spanner Label]` |
+| ![gcp-firestore](images/diagrams/icons-gcp-firestore.svg) | gcp-firestore | Firestore: documents that sync | `A[sketch:gcp-firestore Label]` |
+| ![gcp-bigtable](images/diagrams/icons-gcp-bigtable.svg) | gcp-bigtable | Bigtable: very large, very fast tables | `A[sketch:gcp-bigtable Label]` |
+| ![gcp-bigquery](images/diagrams/icons-gcp-bigquery.svg) | gcp-bigquery | BigQuery: questions over lots of data | `A[sketch:gcp-bigquery Label]` |
+| ![gcp-memorystore](images/diagrams/icons-gcp-memorystore.svg) | gcp-memorystore | Memorystore: Redis or Valkey in memory | `A[sketch:gcp-memorystore Label]` |
+| ![gcp-pubsub](images/diagrams/icons-gcp-pubsub.svg) | gcp-pubsub | Pub/Sub: messages sent to many services | `A[sketch:gcp-pubsub Label]` |
+| ![gcp-cloud-tasks](images/diagrams/icons-gcp-cloud-tasks.svg) | gcp-cloud-tasks | Cloud Tasks: work that waits its turn | `A[sketch:gcp-cloud-tasks Label]` |
+| ![gcp-cloud-scheduler](images/diagrams/icons-gcp-cloud-scheduler.svg) | gcp-cloud-scheduler | Cloud Scheduler: jobs at set times | `A[sketch:gcp-cloud-scheduler Label]` |
+| ![gcp-eventarc](images/diagrams/icons-gcp-eventarc.svg) | gcp-eventarc | Eventarc: events sent to where they are needed | `A[sketch:gcp-eventarc Label]` |
+| ![gcp-workflows](images/diagrams/icons-gcp-workflows.svg) | gcp-workflows | Workflows: steps across services | `A[sketch:gcp-workflows Label]` |
+| ![gcp-dataflow](images/diagrams/icons-gcp-dataflow.svg) | gcp-dataflow | Dataflow: data shaped as it moves | `A[sketch:gcp-dataflow Label]` |
+| ![gcp-load-balancing](images/diagrams/icons-gcp-load-balancing.svg) | gcp-load-balancing | Cloud Load Balancing: traffic shared around the world | `A[sketch:gcp-load-balancing Label]` |
+| ![gcp-cloud-cdn](images/diagrams/icons-gcp-cloud-cdn.svg) | gcp-cloud-cdn | Cloud CDN: files served from nearby | `A[sketch:gcp-cloud-cdn Label]` |
+| ![gcp-cloud-dns](images/diagrams/icons-gcp-cloud-dns.svg) | gcp-cloud-dns | Cloud DNS: names that point to addresses | `A[sketch:gcp-cloud-dns Label]` |
+| ![gcp-cloud-armor](images/diagrams/icons-gcp-cloud-armor.svg) | gcp-cloud-armor | Cloud Armor: attacks are stopped at the edge | `A[sketch:gcp-cloud-armor Label]` |
+| ![gcp-api-gateway](images/diagrams/icons-gcp-api-gateway.svg) | gcp-api-gateway | API Gateway: one door to your APIs | `A[sketch:gcp-api-gateway Label]` |
+| ![gcp-vpc](images/diagrams/icons-gcp-vpc.svg) | gcp-vpc | VPC: a private network | `A[sketch:gcp-vpc Label]` |
+| ![gcp-iam](images/diagrams/icons-gcp-iam.svg) | gcp-iam | IAM: who may do what | `A[sketch:gcp-iam Label]` |
+| ![gcp-secret-manager](images/diagrams/icons-gcp-secret-manager.svg) | gcp-secret-manager | Secret Manager: passwords and keys kept safe | `A[sketch:gcp-secret-manager Label]` |
+| ![gcp-kms](images/diagrams/icons-gcp-kms.svg) | gcp-kms | Cloud KMS: keys that encrypt data | `A[sketch:gcp-kms Label]` |
+| ![gcp-cloud-build](images/diagrams/icons-gcp-cloud-build.svg) | gcp-cloud-build | Cloud Build: code is built and tested | `A[sketch:gcp-cloud-build Label]` |
+| ![gcp-artifact-registry](images/diagrams/icons-gcp-artifact-registry.svg) | gcp-artifact-registry | Artifact Registry: images and packages on a shelf | `A[sketch:gcp-artifact-registry Label]` |
+| ![gcp-cloud-logging](images/diagrams/icons-gcp-cloud-logging.svg) | gcp-cloud-logging | Cloud Logging: what happened, in order | `A[sketch:gcp-cloud-logging Label]` |
+| ![gcp-cloud-monitoring](images/diagrams/icons-gcp-cloud-monitoring.svg) | gcp-cloud-monitoring | Cloud Monitoring: graphs and alerts | `A[sketch:gcp-cloud-monitoring Label]` |
+| ![gcp-vertex-ai](images/diagrams/icons-gcp-vertex-ai.svg) | gcp-vertex-ai | Vertex AI: models are trained and run | `A[sketch:gcp-vertex-ai Label]` |
+
+### Code
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![code](images/diagrams/icons-code.svg) | code | Write or change a program | `A[sketch:code Label]` |
+| ![terminal](images/diagrams/icons-terminal.svg) | terminal | Run a command in a shell | `A[sketch:terminal Label]` |
+| ![bug](images/diagrams/icons-bug.svg) | bug | Something in the software goes wrong | `A[sketch:bug Label]` |
+| ![test](images/diagrams/icons-test.svg) | test | Check that a change works | `A[sketch:test Label]` |
+| ![deploy](images/diagrams/icons-deploy.svg) | deploy | Put a new version on a server | `A[sketch:deploy Label]` |
+| ![package](images/diagrams/icons-package.svg) | package | Bundle files for delivery | `A[sketch:package Label]` |
+| ![settings](images/diagrams/icons-settings.svg) | settings | Change how something works | `A[sketch:settings Label]` |
+| ![git-branch](images/diagrams/icons-git-branch.svg) | git-branch | Work happens beside the main code | `A[sketch:git-branch Label]` |
+| ![pull-request](images/diagrams/icons-pull-request.svg) | pull-request | A change waits for review | `A[sketch:pull-request Label]` |
+| ![repository](images/diagrams/icons-repository.svg) | repository | Where the code is kept | `A[sketch:repository Label]` |
+| ![ci-cd](images/diagrams/icons-ci-cd.svg) | ci-cd | Every change is built, tested and shipped | `A[sketch:ci-cd Label]` |
+| ![release](images/diagrams/icons-release.svg) | release | A version gets its number | `A[sketch:release Label]` |
+| ![feature-flag](images/diagrams/icons-feature-flag.svg) | feature-flag | A feature is switched on or off | `A[sketch:feature-flag Label]` |
+
+### Security
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![key](images/diagrams/icons-key.svg) | key | A credential grants access | `A[sketch:key Label]` |
+| ![lock](images/diagrams/icons-lock.svg) | lock | Access is restricted | `A[sketch:lock Label]` |
+| ![shield](images/diagrams/icons-shield.svg) | shield | A safeguard protects people or data | `A[sketch:shield Label]` |
+| ![login](images/diagrams/icons-login.svg) | login | Someone signs in | `A[sketch:login Label]` |
+| ![secret](images/diagrams/icons-secret.svg) | secret | A password that code can use | `A[sketch:secret Label]` |
+| ![token](images/diagrams/icons-token.svg) | token | Proof that a request is allowed | `A[sketch:token Label]` |
+| ![cookie](images/diagrams/icons-cookie.svg) | cookie | The browser remembers a visitor | `A[sketch:cookie Label]` |
+| ![certificate](images/diagrams/icons-certificate.svg) | certificate | Proof that a site is who it says | `A[sketch:certificate Label]` |
+
+### Files
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![file](images/diagrams/icons-file.svg) | file | Any file, regardless of format | `A[sketch:file Label]` |
+| ![folder](images/diagrams/icons-folder.svg) | folder | Group related files | `A[sketch:folder Label]` |
+| ![document](images/diagrams/icons-document.svg) | document | Someone writes or reads a page | `A[sketch:document Label]` |
+| ![image](images/diagrams/icons-image.svg) | image | A photo or illustration | `A[sketch:image Label]` |
+| ![receipt](images/diagrams/icons-receipt.svg) | receipt | Show what someone paid for | `A[sketch:receipt Label]` |
+| ![report](images/diagrams/icons-report.svg) | report | Summarize results or trends | `A[sketch:report Label]` |
+| ![checklist](images/diagrams/icons-checklist.svg) | checklist | Track several steps or requirements | `A[sketch:checklist Label]` |
+
+### People
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![person](images/diagrams/icons-person.svg) | person | One person takes a step | `A[sketch:person Label]` |
+| ![team](images/diagrams/icons-team.svg) | team | A group shares the work | `A[sketch:team Label]` |
+| ![customer](images/diagrams/icons-customer.svg) | customer | Someone buys or uses a service | `A[sketch:customer Label]` |
+| ![support](images/diagrams/icons-support.svg) | support | Someone asks for or gives help | `A[sketch:support Label]` |
+| ![agent](images/diagrams/icons-agent.svg) | agent | An AI assistant makes a choice | `A[sketch:agent Label]` |
+| ![robot](images/diagrams/icons-robot.svg) | robot | A bot follows a set of rules | `A[sketch:robot Label]` |
+
+### Messages
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![message](images/diagrams/icons-message.svg) | message | A chat or comment | `A[sketch:message Label]` |
+| ![email](images/diagrams/icons-email.svg) | email | Mail arrives or goes out | `A[sketch:email Label]` |
+| ![notification](images/diagrams/icons-notification.svg) | notification | Tell someone about a change | `A[sketch:notification Label]` |
+
+### Business
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![clock](images/diagrams/icons-clock.svg) | clock | Show a wait or time limit | `A[sketch:clock Label]` |
+| ![calendar](images/diagrams/icons-calendar.svg) | calendar | Pick a date or schedule an event | `A[sketch:calendar Label]` |
+| ![money](images/diagrams/icons-money.svg) | money | Show a cost or payment | `A[sketch:money Label]` |
+| ![card](images/diagrams/icons-card.svg) | card | Pay by credit or debit card | `A[sketch:card Label]` |
+| ![bank](images/diagrams/icons-bank.svg) | bank | Money moves through a bank account | `A[sketch:bank Label]` |
+| ![cart](images/diagrams/icons-cart.svg) | cart | Collect items before checkout | `A[sketch:cart Label]` |
+| ![chart](images/diagrams/icons-chart.svg) | chart | Compare amounts across groups | `A[sketch:chart Label]` |
+| ![idea](images/diagrams/icons-idea.svg) | idea | Suggest a way to solve a problem | `A[sketch:idea Label]` |
+| ![goal](images/diagrams/icons-goal.svg) | goal | Show the intended outcome | `A[sketch:goal Label]` |
+| ![launch](images/diagrams/icons-launch.svg) | launch | Open a product to its first users | `A[sketch:launch Label]` |
+
+### Status
+
+| Drawing | Name | When to use it | Mermaid |
+|---|---|---|---|
+| ![search](images/diagrams/icons-search.svg) | search | Look for a match | `A[sketch:search Label]` |
+| ![approve](images/diagrams/icons-approve.svg) | approve | Give permission to proceed | `A[sketch:approve Label]` |
+| ![reject](images/diagrams/icons-reject.svg) | reject | Turn down a request | `A[sketch:reject Label]` |
+| ![warning](images/diagrams/icons-warning.svg) | warning | Flag a risk before proceeding | `A[sketch:warning Label]` |
+| ![question](images/diagrams/icons-question.svg) | question | Ask for an answer or clarification | `A[sketch:question Label]` |

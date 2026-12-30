@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compiled } from "./build-once.js";
 import { startServer } from "../src/server/server.js";
 import { DocStore } from "../src/server/store.js";
+import { iconGroups, iconItems } from "../src/sketch/catalogue.js";
 import { drawDiagram } from "../src/sketch/engine.js";
 import { checkIcon, withOwnIcons } from "../src/sketch/own-icons.js";
 import { keyOf } from "./key-of.js";
@@ -20,6 +21,11 @@ describe("an icon a reader made", () => {
     const drawing = (await drawDiagram("flowchart LR\nA[sketch:crate Stock]", { icons })).svg;
     expect(drawing).toContain(icons["crate"]!.body);
     expect(drawing).not.toContain("sketch:");
+  });
+
+  it("is listed in a group of its own", () => {
+    const { icons } = withOwnIcons([{ name: "crate", source: good }]);
+    expect(iconGroups(iconItems(icons)).at(-1)).toMatchObject({ title: "Your icons", items: [{ name: "crate" }] });
   });
 
   it("cannot replace a built-in one", () => {

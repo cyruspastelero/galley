@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { JSDOM } from "jsdom";
-import { SHAPES, catalogue, wholeDiagram } from "../src/sketch/catalogue.js";
+import { SHAPES, catalogue, iconGroups, iconItems, wholeDiagram } from "../src/sketch/catalogue.js";
 import { drawDiagram, type SyntaxNode } from "../src/sketch/engine.js";
 import { examples } from "../src/sketch/examples.js";
 import { fineliner } from "../src/sketch/fineliner.js";
@@ -145,6 +145,21 @@ describe("the list of shapes, lines and icons", () => {
     const { tree } = await drawDiagram(`flowchart LR\n${code}`);
     const nodes = (node: SyntaxNode): SyntaxNode[] => [node, ...(node.children ?? []).flatMap(nodes)];
     expect(nodes(tree!).find(({ type }) => type === "Node")!["shape"]).toBe(shape);
+  });
+
+  it("puts every icon in a group, in the order of index.json", () => {
+    const index = JSON.parse(readFileSync("assets/sketch/icons/index.json", "utf8")) as Record<string, { group: string }>;
+    expect(Object.entries(builtInIcons).map(([name, { group }]) => [name, group])).toEqual(Object.entries(index).map(([name, { group }]) => [name, group]));
+    const groups = iconGroups(iconItems());
+    expect(groups.map(({ title }) => title)).toContain("Google Cloud");
+    expect(groups.flatMap(({ items }) => items)).toHaveLength(Object.keys(index).length);
+    expect(new Set(groups.map(({ title }) => title)).size).toBe(groups.length);
+  });
+
+  it("finds an icon by the word a developer would type", () => {
+    for (const [word, name] of [["k8s", "gcp-gke"], ["bucket", "gcp-cloud-storage"], ["jwt", "token"], ["nginx", "load-balancer"], ["cron", "scheduler"]] as const) {
+      expect(iconItems().filter(({ also }) => also.includes(word)).map((item) => item.name)).toContain(name);
+    }
   });
 
   it("holds every icon in the folder", () => {

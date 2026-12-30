@@ -76,12 +76,15 @@ export async function printExamples(kind: string | undefined): Promise<void> {
 }
 
 export async function printIcons(isJson: boolean): Promise<void> {
-  const { iconItems, SCREEN_ITEMS } = await loadSketch();
-  const screens = SCREEN_ITEMS.map((item) => ({ ...item, also: [] as string[] }));
+  const { iconGroups, iconItems, SCREEN_ITEMS } = await loadSketch();
+  const screens = SCREEN_ITEMS.map((item) => ({ ...item, group: "Screens", also: [] as string[] }));
   const items = [...screens, ...iconItems((await iconsFor(process.cwd())).icons)];
   if (isJson) return printJson({ icons: items });
   const width = Math.max(...items.map(({ name }) => name.length));
-  for (const { name, use, also } of items) print(`${name.padEnd(width)}  ${use}${also.length ? ` (${also.join(", ")})` : ""}`);
+  for (const [index, { title, items: inGroup }] of iconGroups(items).entries()) {
+    print(index ? `\n${title}` : title);
+    for (const { name, use, also } of inGroup) print(`${name.padEnd(width)}  ${use}${also.length ? ` (${also.join(", ")})` : ""}`);
+  }
   print("\nPut one in front of a label: A[sketch:lock Sign in]");
 }
 

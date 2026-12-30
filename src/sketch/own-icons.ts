@@ -32,7 +32,7 @@ export function withOwnIcons(files: IconFile[]): OwnIcons {
       continue;
     }
     try {
-      own.icons[name] = { body: inkIcon(source), use: "Your own icon", also: [] };
+      own.icons[name] = { body: inkIcon(source), use: "Your own icon", group: "Your icons", also: [] };
     } catch (error: unknown) {
       own.refused[name] = reasonFor(error);
     }

@@ -105,7 +105,8 @@ it("lists the examples, and prints one that draws as it is", async () => {
 it("lists the icons with what they are for", async () => {
   const { out } = await galley("draw", "--icons");
   expect(out).toMatch(/^robot +A bot/m);
-  expect(out).toMatch(/^phone-screen .*\nbrowser-screen /);
+  expect(out).toMatch(/^Screens\nphone-screen .*\nbrowser-screen /);
+  expect(out).toMatch(/\n\nGoogle Cloud\ngcp-cloud-run /);
 });
 
 it("stays quiet when only the first lines of a list are read", () => {

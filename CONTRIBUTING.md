@@ -28,7 +28,7 @@ To try the built app with the sample handbook, run `pnpm build` and then `pnpm s
 
 ## Adding an icon or a shape
 
-Put the icon in `assets/sketch/icons/<name>.svg` and say what it is for in `index.json` there. Shapes and lines are listed
+Put the icon in `assets/sketch/icons/<name>.svg` and give it a group and a use in `index.json` there. Shapes and lines are listed
 in `src/sketch/catalogue.ts`. Then run `pnpm assets`, which rebuilds `docs/diagrams.md`, its pictures and the list for agents.
 
 ## Changing what Confluence receives

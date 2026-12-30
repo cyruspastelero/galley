@@ -189,6 +189,13 @@ dialog.diagram-editor {
   border: 1px solid var(--rule);
   border-radius: 6px;
 }
+.diagram-editor .icons h4 {
+  grid-column: 1 / -1;
+  margin: 8px 4px 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
 .diagram-editor .icons p {
   margin: 0;
   color: var(--muted);

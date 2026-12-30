@@ -5,7 +5,7 @@ const names = Object.keys(index)
 const escapeHtml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 function figure(name) {
-  if (!/^[a-z]+$/.test(name)) throw new Error('Expected an icon name in lowercase letters')
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error('Expected an icon name in lowercase letters, digits and dashes')
   const source = '../icons/' + name + '.svg'
   return `<figure>
   <img src="${source}" width="64" height="64" alt="">
