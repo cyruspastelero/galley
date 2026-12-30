@@ -183,6 +183,8 @@ dialog.diagram-editor {
   gap: 8px;
 }
 .diagram-editor .icons > [role="group"] {
+  /* Without this, the height limit squashes the rows and the names sit under the next icons. */
+  grid-auto-rows: max-content;
   max-height: 264px;
   padding: 4px;
   overflow: auto;
