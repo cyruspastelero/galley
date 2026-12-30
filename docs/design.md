@@ -67,6 +67,8 @@ The editor sends the original, URL-encoded root in `x-galley-root`. A mismatch r
 | `POST /api/trash` `{ path }` | `{ trashedTo }`; moved to `.galley/trash`, never deleted |
 | `GET /api/search?q=` | `{ results: [{ path, title, matches: [{ line, text }] }] }` |
 | `GET /api/copy?path=&target=` | `CopyResult`; target is `confluence`, `google` or `markdown` |
+| `GET /api/export?folder=` | A ZIP file of the Markdown in a folder, the page above it and the files the docs use. `x-galley-left-out` counts files that were not found, or that are not pictures and outside the folder |
+| `POST /api/export` `{ folder }` | `{ path, docs, files, leftOut }`. The same as plain files, in a new folder in Downloads |
 | `GET /api/history?path=` | `{ versions: [{ id, time, by, what, size }] }`, newest first. Also for a doc that is gone |
 | `GET /api/history/version?path=&id=` | `{ version, doc: Doc, before: Block[] \| null }`. `before` is the version before it, to show what changed |
 | `POST /api/history/restore` `{ path, id, baseHash }` | `Doc`; 409 `{ error, current: Doc }` if the file changed since `baseHash` |

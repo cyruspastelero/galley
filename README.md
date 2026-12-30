@@ -192,6 +192,22 @@ Agents can use a copied folder ID with `galley list "<localId>" --json` or `gall
 even when the app is closed. Paths and local IDs change when you move files. Copy a fresh reference after a move. Only share it with someone you
 trust to see the folder names on your computer.
 
+### Export a folder
+
+Open a folder, or click the link icon beside it and choose **Folder**. Then pick one:
+
+- **Download ZIP** gives you one file to send to somebody.
+- **Save to Downloads** makes a plain folder of Markdown files. An earlier export is never replaced.
+
+Both have the docs, the page above them, and the pictures and files they use, laid out so the links between them work.
+From outside the folder, only pictures come along. Galley tells you when it leaves out another linked file.
+Diagrams stay as code. Parts that only a Confluence page has are named in words. Your docs in Galley don't change.
+
+```sh
+galley export docs/plans                            # makes plans.zip here
+galley export docs/plans --out ~/Desktop/plans      # makes a folder of Markdown files
+```
+
 ## Connect Confluence
 
 Connect to import, compare, sync or publish pages. You can read, edit and copy local files without connecting.
@@ -521,6 +537,7 @@ template doesn't get published by accident.
 | `galley new plan.md --template plan` | Create a doc from a template. `system` and `project` also make the pages under it |
 | `galley check plan.md` | List what will not survive a paste, with line numbers |
 | `galley copy plan.md` | Copy a doc for Confluence from the terminal (macOS and Linux) |
+| `galley export [folder]` | Save the docs in a folder with their pictures, as a ZIP file or a new folder with `--out` |
 | `galley draw plan.md` | Draw the doc's diagrams as SVG pictures. `--icons` lists the icons |
 | `galley connect` | Connect your Confluence account. Each site keeps its own |
 | `galley disconnect <site>` | Disconnect a site and delete its token |

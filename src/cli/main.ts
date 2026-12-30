@@ -17,6 +17,7 @@ import { history } from "./history.js";
 import { live } from "./live.js";
 import { replace } from "./replace.js";
 import { surveyCommand } from "./survey.js";
+import { exportDocs } from "./export.js";
 import { bulkSync, sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
@@ -63,6 +64,8 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --restore <version> --from <version you saw last> puts one back. Keeps the text it replaces,
                               and stops when the doc has changed since
   galley copy <file.md>       Copy a doc       --to confluence|google|markdown
+  galley export [folder]      Save the docs in a folder with their pictures, as <folder>.zip
+                              --out <file.zip|new folder> chooses the place, as a ZIP file or as plain Markdown files
   galley connect              Show the connected sites, and connect one more (the token goes in the macOS Keychain)
                               Each site keeps its own account, and Galley uses the one the docs or the address belong to
   galley disconnect <site>    Disconnect one site and delete its token
@@ -90,7 +93,7 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, live, history, publish, replace, import, sync, bulk-sync and push
+  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, export, live, history, publish, replace, import, sync, bulk-sync and push
   --version, --help
 `;
 
@@ -260,6 +263,9 @@ async function main(): Promise<void> {
       return history(needFile(), { show: values.show, since: values.since, restore: values.restore, from: values.from, isJson: values.json });
     case "copy":
       return copy(needFile(), values.to);
+    case "export":
+      if (rest.length > 1) throw new UsageError('Give "galley export" one folder, for example galley export plans --out plans.zip.');
+      return exportDocs(rest[0] ?? ".", values.out, values.json);
     case "connect":
       return connect(values.json);
     case "disconnect":

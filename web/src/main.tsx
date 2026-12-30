@@ -248,7 +248,7 @@ function Surface({ desk }: { desk: Desk }) {
     carry(state.root, [[path, movedTo]]);
     return sessionFor(state.root, movedTo);
   }
-  if (path.endsWith("/") && state) return <FolderView path={path} views={desk.views} />;
+  if (path.endsWith("/") && state) return <FolderView root={state.root} path={path} views={desk.views} />;
   const sentence = "Run `galley guide`, then write the document as a Markdown file in " + state?.root +
     ". Follow the Live edits instructions so I can see where you’re working.";
   return (

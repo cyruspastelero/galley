@@ -196,6 +196,22 @@ export const api = {
     ).then((result) => ({ ...result, assets: unlockAssets(result.assets) })),
 };
 
+export const exportApi = {
+  /** `leftOut` counts files that docs name but that are not in the export. */
+  zip: async (folder: string) => {
+    const headers: Record<string, string> = { "x-galley": accessKey() };
+    if (openedRoot !== undefined) headers["x-galley-root"] = encodeURIComponent(openedRoot);
+    const response = await fetch(endpoint + "export?folder=" + encodeURIComponent(folder), { cache: "no-store", headers });
+    if (!response.ok) {
+      const data: unknown = await response.json();
+      throw new RequestError(shape({ error: string })(data) ? data.error : "Request failed. Try again.");
+    }
+    return { file: await response.blob(), leftOut: Number(response.headers.get("x-galley-left-out") ?? 0) };
+  },
+  /** Galley writes it, because a page in the browser cannot make a folder. */
+  folder: (folder: string) => request("export", shape({ path: string, docs: number, files: number, leftOut: number }), { folder }),
+};
+
 export function connect(sync: (event?: DocEvent) => Promise<void>, offline: (value: boolean) => void, workspace?: string) {
   let stream: EventSource;
   let timer: number | undefined;

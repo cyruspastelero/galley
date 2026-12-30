@@ -124,6 +124,10 @@ async function mutation(request: IncomingMessage, response: ServerResponse, acti
   const data = await payload(request);
   const { path, from, to, markdown, baseHash, template } = data;
   const file = files.get(String(from ?? path));
+  if (action === "export") {
+    const inside = [...files.keys()].filter((name) => name.startsWith(String(data["folder"])));
+    return { path: "/Users/alex/Downloads/" + String(data["folder"]).split("/").at(-2), docs: inside.length, files: 0, leftOut: 0 };
+  }
   if (action === "trash" && file) {
     files.delete(file.path);
     notify("removed", file.path);
@@ -164,6 +168,7 @@ function read(action: string, params: URLSearchParams) {
     docs.sort((a, b) => a.path.localeCompare(b.path));
     return { results: rankResults(docs.map((doc) => matchDoc(doc, doc.markdown, needle)), needle) };
   }
+  if (action === "export") return { zip: params.get("folder") };
   const doc = files.get(params.get("path") ?? "");
   if (doc && action === "copy") {
     const target = params.get("target");

@@ -21,3 +21,18 @@
   border: none;
   font-size: 14px;
 }
+.export-folder {
+  margin-block: 16px;
+}
+.export-folder .folder-actions {
+  margin-block: 0 6px;
+}
+.export-folder small,
+.export-folder p {
+  display: block;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.export-folder p:not(:empty) {
+  margin-top: 6px;
+}

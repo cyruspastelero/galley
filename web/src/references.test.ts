@@ -77,7 +77,7 @@ test("a late clipboard denial for a folder cannot show its reference after switc
   await waitFor(() => button("Copy file path"));
   await act(async () => folder.deny());
   expect(document.querySelector("dialog.reference textarea")).toBeNull();
-  expect(document.querySelector('dialog.reference [role="status"]')?.textContent).toBe("");
+  expect(document.querySelector('dialog.reference .actions [role="status"]')?.textContent).toBe("");
 });
 
 test("a late clipboard success cannot hide the text for a newer denied copy", async () => {
@@ -91,7 +91,7 @@ test("a late clipboard success cannot hide the text for a newer denied copy", as
   await waitFor(() => expect(field()?.value).toBe(reference));
   await act(async () => path.succeed());
   expect(field()?.value).toBe(reference);
-  expect(document.querySelector('dialog.reference [role="status"]')?.textContent).toContain("Clipboard access is blocked");
+  expect(document.querySelector('dialog.reference .actions [role="status"]')?.textContent).toContain("Clipboard access is blocked");
 });
 
 test("a late clipboard denial cannot replace the confirmation for a newer copy", async () => {
@@ -100,7 +100,7 @@ test("a late clipboard denial cannot replace the confirmation for a newer copy",
   const reference = delayCopy();
   await copied("Copy for agent");
   await copied("Copy folder path");
-  const status = () => document.querySelector('dialog.reference [role="status"]')?.textContent;
+  const status = () => document.querySelector('dialog.reference .actions [role="status"]')?.textContent;
   await waitFor(() => expect(status()).toBe("Path copied"));
   await act(async () => reference.deny());
   expect(status()).toBe("Path copied");

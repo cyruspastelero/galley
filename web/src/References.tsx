@@ -4,6 +4,7 @@ import { ArrowUp, CloudUpload, Copy, FileText, Folder, Link2, RefreshCw } from "
 import { localId } from "../../src/core/local-link";
 import type { State } from "./api";
 import { Dialog } from "./Dialogs";
+import { ExportFolder } from "./ExportFolder";
 import { folderOf, link, localLink } from "./model";
 import { tree, type TreeItem } from "./tree";
 import type { Views } from "./useViews";
@@ -110,6 +111,7 @@ export function ReferenceDialog({ state, item, views, close }: Props) {
         )}
       </div>
       {folder && <FolderActions views={views} path={target} close={close} />}
+      {folder && views.docs.some((doc) => doc.path.startsWith(target)) && <ExportFolder key={target} root={state.root} path={target} />}
       <p>Copy for agent includes this {kind}’s {details}.</p>
       {manual && <textarea key={manual} readOnly autoFocus aria-label="Text to copy" value={manual} onFocus={(event) => event.target.select()} />}
       <div className="actions">
@@ -122,7 +124,7 @@ export function ReferenceDialog({ state, item, views, close }: Props) {
 }
 
 /** A folder link opens its contents directly, including when it has no parent document. */
-export function FolderView({ path, views }: { path: string; views: Views }) {
+export function FolderView({ path, views, root }: { path: string; views: Views; root: string }) {
   const { docs, mirror } = views;
   function describe(folder: string) {
     // The personal space is a separate tree. A local doc beside it cannot be its parent page.
@@ -147,6 +149,7 @@ export function FolderView({ path, views }: { path: string; views: Views }) {
       <small translate="no">{path}</small>
       <h1>{title ?? folder.split("/").pop()}</h1>
       {exists && <FolderActions views={views} path={path} />}
+      {inside.length > 0 && exists && <ExportFolder key={path} root={root} path={path} />}
       {exists && page && <a href={link(page.path)}><FileText />Open parent page</a>}
       {!items.length && <p>{exists ? "This folder is empty." : "This folder is no longer here. Choose a folder in the library."}</p>}
       {items.map((item) => (

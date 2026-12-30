@@ -11,6 +11,7 @@ import { configFolder } from "../confluence/config-folder.js";
 import { Mirror } from "../confluence/mirror.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
 import { DocEvents } from "./events.js";
+import { saveFolder, sendZip } from "./export-routes.js";
 import { sendAppFile, sendDocFile } from "./files.js";
 import { assertLocalRequest, HttpError, MAX_PUBLISH_BYTES, readJson, requireString, SECURITY_HEADERS, sendError, sendJson } from "./http.js";
 import { MirrorRoutes } from "./mirror-routes.js";
@@ -75,6 +76,8 @@ const routes: Record<string, Handler> = {
   },
   "POST /api/trash": async ({ confluence, request, response }) =>
     sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
+  "GET /api/export": ({ store, response, url }) => sendZip(store, requireQuery(url, "folder"), response),
+  "POST /api/export": async ({ store, request, response }) => saveFolder(store, requireString(await readJson(request), "folder"), response),
   "GET /api/history": async ({ store, response, url }) => {
     const path = requireQuery(url, "path");
     await store.noteDisk(path);

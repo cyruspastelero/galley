@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { HttpError, SECURITY_HEADERS } from "./http.js";
 import type { DocStore } from "./store.js";
 
-const PICTURE_TYPES: Record<string, string> = {
+export const PICTURE_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
