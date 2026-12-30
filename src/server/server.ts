@@ -18,7 +18,7 @@ import { createFromTemplate } from "./new-doc.js";
 import { DocStore, StoreError } from "./store.js";
 import { warn } from "./warnings.js";
 
-export const VERSION = "0.8.1";
+export const VERSION = "0.9.0";
 /** A stable label for links, never a credential. The root is the canonical path from DocStore. */
 export const workspaceId = (root: string) => createHash("sha256").update(root).digest("hex").slice(0, 24);
 const APP_ROOT = fileURLToPath(new URL("../web", import.meta.url));

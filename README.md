@@ -27,10 +27,10 @@ plain Markdown and skip the connection entirely.
 ## Get started
 
 Use [Node.js](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install [Galley 0.8.1](https://github.com/cyruspastelero/galley/releases/tag/v0.8.1) from GitHub.
+Install [Galley 0.9.0](https://github.com/cyruspastelero/galley/releases/tag/v0.9.0) from GitHub.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.8.1/galley-docs-0.8.1.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.9.0/galley-docs-0.9.0.tgz
 galley init ~/docs
 galley ~/docs
 ```
@@ -99,6 +99,7 @@ Markdown on the left, the finished page on the right. Your changes save to the s
 
 Galley draws every `mermaid` block in one pen, so flows, decision trees and architecture look like they belong together.
 Agents write plain Mermaid and pick from [the shapes and icons](docs/diagrams.md).
+To place every box yourself, draw it in [Galley Graph](https://github.com/cyruspastelero/galley-graph) and link its picture in your doc.
 
 ![A refund request drawn by hand: an agent checks it, and a person approves anything over $500](docs/images/diagrams/example-flow.svg)
 
