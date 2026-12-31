@@ -21,6 +21,7 @@ import { exportDocs } from "./export.js";
 import { bulkSync, sync } from "./sync.js";
 import { installSkills, writeInstructions } from "./instructions.js";
 import { describeError, print, printable, printJson } from "./output.js";
+import { update } from "./update.js";
 import { UsageError } from "./usage.js";
 import { where } from "./where.js";
 import { writeClipboard } from "./clipboard.js";
@@ -89,11 +90,12 @@ const HELP = `galley ${VERSION}: docs your agents write, ready to paste into Con
                               --change-author includes trashing another creator's original in your personal space
                               --cancel previews dropping a half-made page. Use --cancel --apply <approval> to confirm
   galley guide                Print the writing guide for an agent
+  galley update               Install the newest version of Galley from GitHub
 
   --site <address>  Which connected site to use, when there are several and the docs do not say
   --port <number>   Port to use (default ${DEFAULT_PORT}, or the next free one)
   --no-open         Do not open the browser
-  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, export, live, history, publish, replace, import, sync, bulk-sync and push
+  --json            Print one JSON object. Works with link, where, new, check, draw, diagrams, list, survey, move, export, live, history, publish, replace, import, sync, bulk-sync, push and update
   --version, --help
 `;
 
@@ -272,6 +274,9 @@ async function main(): Promise<void> {
       return disconnect(rest[0], values.json);
     case "publish":
       return publish(needFile(), { space: values.space, parent: values.parent, page: values.page, overwrite: values.overwrite, site: values.site, isJson: values.json });
+    case "update":
+      if (rest.length || tokens.some((token) => token.kind === "option" && token.name !== "json")) throw new UsageError('Use "galley update" by itself. It updates Galley, not a doc.');
+      return update(values.json);
     case "guide":
       return print(guide);
     default:

@@ -38,6 +38,8 @@ galley ~/docs
 Already have a Markdown folder? Run `galley /path/to/docs` to open it in place. Run `galley init /path/to/docs`
 to add the agent guides and skills. It appends a short section to an existing `AGENTS.md`.
 
+To update later, run `galley update`, then restart Galley. On 0.10.0 or earlier, run the `npm install` line above once.
+
 <details>
 <summary>Run the sample handbook from source</summary>
 
@@ -556,6 +558,7 @@ template doesn't get published by accident.
 | `galley replace plan.md` | Review creating a new page under your account in place of the old one |
 | `galley push [folder]` | Preview changes. Covers the whole personal space from inside its copy. Apply with `--apply` |
 | `galley guide` | Print the writing guide |
+| `galley update` | Install the newest version from GitHub |
 
 ## Privacy and security
 
@@ -569,6 +572,7 @@ template doesn't get published by accident.
   `$XDG_CONFIG_HOME/galley`). The API token comes from the macOS Keychain or your environment.
 - Connecting, checking a live page, importing, syncing and publishing contact Atlassian. A synced personal space
   checks for changes while Galley is open. Turn syncing off to stop those checks.
+- `galley update` contacts GitHub and npm. Galley never looks for updates by itself.
 
 An agent allowed to run commands under your account may be able to publish using your credentials. Tell it to
 leave changes local for review. See [SECURITY.md](SECURITY.md) for details and private vulnerability reporting.

@@ -166,3 +166,11 @@ it("passes on why Confluence was left alone, with the page to look at", () => {
   const error = new PublishError("would-lose-content", "jira macro", "https://acme.atlassian.net/wiki/x", "9@4");
   expect(describeError(error)).toEqual({ code: "would-lose-content", message: "jira macro", url: "https://acme.atlassian.net/wiki/x", approval: "9@4" });
 });
+
+it("refuses to update a doc, so a mistyped command never installs anything", async () => {
+  for (const args of [["update", "plan.md"], ["update", "--space", "ENG"]]) {
+    const result = await galley(...args, "--json");
+    expect(result).toMatchObject({ code: 1 });
+    expect(result.json()).toMatchObject({ error: { code: "usage", message: expect.stringContaining("galley update") } });
+  }
+});
