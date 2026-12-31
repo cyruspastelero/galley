@@ -1,6 +1,6 @@
 {
   "name": "galley-docs",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "A local home for docs your agents write. Read them, fix them, then publish or paste them into Confluence as real Confluence blocks.",
   "license": "Apache-2.0",
   "author": "Cyrus David Pastelero",
