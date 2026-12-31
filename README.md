@@ -38,7 +38,12 @@ galley ~/docs
 Already have a Markdown folder? Run `galley /path/to/docs` to open it in place. Run `galley init /path/to/docs`
 to add the agent guides and skills. It appends a short section to an existing `AGENTS.md`.
 
-To update later, run `galley update`, then restart Galley. On 0.10.0 or earlier, run the `npm install` line above once.
+To update later, save your edits, run `galley update`, then restart Galley. On 0.10.0 or earlier, run the `npm install`
+line above once. If you run Galley from source, `galley update` changes nothing and prints the commands to use.
+
+Updating doesn't change the [agent skills](#working-with-agents) you already have. Run `galley init <docs-folder>`, or
+`galley skills` for the ones in your home folder. It adds new files and names each one that differs from the current version.
+Delete those, unless you changed them yourself, and run it again.
 
 <details>
 <summary>Run the sample handbook from source</summary>
@@ -174,8 +179,8 @@ that it goes inside one. Pages under it come along, links between your docs keep
 With the keyboard, focus an item and hold **⌥** (**Alt** on Windows and Linux). Use ↑ and ↓ to change the order, → to move
 it into the item above, and ← to move it out.
 
-Putting an item in another folder moves its files. The order itself is saved in Galley's settings on this computer, so
-it isn't shared with the folder. The **Confluence** view keeps the order your space has.
+Putting an item in another folder moves its files. If the name is already taken there, nothing moves and Galley tells you.
+The order itself is saved in Galley's settings on this computer, so it isn't shared with the folder. The **Confluence** view keeps the order your space has.
 
 ### Go to a folder or file
 
