@@ -27,10 +27,10 @@ plain Markdown and skip the connection entirely.
 ## Get started
 
 Use [Node.js](https://nodejs.org) 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 and up.
-Install [Galley 0.9.0](https://github.com/cyruspastelero/galley/releases/tag/v0.9.0) from GitHub.
+Install [Galley 0.10.0](https://github.com/cyruspastelero/galley/releases/tag/v0.10.0) from GitHub.
 
 ```sh
-npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.9.0/galley-docs-0.9.0.tgz
+npm install -g https://github.com/cyruspastelero/galley/releases/download/v0.10.0/galley-docs-0.10.0.tgz
 galley init ~/docs
 galley ~/docs
 ```
@@ -160,6 +160,9 @@ Here’s the sample plan after one paste into Atlassian's editor.
 
 Drag the right edge of the library to see long folder names. Galley remembers the width. You can also focus the
 divider and press the arrow keys. Double-click to reset it.
+
+To tidy a long library, click **Collapse all folders** above the tree. Click it again to expand them all. Folders stay
+collapsed when you search or switch views, except the ones that hold the open document.
 
 ### Go to a folder or file
 
