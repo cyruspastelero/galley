@@ -74,7 +74,7 @@ test("changing routes reveals the current page or folder once, even under a coll
 test("an empty route does not select every file with no folder target", () => {
   const page = { title: "Notes", path: "notes.md", modifiedAt: "", status: null };
   const tree = createElement(DocTree, {
-    root: "", path: "", select: vi.fn(), reference: vi.fn(),
+    root: "", path: "", select: vi.fn(), reference: vi.fn(), folds: { isOpen: () => true, set: vi.fn(), setAll: vi.fn() },
     items: [{ ...page, page, folder: "", children: [] }],
   });
   expect(renderToStaticMarkup(tree)).not.toContain("data-selected");

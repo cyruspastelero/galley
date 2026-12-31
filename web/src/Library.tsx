@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { State } from "./api";
 import { DocTree, type Mark } from "./DocTree";
+import { FoldAll, type Folds, useFolds } from "./folds";
 import { LibrarySearch, type SelectDocument } from "./LibrarySearch";
 import { LiveEdits } from "./LiveEdits";
 import type { Activity } from "./live";
@@ -125,9 +126,10 @@ interface Props {
 interface TreeView {
   props: Props;
   reference: (item: TreeItem) => void;
+  folds: Folds;
 }
 
-function SpaceView({ props, reference }: TreeView) {
+function SpaceView({ props, reference, folds }: TreeView) {
   const { views, path, select, state } = props;
   const { mirror, docs } = views;
   if (!mirror) return <SpaceSetup views={views} />;
@@ -136,25 +138,27 @@ function SpaceView({ props, reference }: TreeView) {
   const items = tree(docsIn("confluence", docs, mirror), { ...mirror, prefix: mirror.folder + "/" });
   return (
     <>
-      <SpaceHeader views={views} review={props.push} create={props.create} />
+      <SpaceHeader views={views} review={props.push} create={props.create}><FoldAll items={items} folds={folds} /></SpaceHeader>
       <nav aria-label="Documents">
         <DocTree items={items} root={state?.root ?? ""} path={path} visit={views.destination}
-          select={select} reference={reference} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
+          select={select} reference={reference} folds={folds} marks={marks} isQuiet={!isCopyNoted(state?.root ?? "")} />
       </nav>
     </>
   );
 }
 
-function OwnView({ props, reference }: TreeView) {
+function OwnView({ props, reference, folds }: TreeView) {
   const { views, path, select, state } = props;
   const { mirror } = views;
   const docs = docsIn("mine", views.docs, mirror);
+  const items = tree(docs, { prefix: "" });
   return (
     <>
       <div className="row folder-title">
         <strong translate="no" title={state?.root}>
           {state?.name || "Library"}
         </strong>
+        <FoldAll items={items} folds={folds} />
         <button aria-label="Import from Confluence" title="Import from Confluence" onClick={props.bring}>
           <CloudDownload />
         </button>
@@ -178,8 +182,8 @@ function OwnView({ props, reference }: TreeView) {
             <button className="secondary" onClick={props.bring}><CloudDownload />Import a page or folder</button>
           </div>
         )}
-        <DocTree items={tree(docs, { prefix: "" })} root={state?.root ?? ""} path={path} visit={views.destination}
-          select={select} reference={reference} openFolders />
+        <DocTree items={items} root={state?.root ?? ""} path={path} visit={views.destination}
+          select={select} reference={reference} folds={folds} openFolders />
       </nav>
     </>
   );
@@ -187,6 +191,9 @@ function OwnView({ props, reference }: TreeView) {
 
 export function Library(props: Props) {
   const [target, reference] = useState<TreeItem>();
+  // Kept here, because a search or the other view takes the tree away.
+  const spaceFolds = useFolds();
+  const ownFolds = useFolds();
   return (
     <aside className="library">
       <div className="brand row">
@@ -202,9 +209,9 @@ export function Library(props: Props) {
         <ViewTabs view={props.views.view} show={props.views.showView} />
         <div className="view" id="library-view" role="tabpanel" aria-labelledby={"view-" + props.views.view}>
           {props.views.view === "confluence" ? (
-            <SpaceView props={props} reference={reference} />
+            <SpaceView props={props} reference={reference} folds={spaceFolds} />
           ) : (
-            <OwnView props={props} reference={reference} />
+            <OwnView props={props} reference={reference} folds={ownFolds} />
           )}
         </div>
       </LibrarySearch>

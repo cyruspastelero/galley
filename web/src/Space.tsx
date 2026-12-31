@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { CloudDownload, ExternalLink, FolderSync, Plus, RefreshCw } from "lucide-react";
 import { ago, viewNames, type Mirror, type View } from "./mirror";
 import { link } from "./model";
@@ -120,7 +120,7 @@ function Conflicts({ views, mirror, review }: { views: Views; mirror: Mirror; re
   );
 }
 
-export function SpaceHeader({ views, review, create }: { views: Views; review: () => void; create: () => void }) {
+export function SpaceHeader({ views, review, create, children }: { views: Views; review: () => void; create: () => void; children?: ReactNode }) {
   const mirror = views.mirror!;
   const count = mirror.changes.length;
   return (
@@ -134,6 +134,7 @@ export function SpaceHeader({ views, review, create }: { views: Views; review: (
         ) : (
           <strong>{mirror.spaceName}</strong>
         )}
+        {children}
         <button aria-label="New document" title="New document" onClick={create}>
           <Plus />
         </button>

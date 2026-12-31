@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { ChevronRight, FileText, Folder, FolderOpen, Link2, PencilLine, TriangleAlert } from "lucide-react";
 import type { DocSummary } from "../../src/core/types";
+import type { Folds } from "./folds";
 import { link } from "./model";
 import { unread } from "./proof";
 import type { TreeItem } from "./tree";
@@ -13,6 +14,7 @@ interface TreeProps {
   visit?: { path: string };
   select: (path: string) => void;
   reference: (item: TreeItem) => void;
+  folds: Folds;
   /** In My docs the folder itself is a destination beside its parent page. */
   openFolders?: boolean;
   marks?: Map<string, Mark>;
@@ -78,13 +80,14 @@ function FolderLink({ item, props, open }: { item: TreeItem; props: LevelProps; 
 }
 
 function Branch({ item, props }: { item: TreeItem; props: LevelProps }) {
-  const [open, setOpen] = useState(true);
   const { page, folder, title, children } = item;
+  const open = props.folds.isOpen(folder);
   const selected = props.path === folder;
   useEffect(() => {
-    if (props.path.startsWith(folder) && props.path !== page?.path) setOpen(true);
+    if (props.path.startsWith(folder) && props.path !== page?.path) props.folds.set(folder, true);
+    // Not when the folds change: a click on "Collapse all folders" also closes the branch of the open document.
   }, [props.path, props.visit, folder, page?.path]);
-  const toggle = () => setOpen(!open);
+  const toggle = () => props.folds.set(folder, !open);
   return (
     <li>
       <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined}>
