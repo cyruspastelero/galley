@@ -1,6 +1,6 @@
 import { createWriteStream } from "node:fs";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, posix } from "node:path";
+import { basename, dirname, extname, join, posix, relative, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { isWithin, mirrorAbove } from "../confluence/mirrors.js";
 import { withoutKept } from "../core/kept.js";
@@ -21,7 +21,7 @@ export interface Export {
 }
 
 /** Windows takes a backslash or a drive letter for another place, so a ZIP file with one could write anywhere there. */
-const isUnsafeName = (path: string): boolean => /[\\\p{Cc}]|^[a-z]:/iu.test(path);
+const isUnsafeName = (path: string): boolean => /[\\\p{Cc}]|(^|\/)[a-z]:/iu.test(path);
 
 /**
  * The docs in a folder, the page above them, and the files they use. Everything keeps its place, so relative links work.
@@ -42,7 +42,7 @@ export async function exportFolder(store: DocStore, folder: string): Promise<Exp
   for (const path of docs) {
     for (const file of linkedFiles(await textOf(store, path), path)) {
       if (isDocPath(file) || files.has(file) || leftOut.includes(file)) continue;
-      const isFile = mayShare(file) && await store.resolveFile(file).then(() => true, (error: unknown) => {
+      const isFile = mayShare(file) && await store.resolveFile(file).then((real) => mayShare(relative(store.root, real).split(sep).join("/")), (error: unknown) => {
         if (error instanceof StoreError) return false; // Not there, a folder, or outside the docs.
         throw error;
       });

@@ -109,6 +109,22 @@ describe("exporting a folder", () => {
     expect(await refused.text()).toContain("Rename");
   });
 
+  it("refuses a drive letter that would come first once the folder is taken off", async () => {
+    await put("teams/C:evil.md", "# Evil\n");
+    const refused = await ask("/api/export?folder=teams");
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("Rename");
+  });
+
+  it("leaves out a private file that a shortcut in the folder or a picture name leads to", async () => {
+    await put("private/salaries.csv", "name,pay\n");
+    await symlink(join(root, "private/salaries.csv"), join(root, "teams/pay.csv"));
+    await symlink(join(root, "private/salaries.csv"), join(root, "teams/pay.png"));
+    await symlink(join(root, "shared/logo.png"), join(root, "teams/logo.png"));
+    await put("teams/notes.md", "# Notes\n\n[a](pay.csv) ![b](pay.png) ![c](logo.png)\n");
+    expect(await filesIn(await unzipped("teams"))).toEqual(["logo.png", "more/one.md", "notes.md"]);
+  });
+
   it.each(["nowhere", "shared", "../docs", ".galley", "plans/.galley"])("refuses %s, which has no docs to give", async (folder) => {
     const response = await ask(`/api/export?folder=${encodeURIComponent(folder)}`);
     expect(response.status).toBeGreaterThanOrEqual(400);
