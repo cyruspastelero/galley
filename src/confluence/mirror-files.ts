@@ -29,12 +29,20 @@ const nameOf = ({ path, title }: Pick<Doc, "path" | "title">): string => (basena
  * enters one becomes a new page, whatever page it had, and takes its pictures along.
  */
 export function moveByHand(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
-  return oneMoveAtATime(() => moveChecked(store, links, from, to));
+  return oneMoveAtATime(async () => {
+    for (const path of [from, to]) await store.locate(path);
+    // Relative addresses in an imported copy can change too. Keep its clean hash when only the addresses changed.
+    await moveChecked(store, links, await plannedMoves(store, from, to), (inclusive) => moveDoc(store, inclusive, from, to));
+    return store.read(to);
+  });
 }
 
-async function moveChecked(store: DocStore, links: PageLinks, from: string, to: string): Promise<Doc> {
-  for (const path of [from, to]) await store.locate(path);
-  const moves = await plannedMoves(store, from, to);
+/** Moves exactly these docs, from old path to new one, with the same care. */
+export function moveTreeByHand(store: DocStore, links: PageLinks, moves: ReadonlyMap<string, string>): Promise<void> {
+  return oneMoveAtATime(() => moveChecked(store, links, moves, (inclusive) => moveDocs(store, inclusive, moves)));
+}
+
+async function moveChecked(store: DocStore, links: PageLinks, moves: ReadonlyMap<string, string>, move: (inclusive: PageLinks) => Promise<unknown>): Promise<void> {
   const folders = await mirrorFolders();
   const inclusive = new PageLinks(store.root, "inclusive");
   const all = await inclusive.all();
@@ -52,13 +60,11 @@ async function moveChecked(store: DocStore, links: PageLinks, from: string, to: 
     if (await store.isLink(source)) throw new StoreError("invalid", `"${source}" is only a link to another file, so it cannot go to Confluence.`);
     entering.push(target);
   }
-  // Relative addresses in an imported copy can change too. Keep its clean hash when only the addresses changed.
-  const doc = await moveDoc(store, inclusive, from, to);
+  await move(inclusive);
   for (const path of entering) {
     await links.add(path);
     await bringPictures(store, path, (await mirrorOf(path))!);
   }
-  return entering.length ? store.read(doc.path) : doc;
 }
 
 /** While the settings are damaged nothing is sent anyway, and docs can still be moved. */

@@ -1,3 +1,4 @@
+import type { Arrangement } from "../../src/core/arrange";
 import type { DocSummary } from "../../src/core/types";
 import { docsIn, viewNames, type Mirror, type View } from "./mirror";
 import { tree, type TreeItem } from "./tree";
@@ -15,12 +16,12 @@ export function navigationQuery(text: string, root?: string) {
 }
 
 /** Both views use the same page titles, folder names and order as the sidebar. */
-export function libraries(docs: DocSummary[], mirror: Mirror | null, view: View): Item[] {
+export function libraries(docs: DocSummary[], mirror: Mirror | null, view: View, arranged?: Arrangement): Item[] {
   const sources: View[] = view === "mine" ? ["mine", "confluence"] : ["confluence", "mine"];
   return sources.flatMap((source) => {
     if (source === "confluence" && (!mirror || mirror.errorCode === "missing")) return [];
     const copy = source === "confluence" ? mirror : null;
-    const children = tree(docsIn(source, docs, mirror), copy ? { ...copy, prefix: copy.folder + "/" } : { prefix: "" });
+    const children = tree(docsIn(source, docs, mirror), copy ? { ...copy, prefix: copy.folder + "/" } : { prefix: "", arranged });
     if (!children.length) return [];
     return [{ source, path: source, title: viewNames[source], folder: "", children }];
   });

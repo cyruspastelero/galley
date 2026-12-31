@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { ChevronRight, FileText, Folder, FolderOpen, Link2, PencilLine, TriangleAlert } from "lucide-react";
 import type { DocSummary } from "../../src/core/types";
+import { type Arrange, useArranging } from "./arrange";
 import type { Folds } from "./folds";
 import { link } from "./model";
 import { unread } from "./proof";
@@ -15,6 +16,8 @@ interface TreeProps {
   select: (path: string) => void;
   reference: (item: TreeItem) => void;
   folds: Folds;
+  /** Lets the reader put items in another order or folder. */
+  arrange?: Arrange;
   /** In My docs the folder itself is a destination beside its parent page. */
   openFolders?: boolean;
   marks?: Map<string, Mark>;
@@ -23,6 +26,7 @@ interface TreeProps {
 }
 interface LevelProps extends TreeProps {
   reveal: (item: HTMLElement | null) => void;
+  row: ReturnType<typeof useArranging>["row"];
 }
 
 function MarkIcon({ mark }: { mark: Mark }) {
@@ -41,6 +45,7 @@ function PageLink({ doc, props }: { doc: DocSummary; props: LevelProps }) {
     <a
       ref={current ? props.reveal : undefined}
       href={link(doc.path)}
+      draggable={props.arrange ? false : undefined}
       title={doc.path}
       onClick={() => props.select(doc.path)}
       aria-current={current ? "page" : undefined}
@@ -68,6 +73,7 @@ function FolderLink({ item, props, open }: { item: TreeItem; props: LevelProps; 
     <a
       className={page ? "open-folder" : undefined}
       href={link(folder)}
+      draggable={props.arrange ? false : undefined}
       onClick={() => props.select(folder)}
       title={label}
       aria-label={page ? label : undefined}
@@ -90,7 +96,7 @@ function Branch({ item, props }: { item: TreeItem; props: LevelProps }) {
   const toggle = () => props.folds.set(folder, !open);
   return (
     <li>
-      <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined}>
+      <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined} {...props.row(item)}>
         {page || props.openFolders ? (
           <>
             <button className="tree-disclosure" onClick={toggle} aria-expanded={open} aria-label={(open ? "Collapse " : "Expand ") + title}>
@@ -121,7 +127,7 @@ function Level({ items, ...props }: LevelProps & { items: TreeItem[] }) {
         const selected = !!item.folder && props.path === item.folder;
         return (
           <li key={item.path}>
-            <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined}>
+            <div className="tree-row" data-selected={selected || undefined} ref={selected ? props.reveal : undefined} {...props.row(item)}>
               {item.page ? <PageLink props={props} doc={item.page} /> : (
                 <p className="empty-folder">
                   <Folder />
@@ -150,5 +156,6 @@ export function DocTree(props: TreeProps & { items: TreeItem[] }) {
       item.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
   }, [props.path, visit]);
-  return <Level {...props} visit={visit} reveal={reveal} />;
+  const { row, list } = useArranging(props.items, props.folds, props.arrange);
+  return <div ref={list}><Level {...props} visit={visit} reveal={reveal} row={row} /></div>;
 }

@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Cloud, FileText, Folder, FolderOpen, FolderTree, Library, Search, SlidersHorizontal } from "lucide-react";
+import type { Arrangement } from "../../src/core/arrange";
 import type { DocSummary } from "../../src/core/types";
 import { Dialog, type Action } from "./Dialogs";
 import { highlight } from "./LibrarySearch";
@@ -13,6 +14,7 @@ interface Props {
   root?: string;
   mirror: Mirror | null;
   view: View;
+  arranged?: Arrangement;
   path: string;
   actions: Action[];
   open: (path: string) => void;
@@ -116,7 +118,7 @@ type Choice = Destination | Action;
 const keyOf = (choice: Choice) => "item" in choice ? choice.item.path : choice.label;
 
 function useChoices(props: Props) {
-  const { docs, path, mirror, view, actions } = props;
+  const { docs, path, mirror, view, arranged, actions } = props;
   const [tools, switchTo] = useState(false);
   const [text, setText] = useState("");
   const query = navigationQuery(text, tools ? undefined : props.root);
@@ -130,7 +132,7 @@ function useChoices(props: Props) {
     return id ? key + "\0" + id : key;
   }
   const choose = (key: string) => pin(identity(key));
-  const roots = useMemo(() => libraries(docs, mirror, view), [docs, mirror, view]);
+  const roots = useMemo(() => libraries(docs, mirror, view, arranged), [docs, mirror, view, arranged]);
   const tree = useMemo(() => destinations(roots, path, query, toggled), [roots, path, query, toggled]);
   const matches = actions.filter((action) => action.label.toLowerCase().includes(query));
   const items: Choice[] = tools ? matches : tree.rows;

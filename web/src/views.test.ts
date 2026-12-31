@@ -165,7 +165,7 @@ test("empty My docs explains how to make a linked copy of the open Confluence pa
     const response = await transport(url, init);
     if (!url.endsWith("/tree")) return response;
     const data = await response.json();
-    return Response.json({ docs: data.docs.filter((doc: { path: string }) => doc.path.startsWith("confluence/")) });
+    return Response.json({ ...data, docs: data.docs.filter((doc: { path: string }) => doc.path.startsWith("confluence/")) });
   });
   try {
     await arrive("synced");

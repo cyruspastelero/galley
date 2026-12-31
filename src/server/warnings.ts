@@ -7,6 +7,7 @@ const messages = {
   sync: "Syncing with Confluence failed. Check the Confluence tab in Galley.",
   drawings: "The draw.io pictures could not be shown.",
   link: "The Confluence page link could not be updated.",
+  order: "The saved order of the docs could not be read.",
   shutdown: "Galley could not close cleanly.",
 };
 

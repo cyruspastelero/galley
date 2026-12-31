@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PageLinks } from "../src/confluence/links.js";
 import { Mirror } from "../src/confluence/mirror.js";
 import { buildDoc } from "../src/core/document.js";
+import { ArrangedDocs } from "../src/server/arrange.js";
 import { ConfluenceRoutes } from "../src/server/confluence-routes.js";
 import { DocEvents } from "../src/server/events.js";
 import { sendError } from "../src/server/http.js";
@@ -86,14 +87,14 @@ it("a background sync failure still reaches the connection handler without print
 
 it("draw.io fallback hides both the document name and the exception", async () => {
   const doc = buildDoc(marker + ".md", "# " + marker, new Date().toISOString());
-  const routes = new ConfluenceRoutes(store, new Mirror(store), () => vi.fn());
+  const routes = new ConfluenceRoutes(store, new Mirror(store), () => vi.fn(), new ArrangedDocs(store, "unused"));
   vi.spyOn(PageLinks.prototype, "all").mockRejectedValueOnce(failure("ENOENT"));
   expect(await routes.withDrawings(doc) === doc).toBe(true);
   expect(checkWarning(/draw\.io/)).toContain("ENOENT");
 });
 
 it("page link maintenance never prints arbitrary thrown values", async () => {
-  const routes = new ConfluenceRoutes(store, new Mirror(store), () => vi.fn());
+  const routes = new ConfluenceRoutes(store, new Mirror(store), () => vi.fn(), new ArrangedDocs(store, "unused"));
   await routes.updateLinks(() => Promise.reject(marker + "\nsecond line"));
   checkWarning(/page link/i);
 });

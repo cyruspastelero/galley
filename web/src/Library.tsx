@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CloudDownload,
   CloudUpload,
@@ -151,7 +151,7 @@ function OwnView({ props, reference, folds }: TreeView) {
   const { views, path, select, state } = props;
   const { mirror } = views;
   const docs = docsIn("mine", views.docs, mirror);
-  const items = tree(docs, { prefix: "" });
+  const items = useMemo(() => tree(docs, { prefix: "", arranged: views.arranged }), [views.docs, mirror, views.arranged]);
   return (
     <>
       <div className="row folder-title">
@@ -183,7 +183,7 @@ function OwnView({ props, reference, folds }: TreeView) {
           </div>
         )}
         <DocTree items={items} root={state?.root ?? ""} path={path} visit={views.destination}
-          select={select} reference={reference} folds={folds} openFolders />
+          select={select} reference={reference} folds={folds} arrange={views.arrange} openFolders />
       </nav>
     </>
   );

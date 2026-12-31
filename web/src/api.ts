@@ -11,6 +11,7 @@ import type {
   SearchResult,
   Template,
 } from "../../src/core/types";
+import type { Arrangement } from "../../src/core/arrange";
 import { isLine, isLiveEdit, MAX_LIVE_EDITS } from "../../src/core/live";
 import { stages, type SyncProgress } from "../../src/core/progress";
 import type { IconFile } from "../../src/sketch/own-icons";
@@ -37,6 +38,7 @@ export function shape<T>(fields: { [K in keyof T]: Check<T[K]> }): Check<T> {
     v !== null &&
     (Object.keys(fields) as (keyof T)[]).every((k) => fields[k]((v as Partial<T>)[k]));
 }
+const arrangement = (v: unknown): v is Arrangement => typeof v === "object" && v !== null && Object.values(v).every(array(string));
 const summary = {
   path: string,
   title: string,
@@ -169,7 +171,8 @@ export const api = {
   },
   icons: (doc: string) =>
     request("icons?doc=" + encodeURIComponent(doc), shape({ icons: array(shape<IconFile>({ name: string, source: string })) })),
-  tree: () => request("tree", shape({ docs: array(shape<DocSummary>(summary)) })),
+  tree: () => request("tree", shape({ docs: array(shape<DocSummary>(summary)), arranged: arrangement })),
+  arrange: (item: string, into: string, order: string[]) => request("arrange", shape({ path: string }), { item, into, order }),
   doc: (path: string) => requestDoc("doc?path=" + encodeURIComponent(path)),
   save: (path: string, markdown: string, baseHash: string) =>
     requestDoc("doc", { path, markdown, baseHash }, "PUT"),

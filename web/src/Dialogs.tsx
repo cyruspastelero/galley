@@ -146,6 +146,8 @@ export function Shortcuts({ close }: { close: () => void }) {
         ["Next change", "N"],
         ["Previous change", "P"],
         ["Switch between Confluence and My docs", "V"],
+        ["Move an item in the library", "⌥ ↑ ↓"],
+        ["Move it into or out of a folder", "⌥ → ←"],
         ["Sync with Confluence now", "S"],
         ["Review changes for Confluence", "R"],
         ["Keyboard shortcuts", "?"],
@@ -155,7 +157,7 @@ export function Shortcuts({ close }: { close: () => void }) {
           <kbd translate="no">{key}</kbd>
         </p>
       ))}
-      <small>Use Ctrl in place of ⌘ on Windows and Linux.</small>
+      <small>Use Ctrl in place of ⌘ and Alt in place of ⌥ on Windows and Linux.</small>
     </Dialog>
   );
 }

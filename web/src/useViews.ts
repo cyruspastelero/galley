@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RequestError } from "./api";
+import { useArrange } from "./arrange";
 import { confluence, type ImportedFolder } from "./confluence";
 import { childFolder, lastChoice, mirrorApi, rememberChoice, viewOf, type Choice, type MirrorConflict, type View } from "./mirror";
 import { message } from "./model";
@@ -39,7 +40,8 @@ function useChoice(root: string, path: string, home: View) {
 }
 
 export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, show, review, reveal, isLibraryOpen }: Tools) {
-  const { mirror, path, docs } = workspace;
+  const { mirror, path, docs, arranged } = workspace;
+  const arrange = useArrange(workspace, notify);
   const { view, pick } = useChoice(workspace.state?.root ?? "", path, viewOf(path, mirror));
   const [destination, revealInTree] = useState<{ path: string }>();
   const [progress, setProgress] = useState<"" | "start" | "sync" | "copy">("");
@@ -115,6 +117,8 @@ export function useViews(workspace: ReturnType<typeof useWorkspace>, { notify, s
     /** Where the open doc is, whatever the library shows. */
     place: viewOf(path, mirror),
     docs,
+    arranged,
+    arrange,
     starting: progress === "start",
     progress: workspace.progress,
     running,

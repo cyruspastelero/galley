@@ -3,6 +3,7 @@ import { isConnected, isSitesScene, mockConfluence, setSitesScene } from "./mock
 import { editThere, mockMirror, moveThere, setScene, type Desk, type Scene } from "./mockMirror";
 import { isReplaceScene, setReplaceScene } from "./mockReplace";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { type Arrangement, arrangementAfter, folderAround, pathAfter } from "../../src/core/arrange";
 import { buildCopy, buildDoc, summarize } from "../../src/core/document";
 import { showDrawings } from "../../src/core/dialects/preview";
 import { matchDoc, rankResults } from "../../src/core/search";
@@ -10,6 +11,7 @@ import { fillTemplate, templates, titleFromPath, todayIso } from "../../src/core
 import type { Doc, DocEvent, DocVersion, Writer } from "../../src/core/types";
 
 const files = new Map<string, Doc>();
+let arranged: Arrangement = {};
 const listeners = new Set<ServerResponse>();
 function notify(type: DocEvent["type"], path: string) {
   for (const response of listeners) response.write("data: " + JSON.stringify({ type, path }) + "\n\n");
@@ -124,6 +126,19 @@ async function mutation(request: IncomingMessage, response: ServerResponse, acti
   const data = await payload(request);
   const { path, from, to, markdown, baseHash, template } = data;
   const file = files.get(String(from ?? path));
+  if (action === "arrange") {
+    const [item, into, order] = [String(data["item"]), String(data["into"]), data["order"] as string[]];
+    const target = into + item.slice(folderAround(item).length);
+    for (const doc of [...files.values()]) {
+      const moved = pathAfter(doc.path, item, target);
+      if (moved === doc.path) continue;
+      files.delete(doc.path);
+      write(moved, doc.markdown);
+      notify("removed", doc.path);
+    }
+    arranged = { ...arrangementAfter(arranged, item, target), [into]: order.map((name) => (name === item ? target : name)) };
+    return { path: target };
+  }
   if (action === "export") {
     const inside = [...files.keys()].filter((name) => name.startsWith(String(data["folder"])));
     return { path: "/Users/alex/Downloads/" + String(data["folder"]).split("/").at(-2), docs: inside.length, files: 0, leftOut: 0 };
@@ -161,7 +176,7 @@ function read(action: string, params: URLSearchParams) {
   if (action === "icons") return { icons: [] };
   if (action === "state") return { name: "Handbook", root: "/workspace/handbook", workspace: "1234567890abcdef12345678", version: "dev", templates };
   const docs = [...files.values()];
-  if (action === "tree") return { docs: docs.map((d) => summarize(d.path, d.markdown, d.modifiedAt)) };
+  if (action === "tree") return { arranged, docs: docs.map((d) => summarize(d.path, d.markdown, d.modifiedAt)) };
   if (action === "search") {
     const needle = params.get("q")?.trim().toLowerCase();
     if (!needle) return { results: [] };

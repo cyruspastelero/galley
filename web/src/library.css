@@ -142,6 +142,19 @@ nav button, .library a {
   background: transparent;
   color: var(--ink);
 }
+.tree-row[data-drop] {
+  border-radius: 0;
+}
+.tree-row[data-drop="before"] {
+  box-shadow: 0 -2px 0 var(--change);
+}
+.tree-row[data-drop="after"] {
+  box-shadow: 0 2px 0 var(--change);
+}
+.tree-row[data-drop="inside"] {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--change);
+}
 /* Each guide continues past the whole subtree until it meets the last sibling. */
 .doc-tree .doc-tree > li:not(:last-child)::before,
 .doc-tree .doc-tree > li > .tree-row::before {

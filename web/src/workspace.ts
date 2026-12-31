@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Arrangement } from "../../src/core/arrange";
 import type { DocEvent, DocSummary } from "../../src/core/types";
 import { arrived, askToLeave, isHeld, onceFree } from "./address";
 import { api, connect, type State } from "./api";
@@ -46,6 +47,7 @@ const MOVE_WAIT_MS = 400;
 export function useWorkspace() {
   const [state, setState] = useState<State>();
   const [docs, setDocs] = useState<DocSummary[]>([]);
+  const [arranged, setArranged] = useState<Arrangement>({});
   const [mirror, setMirror] = useState<Mirror | null>(null);
   const [offline, setOffline] = useState(false);
   const { activity, update } = useActivity();
@@ -115,6 +117,7 @@ export function useWorkspace() {
       // The open doc stays where it is until the reader is done with it. Then this looks again, and follows it if it moved.
       setState(info);
       setDocs(tree.docs);
+      setArranged(tree.arranged);
       setMirror(copy.mirror);
       const held = route(location.hash);
       const { path: now } = findOpen(held, last.current, tree.docs, copy.mirror);
@@ -136,6 +139,7 @@ export function useWorkspace() {
     if (copy.mirror) noteCopy(info.root, docsIn("confluence", tree.docs, copy.mirror), known.isCopied && !copy.mirror.isRunning);
     setState(info);
     setDocs(tree.docs);
+    setArranged(tree.arranged);
     setMirror(copy.mirror);
     setGone(state === "gone" ? current : "");
     if (current !== opened) history.replaceState(null, "", current ? link(current) : location.pathname + location.search);
@@ -181,5 +185,5 @@ export function useWorkspace() {
     });
   }
   const refresh = () => sync().catch(() => setOffline(true));
-  return { state, docs, mirror, path, revision, offline, progress, activity, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
+  return { state, docs, arranged, mirror, path, revision, offline, progress, activity, gone, movedTo, problem, dismiss: () => setProblem(""), complete, refresh };
 }

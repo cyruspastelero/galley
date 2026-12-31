@@ -166,6 +166,17 @@ divider and press the arrow keys. Double-click to reset it.
 To tidy a long library, click **Collapse all folders** above the tree. Click it again to expand them all. Folders stay
 collapsed when you search or switch views, except the ones that hold the open document.
 
+### Arrange pages and folders
+
+In **My docs**, drag a page or folder to where you want it. A line shows that it goes between two items. A box shows
+that it goes inside one. Pages under it come along, links between your docs keep working, and linked pages stay linked.
+
+With the keyboard, focus an item and hold **⌥** (**Alt** on Windows and Linux). Use ↑ and ↓ to change the order, → to move
+it into the item above, and ← to move it out.
+
+Putting an item in another folder moves its files. The order itself is saved in Galley's settings on this computer, so
+it isn't shared with the folder. The **Confluence** view keeps the order your space has.
+
 ### Go to a folder or file
 
 Click **Go to** at the bottom of the library or press **⌘ K** (**Ctrl K** on Windows and Linux). Expand a branch

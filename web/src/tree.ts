@@ -1,3 +1,4 @@
+import type { Arrangement } from "../../src/core/arrange";
 import type { DocSummary } from "../../src/core/types";
 
 interface FolderNode {
@@ -19,6 +20,8 @@ interface Options {
   prefix: string;
   /** Confluence's order: doc paths, and folders without docs ending in a slash. Without it folders come first. */
   order?: string[];
+  /** The order a person gave the items of each folder. New ones come last. */
+  arranged?: Arrangement;
   /** Folder path to the title to show. */
   folders?: Record<string, string>;
 }
@@ -47,7 +50,7 @@ function attachPages(node: FolderNode, prefix: string) {
   }
 }
 
-export function tree(docs: DocSummary[], { prefix, order, folders = {} }: Options): TreeItem[] {
+export function tree(docs: DocSummary[], { prefix, order, arranged = {}, folders = {} }: Options): TreeItem[] {
   const root = newNode();
   const parts = (path: string) => path.slice(prefix.length).split("/");
   for (const doc of docs) descend(root, parts(doc.path).slice(0, -1)).files.push(doc);
@@ -67,7 +70,12 @@ export function tree(docs: DocSummary[], { prefix, order, folders = {} }: Option
       return { path: child.page?.path ?? folder, folder: folder + "/", title, page: child.page, children: items(child, folder + "/") };
     });
     const files = node.files.map((doc) => ({ path: doc.path, folder: "", title: doc.title, page: doc, children: [] }));
-    if (!order) return [...inside, ...files];
+    if (!order) {
+      const places = new Map((Object.hasOwn(arranged, at) ? arranged[at]! : []).map((item, index) => [item, index]));
+      // A folder that got a page later is still listed as a folder.
+      const place = (item: TreeItem) => places.get(item.page ? item.path : item.folder) ?? places.get(item.folder) ?? places.size;
+      return [...inside, ...files].sort((a, b) => place(a) - place(b));
+    }
     const isEmpty = (item: TreeItem) => Number(!item.page && !item.children.length);
     return [...inside, ...files].sort((a, b) => rank(a) - rank(b) || isEmpty(a) - isEmpty(b));
   }

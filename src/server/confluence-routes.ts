@@ -15,6 +15,7 @@ import { Pusher, type PushOptions } from "../confluence/push.js";
 import { credentialsOn, siteOfAddress, siteOfDoc, siteOfFolder } from "../confluence/sessions.js";
 import { forgetCredentials, listAccounts, parseCredentials, saveCredentials } from "../confluence/settings.js";
 import { HttpError, requireString, SECURITY_HEADERS, sendJson } from "./http.js";
+import type { ArrangedDocs } from "./arrange.js";
 import { changedOriginals } from "./bulk-originals.js";
 import { warn } from "./warnings.js";
 import { folderSession, importedFolders, importPages, syncImportedFolder } from "./imported-folders.js";
@@ -44,6 +45,7 @@ export class ConfluenceRoutes {
     private readonly store: DocStore,
     private readonly mirror: Mirror,
     private readonly channel: () => (value: SyncProgress | null) => void,
+    private readonly arranged: ArrangedDocs,
   ) {
     this.links = new PageLinks(store.root);
   }
@@ -296,7 +298,12 @@ export class ConfluenceRoutes {
 
   /** Moves a doc and the docs under it. */
   move(from: string, to: string): Promise<Doc> {
-    return moveByHand(this.store, this.links, from, to);
+    return this.arranged.follow(from, () => moveByHand(this.store, this.links, from, to));
+  }
+
+  /** Where the item is now. */
+  arrange(item: string, into: string, order: string[]): Promise<string> {
+    return this.arranged.place(this.links, item, into, order);
   }
 
   async trash(path: string): Promise<string> {

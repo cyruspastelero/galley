@@ -7,6 +7,7 @@ import type { SyncProgress } from "../core/progress.js";
 import { templates, titleFromPath } from "../core/templates.js";
 import type { CopyTarget, Doc } from "../core/types.js";
 import { Access } from "./access.js";
+import { ArrangedDocs } from "./arrange.js";
 import { configFolder } from "../confluence/config-folder.js";
 import { Mirror } from "../confluence/mirror.js";
 import { ConfluenceRoutes } from "./confluence-routes.js";
@@ -27,6 +28,7 @@ const TARGETS: readonly string[] = ["confluence", "google", "markdown"] satisfie
 
 interface Context {
   store: DocStore;
+  arranged: ArrangedDocs;
   events: DocEvents;
   confluence: ConfluenceRoutes;
   mirror: MirrorRoutes;
@@ -45,7 +47,7 @@ function requireQuery(url: URL, name: string): string {
 const routes: Record<string, Handler> = {
   "GET /api/state": ({ store, response }) =>
     sendJson(response, 200, { name: basename(store.root), root: store.root, workspace: workspaceId(store.root), version: VERSION, templates }),
-  "GET /api/tree": async ({ store, response }) => sendJson(response, 200, { docs: await store.list() }),
+  "GET /api/tree": async ({ store, arranged, response }) => sendJson(response, 200, { docs: await store.list(), arranged: await arranged.read() }),
   "GET /api/doc": async ({ store, confluence, response, url }) => sendJson(response, 200, await confluence.withDrawings(await store.read(requireQuery(url, "path")))),
   "GET /api/search": async ({ store, response, url }) =>
     sendJson(response, 200, { results: await store.search(requireQuery(url, "q")) }),
@@ -73,6 +75,12 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     const [from, to] = [requireString(body, "from"), requireString(body, "to")];
     sendJson(response, 200, await confluence.withDrawings(await confluence.move(from, to)));
+  },
+  "POST /api/arrange": async ({ confluence, request, response }) => {
+    const body = await readJson(request);
+    const order = body["order"];
+    if (!Array.isArray(order) || !order.every((item) => typeof item === "string")) throw new HttpError(400, '"order" must be a list of paths.');
+    sendJson(response, 200, { path: await confluence.arrange(requireString(body, "item"), requireString(body, "into"), order) });
   },
   "POST /api/trash": async ({ confluence, request, response }) =>
     sendJson(response, 200, { trashedTo: await confluence.trash(requireString(await readJson(request), "path")) }),
@@ -238,7 +246,9 @@ export async function startServer(folder: string, port: number, { syncEveryMs, i
       if (!(error instanceof StoreError)) warn("change", error);
     });
   };
-  const settings = ["mirrors.json", "pages.json"].map((name) => join(configFolder(), name));
+  const order = join(configFolder(), "arranged", `${workspaceId(store.root)}.json`);
+  const arranged = new ArrangedDocs(store, order);
+  const settings = [...["mirrors.json", "pages.json"].map((name) => join(configFolder(), name)), order];
   const events = await DocEvents.start(store, settings, (path) => noted(store.noteDisk(path)));
   const { onProblem } = store.history;
   store.history.onProblem = (message) => {
@@ -247,11 +257,11 @@ export async function startServer(folder: string, port: number, { syncEveryMs, i
   };
   const channel = progressChannels((progress) => events.report(progress));
   const copy = new Mirror(store, () => events.mirrorChanged(), channel());
-  const confluence = new ConfluenceRoutes(store, copy, channel);
+  const confluence = new ConfluenceRoutes(store, copy, channel, arranged);
   const mirror = new MirrorRoutes(copy, (site) => confluence.require(site), (error) => confluence.forgetRefused(error));
   const access = new Access();
   const server = createServer((request, response) => {
-    handle({ store, events, confluence, mirror, request, response }, access, instance).catch((error: unknown) => {
+    handle({ store, arranged, events, confluence, mirror, request, response }, access, instance).catch((error: unknown) => {
       confluence.forgetRefused(error);
       sendError(response, error);
     });

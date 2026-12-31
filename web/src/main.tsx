@@ -454,6 +454,7 @@ function Modals({ desk, library }: { desk: Desk; library: React.ReactNode }) {
           path={path}
           mirror={mirror}
           view={desk.views.view}
+          arranged={desk.views.arranged}
           actions={paletteActions(desk)}
           close={close}
           open={(target) => {
