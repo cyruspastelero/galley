@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopEnvironment } from "../confluence/environment.js";
 import { VERSION } from "../server/server.js";
@@ -28,10 +28,15 @@ function isNewer(version: string, than: string): boolean {
   return version.localeCompare(than, "en", { numeric: true }) > 0;
 }
 
-/** What npm prints, or null when it fails. On Windows npm is a script, which only a shell can start. */
+/**
+ * What npm prints, or null when it fails. On Windows npm is a script, which only a shell can start, and that shell looks in
+ * the current folder first. So it starts beside Node: a docs folder from somebody else could hold its own "npm".
+ */
 function npm(args: string[], stderr: "ignore" | "inherit"): Promise<string | null> {
   return new Promise((done) => {
-    const child = spawn("npm", args, { stdio: ["ignore", "pipe", stderr], env: desktopEnvironment(), shell: process.platform === "win32" });
+    const child = spawn("npm", args, {
+      cwd: dirname(process.execPath), stdio: ["ignore", "pipe", stderr], env: desktopEnvironment(), shell: process.platform === "win32",
+    });
     let out = "";
     child.stdout!.on("data", (chunk: Buffer) => (out += chunk.toString()));
     child.once("error", () => done(null));

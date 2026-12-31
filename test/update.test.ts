@@ -1,6 +1,6 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { update } from "../src/cli/update.js";
 import { VERSION } from "../src/server/server.js";
@@ -17,7 +17,7 @@ async function fakeNpm(installs = NEWER, exitCode = 0) {
 const { appendFileSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 if (args[0] === "root") { console.log(${JSON.stringify(join(root, "global"))}); process.exit(0); }
-appendFileSync(${JSON.stringify(join(root, "asked"))}, JSON.stringify({ args, token: process.env.GALLEY_CONFLUENCE_TOKEN ?? null }) + "\\n");
+appendFileSync(${JSON.stringify(join(root, "asked"))}, JSON.stringify({ args, token: process.env.GALLEY_CONFLUENCE_TOKEN ?? null, cwd: process.cwd() }) + "\\n");
 console.log("npm says something");
 if (${exitCode}) process.exit(${exitCode});
 writeFileSync(${JSON.stringify(join(root, "global/galley-docs/package.json"))}, JSON.stringify({ version: ${JSON.stringify(installs)} }));
@@ -51,9 +51,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it("installs the newest release and says to restart, without giving npm the Confluence token", async () => {
+it("installs the newest release and says to restart, without giving npm the Confluence token or the current folder", async () => {
   await update(false, installed);
-  expect(await asked()).toEqual([{ args: ["install", "-g", "--no-audit", "--no-fund", DOWNLOAD], token: null }]);
+  expect(await asked()).toEqual([{ args: ["install", "-g", "--no-audit", "--no-fund", DOWNLOAD], token: null, cwd: await realpath(dirname(process.execPath)) }]);
   expect(output).toContain(`Updated Galley from ${VERSION} to ${NEWER}`);
   expect(output).toContain("restart");
 });
